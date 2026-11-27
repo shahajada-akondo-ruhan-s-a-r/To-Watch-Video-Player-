@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">تو ووتش: مشغل الفيديو</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_videos">الفيديوهات</string>
+    <string name="nav_folders">المجلدات</string>
+    <string name="nav_library">المكتبة</string>
+    <string name="nav_share">مشاركة</string>
+    <string name="to_watch_share">تو واتش شير</string>
+    <string name="share_offline_subtitle">نقل فائق السرعة بلا إنترنت مباشرة بين الأجهزة</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="continue_watching">متابعة المشاهدة</string>
+    <string name="smart_categories">الفئات الذكية</string>
+    <string name="ai_recommended">موصى به بالذكاء الاصطناعي</string>
+    <string name="recently_added">أضيف مؤخراً</string>
+    <string name="all_videos">جميع الفيديوهات</string>
+    <string name="video_folders">مجلدات الفيديو</string>
+    <string name="library_and_tools">المكتبة والأدوات</string>
+    <string name="duplicates_finder">كاشف الفيديوهات المكررة</string>
+    <string name="storage_analyzer">محلل التخزين الذكي</string>
+    <string name="private_vault">الخزنة السرية</string>
+    <string name="favorites">المفضلة</string>
+    <string name="watch_later">المشاهدة لاحقاً</string>
+
+    <string name="search_placeholder">ابحث عن عنوان أو مجلد أو صيغة...</string>
+    <string name="play_video">تشغيل الفيديو</string>
+    <string name="delete_video">حذف الفيديو</string>
+    <string name="share_video">مشاركة الفيديو</string>
+    <string name="media_info">معلومات الوسائط</string>
+    <string name="audio_tracks">المسارات الصوتية</string>
+    <string name="subtitles">الترجمة</string>
+    <string name="equalizer">معادل الصوت والمؤثرات</string>
+    <string name="playback_speed">سرعة التشغيل</string>
+    <string name="sleep_timer">مؤقت النوم</string>
+
+    <string name="settings_title">الإعدادات</string>
+    <string name="playback_engine">محرك التشغيل</string>
+    <string name="default_playback_speed">سرعة التشغيل الافتراضية</string>
+    <string name="double_tap_seek_interval">فاصل النقر المزدوج للتخطي</string>
+    <string name="seconds_suffix">ثوانٍ</string>
+    <string name="resume_last_position">استئناف من آخر موضع</string>
+    <string name="resume_last_position_subtitle">استئناف الفيديو تلقائياً من حيث توقفت</string>
+    <string name="background_playback">التشغيل في الخلفية</string>
+    <string name="background_playback_subtitle">مواصلة تشغيل الصوت عند تصغير التطبيق</string>
+    <string name="player_gestures">إيماءات المشغل</string>
+    <string name="player_gestures_subtitle">اسحب لضبط مستوى الصوت والسطوع والتقديم</string>
+    <string name="audio_effects">الصوت والتأثيرات</string>
+    <string name="volume_boost_title">مضاعفة الصوت (حتى 200%)</string>
+    <string name="volume_boost_subtitle">تضخيم برمجي إضافي لمقاطع الفيديو الهادئة</string>
+    <string name="subtitle_appearance">مظهر الترجمة</string>
+    <string name="font_size">حجم الخط</string>
+    <string name="text_color">لون النص</string>
+    <string name="theme_visual_style">السمة والمظهر</string>
+    <string name="theme_mode">وضع السمة</string>
+    <string name="accent_color">اللون المميز</string>
+    <string name="security_privacy">الأمان والخصوصية</string>
+    <string name="setup_vault_pin">تعيين رمز قفل الخزنة</string>
+    <string name="change_vault_pin">تغيير رمز قفل الخزنة</string>
+    <string name="vault_pin_subtitle">حماية مقاطع الفيديو الخاصة برمز مرور من 4 أرقام</string>
+    <string name="language_region">اللغة والمنطقة</string>
+    <string name="application_language">لغة التطبيق</string>
+    <string name="about_section">حول التطبيق</string>
+    <string name="close">إغلاق</string>
+    <string name="cancel">إلغاء</string>
+    <string name="confirm">تأكيد</string>
+    <string name="save">حفظ</string>
+</resources>

@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">To Watch: 비디오 플레이어</string>
+    <string name="nav_home">홈</string>
+    <string name="nav_videos">비디오</string>
+    <string name="nav_folders">폴더</string>
+    <string name="nav_library">라이브러리</string>
+    <string name="nav_share">공유</string>
+    <string name="to_watch_share">투 워치 셰어</string>
+    <string name="share_offline_subtitle">초고속 오프라인 기기 간 직접 전송</string>
+    <string name="nav_settings">설정</string>
+
+    <string name="continue_watching">이어보기</string>
+    <string name="smart_categories">스마트 카테고리</string>
+    <string name="ai_recommended">AI 추천 영상</string>
+    <string name="recently_added">최근 추가된 영상</string>
+    <string name="all_videos">모든 비디오</string>
+    <string name="video_folders">비디오 폴더</string>
+    <string name="library_and_tools">보관함 및 도구</string>
+    <string name="duplicates_finder">중복 비디오 검색기</string>
+    <string name="storage_analyzer">스마트 저장공간 분석</string>
+    <string name="private_vault">비밀 보관함</string>
+    <string name="favorites">즐겨찾기</string>
+    <string name="watch_later">나중에 볼 영상</string>
+
+    <string name="search_placeholder">제목, 폴더, 형식 검색...</string>
+    <string name="play_video">비디오 재생</string>
+    <string name="delete_video">비디오 삭제</string>
+    <string name="share_video">비디오 공유</string>
+    <string name="media_info">미디어 상세 정보</string>
+    <string name="audio_tracks">오디오 트랙</string>
+    <string name="subtitles">자막</string>
+    <string name="equalizer">이퀄라이저 및 사운드 효과</string>
+    <string name="playback_speed">재생 속도</string>
+    <string name="sleep_timer">수면 타이머</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="playback_engine">Playback Engine</string>
+    <string name="default_playback_speed">Default Playback Speed</string>
+    <string name="double_tap_seek_interval">Double-Tap Seek Interval</string>
+    <string name="seconds_suffix">seconds</string>
+    <string name="resume_last_position">Resume Last Position</string>
+    <string name="resume_last_position_subtitle">Automatically resume videos where you left off</string>
+    <string name="background_playback">Background Playback</string>
+    <string name="background_playback_subtitle">Keep audio playing when app is minimized</string>
+    <string name="player_gestures">Player Gestures</string>
+    <string name="player_gestures_subtitle">Swipe for volume, brightness &amp; seeking</string>
+    <string name="audio_effects">Audio &amp; Effects</string>
+    <string name="volume_boost_title">Volume Boost (up to 200%)</string>
+    <string name="volume_boost_subtitle">Allows software gain amplification on quiet videos</string>
+    <string name="subtitle_appearance">Subtitle Appearance</string>
+    <string name="font_size">Font Size</string>
+    <string name="text_color">Text Color</string>
+    <string name="theme_visual_style">Theme &amp; Visual Style</string>
+    <string name="theme_mode">Theme Mode</string>
+    <string name="accent_color">Accent Color</string>
+    <string name="security_privacy">Security &amp; Privacy</string>
+    <string name="setup_vault_pin">Setup Private Vault PIN</string>
+    <string name="change_vault_pin">Change Vault PIN</string>
+    <string name="vault_pin_subtitle">Protect sensitive videos with a 4-digit master PIN</string>
+    <string name="language_region">Language &amp; Region</string>
+    <string name="application_language">Application Language</string>
+    <string name="about_section">About</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="save">Save</string>
+</resources>

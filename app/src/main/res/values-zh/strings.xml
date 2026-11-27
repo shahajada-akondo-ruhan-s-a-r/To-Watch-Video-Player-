@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">To Watch: 视频播放器</string>
+    <string name="nav_home">首页</string>
+    <string name="nav_videos">视频</string>
+    <string name="nav_folders">文件夹</string>
+    <string name="nav_library">媒体库</string>
+    <string name="nav_share">分享</string>
+    <string name="to_watch_share">To Watch 快传</string>
+    <string name="share_offline_subtitle">离线高速点对点极速传输</string>
+    <string name="nav_settings">设置</string>
+
+    <string name="continue_watching">继续观看</string>
+    <string name="smart_categories">智能分类</string>
+    <string name="ai_recommended">AI 智能推荐</string>
+    <string name="recently_added">最近添加</string>
+    <string name="all_videos">全部视频</string>
+    <string name="video_folders">视频文件夹</string>
+    <string name="library_and_tools">媒体库与工具</string>
+    <string name="duplicates_finder">重复视频查找器</string>
+    <string name="storage_analyzer">存储空间分析器</string>
+    <string name="private_vault">私密保险箱</string>
+    <string name="favorites">收藏夹</string>
+    <string name="watch_later">稍后观看</string>
+
+    <string name="search_placeholder">搜索标题、文件夹、格式...</string>
+    <string name="play_video">播放视频</string>
+    <string name="delete_video">删除视频</string>
+    <string name="share_video">分享视频</string>
+    <string name="media_info">媒体详细信息</string>
+    <string name="audio_tracks">音轨选择</string>
+    <string name="subtitles">字幕设置</string>
+    <string name="equalizer">均衡器与音效</string>
+    <string name="playback_speed">播放速度</string>
+    <string name="sleep_timer">睡眠定时器</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="playback_engine">Playback Engine</string>
+    <string name="default_playback_speed">Default Playback Speed</string>
+    <string name="double_tap_seek_interval">Double-Tap Seek Interval</string>
+    <string name="seconds_suffix">seconds</string>
+    <string name="resume_last_position">Resume Last Position</string>
+    <string name="resume_last_position_subtitle">Automatically resume videos where you left off</string>
+    <string name="background_playback">Background Playback</string>
+    <string name="background_playback_subtitle">Keep audio playing when app is minimized</string>
+    <string name="player_gestures">Player Gestures</string>
+    <string name="player_gestures_subtitle">Swipe for volume, brightness &amp; seeking</string>
+    <string name="audio_effects">Audio &amp; Effects</string>
+    <string name="volume_boost_title">Volume Boost (up to 200%)</string>
+    <string name="volume_boost_subtitle">Allows software gain amplification on quiet videos</string>
+    <string name="subtitle_appearance">Subtitle Appearance</string>
+    <string name="font_size">Font Size</string>
+    <string name="text_color">Text Color</string>
+    <string name="theme_visual_style">Theme &amp; Visual Style</string>
+    <string name="theme_mode">Theme Mode</string>
+    <string name="accent_color">Accent Color</string>
+    <string name="security_privacy">Security &amp; Privacy</string>
+    <string name="setup_vault_pin">Setup Private Vault PIN</string>
+    <string name="change_vault_pin">Change Vault PIN</string>
+    <string name="vault_pin_subtitle">Protect sensitive videos with a 4-digit master PIN</string>
+    <string name="language_region">Language &amp; Region</string>
+    <string name="application_language">Application Language</string>
+    <string name="about_section">About</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="save">Save</string>
+</resources>

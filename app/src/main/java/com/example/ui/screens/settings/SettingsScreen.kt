@@ -1,0 +1,1978 @@
+package com.example.ui.screens.settings
+
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LinearScale
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PictureInPicture
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Translate
+import com.example.BuildConfig
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.repository.MediaRepository
+import com.example.ui.components.PermissionRationaleDialog
+import com.example.ui.components.PermissionsManagerCard
+import com.example.ui.theme.AdaptiveContainer
+import com.example.ui.theme.AppWidthClass
+import com.example.ui.theme.BrightViolet
+import com.example.ui.theme.CenteredResponsiveWrapper
+import com.example.ui.theme.CyanBlue
+import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.RubyRed
+import com.example.ui.theme.ScrollToTopPill
+import com.example.ui.theme.SunsetOrange
+import com.example.ui.theme.ThemeModeOptions
+import com.example.ui.theme.ToWatchCompactTopBar
+import com.example.ui.theme.ToWatchExpressiveBackButton
+import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.VividAmber
+import com.example.ui.theme.applePressScale
+import com.example.ui.theme.resolveThemeModeLabel
+import com.example.utils.AppPermissionBadge
+import com.example.utils.AppUpdateState
+import com.example.utils.LocaleHelper
+import com.example.utils.ManagedPermissionItem
+import com.example.utils.ManagedPermissionKind
+import com.example.utils.MediaAccessLevel
+import com.example.utils.PermissionCoordinator
+import com.example.viewmodel.ToWatchViewModel
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.derivedStateOf
+
+private enum class SettingsCategory(val title: String) {
+    HUB("Settings"),
+    APPEARANCE("Appearance"),
+    MEDIA_LIBRARY("Media Library"),
+    PLAYER("Player"),
+    GESTURES("Gestures"),
+    AUDIO("Audio"),
+    SUBTITLES("Subtitles"),
+    PRIVACY_STORAGE("Privacy & Storage"),
+    LANGUAGE_ABOUT("Language & About")
+}
+
+private data class SettingsHubEntry(
+    val category: SettingsCategory,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val testTag: String
+)
+
+private fun resizeModeLabel(mode: String): String = when (mode.lowercase()) {
+    "fill" -> "Fill Screen"
+    "zoom" -> "Crop / Zoom"
+    "stretch" -> "Stretch"
+    else -> "Best Fit"
+}
+
+private fun parseSubtitleColorOrWhite(hex: String): Color {
+    return runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.White)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: ToWatchViewModel,
+    onBack: () -> Unit = {},
+    onNavigateToStorageAnalyzer: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val cacheBreakdown by viewModel.cacheBreakdown.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val reducedMotion = LocalReducedMotion.current
+    val haptic = LocalHapticFeedback.current
+
+    var currentCategory by remember { mutableStateOf(SettingsCategory.HUB) }
+    val categoryListStates = remember {
+        SettingsCategory.entries.associateWith { LazyListState() }
+    }
+    val activeListState = categoryListStates.getValue(currentCategory)
+    val isScrolled by remember(currentCategory) {
+        derivedStateOf {
+            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 12
+        }
+    }
+    val showScrollToTop by remember(currentCategory) {
+        derivedStateOf { activeListState.firstVisibleItemIndex >= 4 }
+    }
+
+    BackHandler {
+        if (currentCategory == SettingsCategory.HUB) {
+            onBack()
+        } else {
+            currentCategory = SettingsCategory.HUB
+        }
+    }
+
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    var showLongPressSpeedDialog by remember { mutableStateOf(false) }
+    var showResizeModeDialog by remember { mutableStateOf(false) }
+    var showSeekIntervalDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showUpdateResultDialog by remember { mutableStateOf(false) }
+    var showUpdateRepoDialog by remember { mutableStateOf(false) }
+    var showPinResetDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showLibraryLocationsDialog by remember { mutableStateOf(false) }
+    var showResetConfirmDialog by remember { mutableStateOf(false) }
+    var newPinText by remember { mutableStateOf("") }
+
+    var permissionAudit by remember { mutableStateOf(PermissionCoordinator.inspect(context)) }
+    var activeRationaleItem by remember { mutableStateOf<ManagedPermissionItem?>(null) }
+    val declinedKinds = remember { mutableStateMapOf<ManagedPermissionKind, Boolean>() }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val updated = PermissionCoordinator.inspect(context)
+                val becameScannable = permissionAudit.mediaAccessLevel == MediaAccessLevel.DENIED &&
+                    updated.canScanMedia
+                permissionAudit = updated
+                if (becameScannable) {
+                    viewModel.refreshLibrary(force = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var pendingRequestKind by remember { mutableStateOf<ManagedPermissionKind?>(null) }
+    val settingsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val updated = PermissionCoordinator.inspect(context)
+        val becameScannable = permissionAudit.mediaAccessLevel == MediaAccessLevel.DENIED &&
+            updated.canScanMedia
+        permissionAudit = updated
+        pendingRequestKind?.let { kind ->
+            val anyGranted = results.values.any { it }
+            if (!anyGranted) {
+                declinedKinds[kind] = true
+            }
+        }
+        pendingRequestKind = null
+        if (becameScannable) {
+            viewModel.refreshLibrary(force = true)
+        }
+    }
+
+    var cleanThumbnails by remember { mutableStateOf(true) }
+    var cleanExoPlayer by remember { mutableStateOf(true) }
+    var cleanScreenshots by remember { mutableStateOf(false) }
+    var cleanTempShare by remember { mutableStateOf(true) }
+
+    val estimatedSavingsBytes = remember(cleanThumbnails, cleanExoPlayer, cleanScreenshots, cleanTempShare, cacheBreakdown) {
+        var sum = 0L
+        if (cleanThumbnails) sum += cacheBreakdown.thumbnailCacheBytes
+        if (cleanExoPlayer) sum += cacheBreakdown.exoPlayerCacheBytes
+        if (cleanScreenshots) sum += cacheBreakdown.screenshotCacheBytes
+        if (cleanTempShare) sum += cacheBreakdown.tempShareBytes
+        sum
+    }
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listBottomPadding = 16.dp + navBarBottom
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Column {
+                ToWatchCompactTopBar(
+                    navigationIcon = {
+                        ToWatchExpressiveBackButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (currentCategory == SettingsCategory.HUB) {
+                                    onBack()
+                                } else {
+                                    currentCategory = SettingsCategory.HUB
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_back_btn")
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = if (currentCategory == SettingsCategory.HUB) {
+                                stringResource(R.string.settings_title)
+                            } else {
+                                currentCategory.title
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                ToWatchGlass.ScrollReactiveDivider(isScrolled = isScrolled)
+            }
+        },
+        modifier = modifier
+    ) { paddingValues ->
+        AdaptiveContainer(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) { metrics ->
+            CenteredResponsiveWrapper(
+                maxWidth = if (metrics.widthClass == AppWidthClass.EXPANDED) 840.dp else 720.dp,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                AnimatedContent(
+                    targetState = currentCategory,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                        } else if (targetState == SettingsCategory.HUB) {
+                            (slideInHorizontally(MotionSpecs.CupertinoOffsetSpring) { -it / 4 } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(MotionSpecs.CupertinoOffsetSpring) { it / 4 } + fadeOut(tween(140)))
+                        } else {
+                            (slideInHorizontally(MotionSpecs.CupertinoOffsetSpring) { it / 4 } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(MotionSpecs.CupertinoOffsetSpring) { -it / 4 } + fadeOut(tween(140)))
+                        }
+                    },
+                    label = "settings_category_transition",
+                    modifier = Modifier.fillMaxSize()
+                ) { activeCategory ->
+                    val categoryState = categoryListStates.getValue(activeCategory)
+                    when (activeCategory) {
+                        SettingsCategory.HUB -> {
+                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel) {
+                                listOf(
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.APPEARANCE,
+                                        title = "Appearance",
+                                        subtitle = "${resolveThemeModeLabel(preferences.themeMode)} • ${preferences.accentColor.replaceFirstChar { it.uppercase() }} • Display defaults",
+                                        icon = Icons.Default.Palette,
+                                        testTag = "settings_cat_appearance"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.MEDIA_LIBRARY,
+                                        title = "Media Library",
+                                        subtitle = "Scan locations, rescan & ${permissionAudit.mediaAccessLevel.name.lowercase().replace('_', ' ')} access",
+                                        icon = Icons.Default.FolderOpen,
+                                        testTag = "settings_cat_media_library"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.PLAYER,
+                                        title = "Player",
+                                        subtitle = "${preferences.defaultSpeed}x speed • ${resizeModeLabel(preferences.defaultResizeMode)} • Resume & PiP",
+                                        icon = Icons.Default.PlayCircle,
+                                        testTag = "settings_cat_player"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.GESTURES,
+                                        title = "Gestures",
+                                        subtitle = "${preferences.doubleTapSeekSeconds}s double-tap • ${preferences.longPressSpeed}x hold • Brightness",
+                                        icon = Icons.Default.TouchApp,
+                                        testTag = "settings_cat_gestures"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.AUDIO,
+                                        title = "Audio",
+                                        subtitle = if (preferences.volumeBoostEnabled) "Volume boost enabled • 10-band EQ" else "Standard gain • 10-band EQ",
+                                        icon = Icons.Default.GraphicEq,
+                                        testTag = "settings_cat_audio"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.SUBTITLES,
+                                        title = "Subtitles",
+                                        subtitle = "${preferences.subtitleFontSizeSp.toInt()}sp • ${(preferences.subtitleBgOpacity * 100).toInt()}% backdrop",
+                                        icon = Icons.Default.Subtitles,
+                                        testTag = "settings_cat_subtitles"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.PRIVACY_STORAGE,
+                                        title = "Privacy & Storage",
+                                        subtitle = "${if (preferences.privateVaultPin.isEmpty()) "Vault PIN unset" else "Vault protected"} • ${MediaRepository.formatBytes(cacheBreakdown.totalCacheBytes)} cache",
+                                        icon = Icons.Default.Security,
+                                        testTag = "settings_cat_privacy_storage"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.LANGUAGE_ABOUT,
+                                        title = "Language & About",
+                                        subtitle = "Language, updates, donate & v${BuildConfig.VERSION_NAME}",
+                                        icon = Icons.Default.Translate,
+                                        testTag = "settings_cat_language_about"
+                                    )
+                                )
+                            }
+
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("settings_lazy_column"),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                item(key = "settings_brand_header") {
+                                    Card(
+                                        shape = RoundedCornerShape(20.dp),
+                                        colors = ToWatchGlass.cardColors(emphasized = true),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation(emphasized = true),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(ToWatchGlass.heroBrush())
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                modifier = Modifier.size(46.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayCircle,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(26.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "To Watch",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "${resolveThemeModeLabel(preferences.themeMode)} • ${preferences.accentColor.replaceFirstChar { it.uppercase() }} accent",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Surface(
+                                                shape = ToWatchGlass.PillShape,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "v${BuildConfig.VERSION_NAME}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        .testTag("settings_version_badge")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                itemsIndexed(
+                                    items = hubEntries,
+                                    key = { _, entry -> entry.category.name }
+                                ) { index, entry ->
+                                    val shape = ToWatchGlass.expressiveGroupShape(index, hubEntries.size)
+                                    SettingsCategoryHubRow(
+                                        entry = entry,
+                                        shape = shape,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentCategory = entry.category
+                                        }
+                                    )
+                                }
+
+                                item(key = "settings_reset_footer") {
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    OutlinedButton(
+                                        onClick = { showResetConfirmDialog = true },
+                                        shape = ToWatchGlass.RowShape,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("settings_reset_btn")
+                                    ) {
+                                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Reset Preferences to Defaults")
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.APPEARANCE -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("settings_appearance_column"),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "appearance_theme") {
+                                    SettingsSectionHeader(stringResource(R.string.theme_visual_style))
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsItem(
+                                                title = stringResource(R.string.theme_mode),
+                                                subtitle = resolveThemeModeLabel(preferences.themeMode),
+                                                icon = Icons.Default.Palette,
+                                                onClick = { showThemeDialog = true },
+                                                modifier = Modifier.testTag("settings_theme_mode_item")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+
+                                            Column(modifier = Modifier.padding(14.dp)) {
+                                                Text(
+                                                    text = stringResource(R.string.accent_color),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    val accents = listOf(
+                                                        Pair("purple", BrightViolet),
+                                                        Pair("cyan", NeonCyan),
+                                                        Pair("blue", CyanBlue),
+                                                        Pair("emerald", EmeraldGreen),
+                                                        Pair("sunset", SunsetOrange),
+                                                        Pair("ruby", RubyRed),
+                                                        Pair("amber", VividAmber)
+                                                    )
+                                                    for ((key, color) in accents) {
+                                                        val isSelected = preferences.accentColor == key
+                                                        val swatchInteraction = remember { MutableInteractionSource() }
+                                                        val swatchScale by animateFloatAsState(
+                                                            targetValue = if (isSelected) 1.08f else 1f,
+                                                            animationSpec = MotionSpecs.motionSpring(reducedMotion, dampingRatio = 0.72f, stiffness = 460f),
+                                                            label = "accent_color_scale_$key"
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(48.dp)
+                                                                .clip(CircleShape)
+                                                                .applePressScale(swatchInteraction, pressedScale = 0.90f)
+                                                                .clickable(interactionSource = swatchInteraction, indication = LocalIndication.current) {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    scope.launch { viewModel.preferencesManager.setAccentColor(key) }
+                                                                },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(38.dp)
+                                                                    .graphicsLayer {
+                                                                        scaleX = swatchScale
+                                                                        scaleY = swatchScale
+                                                                    }
+                                                                    .clip(CircleShape)
+                                                                    .background(color)
+                                                                    .border(
+                                                                        width = if (isSelected) 2.dp else 1.dp,
+                                                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                                                        shape = CircleShape
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                if (isSelected) {
+                                                                    Icon(
+                                                                        Icons.Default.Check,
+                                                                        contentDescription = null,
+                                                                        tint = if (color.luminance() > 0.45f) Color.Black else Color.White,
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "appearance_video_defaults") {
+                                    SettingsSectionHeader("Video List Defaults")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsSwitchItem(
+                                                title = "Show Thumbnails",
+                                                subtitle = "Display video preview artwork in lists & grids",
+                                                icon = Icons.Default.Image,
+                                                checked = preferences.showThumbnails,
+                                                onCheckedChange = { viewModel.setShowThumbnails(it) }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Show Progress Bar",
+                                                subtitle = "Show watched progress strip across thumbnails",
+                                                icon = Icons.Default.LinearScale,
+                                                checked = preferences.showProgressBar,
+                                                onCheckedChange = { viewModel.setShowProgressBar(it) }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Show Folder Label",
+                                                subtitle = "Display source folder name on video rows",
+                                                icon = Icons.Default.Folder,
+                                                checked = preferences.showFolderLabel,
+                                                onCheckedChange = { viewModel.setShowFolderLabel(it) }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Default Grid View",
+                                                subtitle = "Show multi-column cards instead of list rows",
+                                                icon = Icons.Default.GridView,
+                                                checked = preferences.isGridView,
+                                                onCheckedChange = { viewModel.setGridView(it) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.MEDIA_LIBRARY -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "library_locations") {
+                                    SettingsSectionHeader("Media Scanning")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsItem(
+                                                title = stringResource(R.string.library_locations),
+                                                subtitle = "Scanned device directories & refresh",
+                                                icon = Icons.Default.FolderOpen,
+                                                onClick = { showLibraryLocationsDialog = true }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsItem(
+                                                title = stringResource(R.string.rescan_library),
+                                                subtitle = "Index new videos & updated metadata now",
+                                                icon = Icons.Default.Refresh,
+                                                onClick = {
+                                                    viewModel.refreshLibrary(force = true)
+                                                    Toast.makeText(context, "Scanning storage library...", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                item(key = "library_permissions") {
+                                    SettingsSectionHeader(stringResource(R.string.permissions_section_title))
+                                    PermissionsManagerCard(
+                                        audit = permissionAudit,
+                                        onPermissionActionClick = { item ->
+                                            if (item.badge == AppPermissionBadge.GRANTED || item.runtimePermissions.isEmpty()) {
+                                                PermissionCoordinator.openAppSettings(context)
+                                            } else {
+                                                activeRationaleItem = item
+                                            }
+                                        },
+                                        onOpenAppSettings = {
+                                            PermissionCoordinator.openAppSettings(context)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsCategory.PLAYER -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "player_engine") {
+                                    SettingsSectionHeader(stringResource(R.string.playback_engine))
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsItem(
+                                                title = stringResource(R.string.default_playback_speed),
+                                                subtitle = "${preferences.defaultSpeed}x",
+                                                icon = Icons.Default.Speed,
+                                                onClick = { showSpeedDialog = true }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsItem(
+                                                title = "Default Aspect Ratio",
+                                                subtitle = resizeModeLabel(preferences.defaultResizeMode),
+                                                icon = Icons.Default.AspectRatio,
+                                                onClick = { showResizeModeDialog = true }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.resume_last_position),
+                                                subtitle = stringResource(R.string.resume_last_position_subtitle),
+                                                icon = Icons.Default.History,
+                                                checked = preferences.autoResume,
+                                                onCheckedChange = { scope.launch { viewModel.preferencesManager.setAutoResume(it) } }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.background_playback),
+                                                subtitle = stringResource(R.string.background_playback_subtitle),
+                                                icon = Icons.Default.PictureInPicture,
+                                                checked = preferences.backgroundPlayback,
+                                                onCheckedChange = { enabled ->
+                                                    scope.launch { viewModel.preferencesManager.setBackgroundPlayback(enabled) }
+                                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionAudit.hasNotificationsPermission) {
+                                                        activeRationaleItem = permissionAudit.items.firstOrNull {
+                                                            it.kind == ManagedPermissionKind.NOTIFICATIONS
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.GESTURES -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "gestures_section") {
+                                    SettingsSectionHeader("Touch & Hold Controls")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.player_gestures),
+                                                subtitle = stringResource(R.string.player_gestures_subtitle),
+                                                icon = Icons.Default.TouchApp,
+                                                checked = preferences.gesturesEnabled,
+                                                onCheckedChange = { scope.launch { viewModel.preferencesManager.setGesturesEnabled(it) } }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsItem(
+                                                title = stringResource(R.string.double_tap_seek_interval),
+                                                subtitle = "${preferences.doubleTapSeekSeconds} ${stringResource(R.string.seconds_suffix)}",
+                                                icon = Icons.Default.FastForward,
+                                                onClick = { showSeekIntervalDialog = true }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsItem(
+                                                title = "Long-Press Boost Speed",
+                                                subtitle = "${preferences.longPressSpeed}x while holding player",
+                                                icon = Icons.Default.Speed,
+                                                onClick = { showLongPressSpeedDialog = true }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Remember Screen Brightness",
+                                                subtitle = "Restore your adjusted player brightness between videos",
+                                                icon = Icons.Default.BrightnessMedium,
+                                                checked = preferences.rememberBrightness,
+                                                onCheckedChange = { scope.launch { viewModel.preferencesManager.setRememberBrightness(it) } }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.AUDIO -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "audio_section") {
+                                    SettingsSectionHeader(stringResource(R.string.audio_effects))
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        SettingsSwitchItem(
+                                            title = stringResource(R.string.volume_boost_title),
+                                            subtitle = stringResource(R.string.volume_boost_subtitle),
+                                            icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                            checked = preferences.volumeBoostEnabled,
+                                            onCheckedChange = { scope.launch { viewModel.preferencesManager.setVolumeBoostEnabled(it) } }
+                                        )
+                                    }
+                                }
+
+                                item(key = "audio_dsp_info") {
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(emphasized = true),
+                                        border = ToWatchGlass.cardBorder()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.GraphicEq,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Text(
+                                                text = "Open Equalizer & Sound inside the video player overflow menu for 10-band EQ presets, Bass Boost, and 3D Surround.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.SUBTITLES -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "subtitle_preview") {
+                                    SettingsSectionHeader("Live Preview")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder()
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(140.dp)
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(Color(0xFF151926), Color(0xFF0A0C12))
+                                                    )
+                                                ),
+                                            contentAlignment = Alignment.BottomCenter
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color.Black.copy(alpha = preferences.subtitleBgOpacity.coerceIn(0f, 1f)),
+                                                modifier = Modifier.padding(16.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Sample subtitle preview text",
+                                                    color = parseSubtitleColorOrWhite(preferences.subtitleFontColor),
+                                                    fontSize = preferences.subtitleFontSizeSp.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "subtitle_style") {
+                                    SettingsSectionHeader(stringResource(R.string.subtitle_appearance))
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(stringResource(R.string.font_size), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("${preferences.subtitleFontSizeSp.toInt()} sp", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                                    IconButton(
+                                                        onClick = { scope.launch { viewModel.preferencesManager.setSubtitleFontSize(18f) } },
+                                                        modifier = Modifier.size(48.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.RestartAlt, contentDescription = "Reset font size", modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                            var lastFontSp by remember(preferences.subtitleFontSizeSp) {
+                                                mutableIntStateOf(preferences.subtitleFontSizeSp.toInt())
+                                            }
+                                            Slider(
+                                                value = preferences.subtitleFontSizeSp,
+                                                onValueChange = {
+                                                    val nextSp = it.toInt()
+                                                    if (nextSp != lastFontSp) {
+                                                        lastFontSp = nextSp
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    scope.launch { viewModel.preferencesManager.setSubtitleFontSize(it) }
+                                                },
+                                                valueRange = 14f..30f,
+                                                steps = 7
+                                            )
+
+                                            Spacer(modifier = Modifier.height(6.dp))
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Background Opacity", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("${(preferences.subtitleBgOpacity * 100).toInt()}%", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                                    IconButton(
+                                                        onClick = { scope.launch { viewModel.preferencesManager.setSubtitleBgOpacity(0.5f) } },
+                                                        modifier = Modifier.size(48.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.RestartAlt, contentDescription = "Reset background opacity", modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                            Slider(
+                                                value = preferences.subtitleBgOpacity,
+                                                onValueChange = {
+                                                    scope.launch { viewModel.preferencesManager.setSubtitleBgOpacity(it) }
+                                                },
+                                                valueRange = 0f..1f
+                                            )
+
+                                            Spacer(modifier = Modifier.height(8.dp))
+
+                                            Text(stringResource(R.string.text_color), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                val colors = listOf(
+                                                    Pair("#FFFFFF", Color.White),
+                                                    Pair("#FFEB3B", Color(0xFFFFEB3B)),
+                                                    Pair("#00E5FF", NeonCyan),
+                                                    Pair("#69F0AE", Color(0xFF69F0AE))
+                                                )
+                                                for ((hex, color) in colors) {
+                                                    val isSelected = preferences.subtitleFontColor.equals(hex, ignoreCase = true)
+                                                    val swatchInteraction = remember { MutableInteractionSource() }
+                                                    val swatchScale by animateFloatAsState(
+                                                        targetValue = if (isSelected) 1.08f else 1f,
+                                                        animationSpec = MotionSpecs.motionSpring(reducedMotion, dampingRatio = 0.72f, stiffness = 460f),
+                                                        label = "subtitle_color_scale_$hex"
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .clip(CircleShape)
+                                                            .applePressScale(swatchInteraction, pressedScale = 0.90f)
+                                                            .clickable(interactionSource = swatchInteraction, indication = LocalIndication.current) {
+                                                                scope.launch { viewModel.preferencesManager.setSubtitleFontColor(hex) }
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(34.dp)
+                                                                .graphicsLayer {
+                                                                    scaleX = swatchScale
+                                                                    scaleY = swatchScale
+                                                                }
+                                                                .clip(CircleShape)
+                                                                .background(color)
+                                                                .border(
+                                                                    width = if (isSelected) 2.dp else 1.dp,
+                                                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                                    shape = CircleShape
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            if (isSelected) {
+                                                                Icon(
+                                                                    Icons.Default.Check,
+                                                                    contentDescription = null,
+                                                                    tint = if (color.luminance() > 0.45f) Color.Black else Color.White,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.PRIVACY_STORAGE -> {
+                            val isBiometricSupported = remember { viewModel.vaultManager.isBiometricSupported() }
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "privacy_vault") {
+                                    SettingsSectionHeader(stringResource(R.string.security_privacy))
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsItem(
+                                                title = if (preferences.privateVaultPin.isEmpty()) stringResource(R.string.setup_vault_pin) else stringResource(R.string.change_vault_pin),
+                                                subtitle = stringResource(R.string.vault_pin_subtitle),
+                                                icon = Icons.Default.Security,
+                                                onClick = {
+                                                    newPinText = ""
+                                                    showPinResetDialog = true
+                                                }
+                                            )
+                                            if (isBiometricSupported || preferences.privateVaultBiometric) {
+                                                ToWatchGlass.subtleDivider()
+                                                SettingsSwitchItem(
+                                                    title = "Biometric Vault Unlock",
+                                                    subtitle = "Use fingerprint or device biometrics for Private Vault",
+                                                    icon = Icons.Default.Fingerprint,
+                                                    checked = preferences.privateVaultBiometric,
+                                                    onCheckedChange = { scope.launch { viewModel.preferencesManager.setPrivateVaultBiometric(it) } }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "storage_cache") {
+                                    SettingsSectionHeader(stringResource(R.string.storage_cache_title))
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.cardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsItem(
+                                                title = stringResource(R.string.storage_analyzer),
+                                                subtitle = stringResource(R.string.storage_analyzer_subtitle),
+                                                icon = Icons.Default.PieChart,
+                                                onClick = onNavigateToStorageAnalyzer
+                                            )
+                                            ToWatchGlass.subtleDivider()
+
+                                            Column(
+                                                modifier = Modifier
+                                                    .animateContentSize(animationSpec = MotionSpecs.motionSpring(reducedMotion))
+                                                    .padding(14.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Icon(Icons.Default.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                        Spacer(modifier = Modifier.width(10.dp))
+                                                        Text(
+                                                            text = stringResource(R.string.cache_management),
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.primaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "Total: ${MediaRepository.formatBytes(cacheBreakdown.totalCacheBytes)}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Text(
+                                                    text = "Select data categories to clean with live space savings preview:",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+
+                                                Spacer(modifier = Modifier.height(8.dp))
+
+                                                CacheToggleRow(
+                                                    title = "Thumbnail Cache",
+                                                    subtitle = "Keyframes & scrubber preview cards",
+                                                    sizeBytes = cacheBreakdown.thumbnailCacheBytes,
+                                                    checked = cleanThumbnails,
+                                                    onCheckedChange = { cleanThumbnails = it }
+                                                )
+                                                CacheToggleRow(
+                                                    title = "Player Media Buffer",
+                                                    subtitle = "Cached video chunks & audio streams",
+                                                    sizeBytes = cacheBreakdown.exoPlayerCacheBytes,
+                                                    checked = cleanExoPlayer,
+                                                    onCheckedChange = { cleanExoPlayer = it }
+                                                )
+                                                CacheToggleRow(
+                                                    title = "Video Screenshots",
+                                                    subtitle = "Captured frames in player",
+                                                    sizeBytes = cacheBreakdown.screenshotCacheBytes,
+                                                    checked = cleanScreenshots,
+                                                    onCheckedChange = { cleanScreenshots = it }
+                                                )
+                                                CacheToggleRow(
+                                                    title = "Temporary Share Transfers",
+                                                    subtitle = "Staged offline transfer buffers",
+                                                    sizeBytes = cacheBreakdown.tempShareBytes,
+                                                    checked = cleanTempShare,
+                                                    onCheckedChange = { cleanTempShare = it }
+                                                )
+
+                                                Spacer(modifier = Modifier.height(10.dp))
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column {
+                                                        Text(
+                                                            text = "Estimated Space Savings:",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Text(
+                                                            text = MediaRepository.formatBytes(estimatedSavingsBytes),
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (estimatedSavingsBytes > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+
+                                                    Button(
+                                                        onClick = {
+                                                            viewModel.clearSelectedCaches(
+                                                                thumbnails = cleanThumbnails,
+                                                                exoPlayer = cleanExoPlayer,
+                                                                screenshots = cleanScreenshots,
+                                                                tempShare = cleanTempShare
+                                                            ) { freed ->
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    "Cleaned cache: ${MediaRepository.formatBytes(freed)} freed",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
+                                                        },
+                                                        enabled = estimatedSavingsBytes > 0,
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minHeight = 48.dp)
+                                                            .testTag("clean_selected_cache_btn")
+                                                    ) {
+                                                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Clean Selected")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.LANGUAGE_ABOUT -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("language_about_lazy_column"),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
+                                languageAboutItems(
+                                    appLanguage = preferences.appLanguage,
+                                    updateRepoSlug = preferences.updateRepoSlug,
+                                    updateState = updateState,
+                                    onOpenLanguageDialog = { showLanguageDialog = true },
+                                    onCheckForUpdates = {
+                                        showUpdateResultDialog = true
+                                        viewModel.checkForAppUpdates()
+                                    },
+                                    onConfigureUpdateRepo = { showUpdateRepoDialog = true }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ScrollToTopPill(
+                    visible = showScrollToTop,
+                    onClick = {
+                        scope.launch {
+                            if (reducedMotion) {
+                                activeListState.scrollToItem(0)
+                            } else {
+                                activeListState.animateScrollToItem(0)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = listBottomPadding)
+                )
+                }
+            }
+        }
+    }
+
+    if (showSpeedDialog) {
+        val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
+        AlertDialog(
+            onDismissRequest = { showSpeedDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Default Playback Speed") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    speeds.forEach { speed ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    scope.launch { viewModel.preferencesManager.setDefaultSpeed(speed) }
+                                    showSpeedDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = preferences.defaultSpeed == speed, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("${speed}x", fontWeight = if (preferences.defaultSpeed == speed) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showSpeedDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Close") }
+            }
+        )
+    }
+
+    if (showLongPressSpeedDialog) {
+        val speeds = listOf(1.5f, 2.0f, 2.5f, 3.0f)
+        AlertDialog(
+            onDismissRequest = { showLongPressSpeedDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Long-Press Boost Speed") },
+            text = {
+                Column {
+                    speeds.forEach { speed ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    scope.launch { viewModel.preferencesManager.setLongPressSpeed(speed) }
+                                    showLongPressSpeedDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = preferences.longPressSpeed == speed, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("${speed}x", fontWeight = if (preferences.longPressSpeed == speed) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showLongPressSpeedDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Close") }
+            }
+        )
+    }
+
+    if (showResizeModeDialog) {
+        val modes = listOf("fit", "fill", "zoom", "stretch")
+        AlertDialog(
+            onDismissRequest = { showResizeModeDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Default Aspect Ratio") },
+            text = {
+                Column {
+                    modes.forEach { modeKey ->
+                        val selected = preferences.defaultResizeMode.equals(modeKey, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    scope.launch { viewModel.preferencesManager.setDefaultResizeMode(modeKey) }
+                                    showResizeModeDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(resizeModeLabel(modeKey), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showResizeModeDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Close") }
+            }
+        )
+    }
+
+    if (showSeekIntervalDialog) {
+        val intervals = listOf(5, 10, 15, 30)
+        AlertDialog(
+            onDismissRequest = { showSeekIntervalDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Double-Tap Seek Duration") },
+            text = {
+                Column {
+                    intervals.forEach { sec ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    scope.launch { viewModel.preferencesManager.setDoubleTapSeekSeconds(sec) }
+                                    showSeekIntervalDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = preferences.doubleTapSeekSeconds == sec, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("$sec seconds", fontWeight = if (preferences.doubleTapSeekSeconds == sec) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showSeekIntervalDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("Close") }
+            }
+        )
+    }
+
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Select Theme") },
+            text = {
+                Column {
+                    ThemeModeOptions.forEach { option ->
+                        val isSelected = preferences.themeMode == option.key
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(ToWatchGlass.RowShape)
+                                .clickable {
+                                    scope.launch { viewModel.preferencesManager.setThemeMode(option.key) }
+                                    showThemeDialog = false
+                                }
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                                .testTag("theme_option_${option.key}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = isSelected, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = option.label,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showThemeDialog = false },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("theme_dialog_close_btn")
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showPinResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showPinResetDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Set 4-Digit Vault PIN") },
+            text = {
+                Column {
+                    Text("Enter a new 4-digit PIN for your Private Vault:", style = MaterialTheme.typography.bodySmall)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = newPinText,
+                        onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) newPinText = it },
+                        label = { Text("4-digit PIN") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = ToWatchGlass.InputShape,
+                        colors = ToWatchGlass.textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newPinText.length == 4) {
+                            val pinToSave = newPinText
+                            scope.launch {
+                                viewModel.vaultManager.savePin(pinToSave)
+                                Toast.makeText(context, "Vault PIN updated", Toast.LENGTH_SHORT).show()
+                            }
+                            showPinResetDialog = false
+                        }
+                    },
+                    enabled = newPinText.length == 4,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Save PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showPinResetDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showUpdateResultDialog && updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Idle) {
+        UpdateStatusResultDialog(
+            updateState = updateState,
+            onDismiss = { showUpdateResultDialog = false },
+            onConfigureRepo = { showUpdateRepoDialog = true }
+        )
+    }
+
+    if (showUpdateRepoDialog) {
+        UpdateRepoConfigDialog(
+            currentSlug = preferences.updateRepoSlug,
+            onDismiss = { showUpdateRepoDialog = false },
+            onSave = { rawInput ->
+                val ok = viewModel.saveUpdateRepoSlug(rawInput)
+                if (ok) {
+                    Toast.makeText(context, "Update repository saved", Toast.LENGTH_SHORT).show()
+                }
+                ok
+            }
+        )
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.application_language)) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 350.dp)
+                ) {
+                    items(
+                        items = LocaleHelper.supportedLanguages,
+                        key = { it.code },
+                        contentType = { "language_row" }
+                    ) { lang ->
+                        val isSelected = preferences.appLanguage == lang.code
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    scope.launch {
+                                        viewModel.preferencesManager.setAppLanguage(lang.code)
+                                        LocaleHelper.syncSystemLocale(context, lang.code)
+                                    }
+                                    showLanguageDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = isSelected, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(lang.displayName, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                                Text(lang.nativeName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showLanguageDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text(stringResource(R.string.close)) }
+            }
+        )
+    }
+
+    if (showLibraryLocationsDialog) {
+        val locations = remember { viewModel.getLibraryLocations() }
+        AlertDialog(
+            onDismissRequest = { showLibraryLocationsDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text(stringResource(R.string.library_locations)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "To Watch scans and indexes videos across device directories:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    locations.forEach { loc ->
+                        Card(
+                            colors = ToWatchGlass.cardColors(),
+                            border = ToWatchGlass.cardBorder(),
+                            shape = ToWatchGlass.RowShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = loc,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.refreshLibrary()
+                        showLibraryLocationsDialog = false
+                        Toast.makeText(context, "Scanning storage library...", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.rescan_library))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLibraryLocationsDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+
+    if (showResetConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { Icon(Icons.Default.RestartAlt, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Reset All Preferences?") },
+            text = {
+                Text("Restores theme, accent, playback, gesture, and subtitle settings back to defaults. Your Private Vault PIN and videos remain untouched.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.resetSettingsToDefaults()
+                        showResetConfirmDialog = false
+                        Toast.makeText(context, "Preferences restored to defaults", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Reset")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetConfirmDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    activeRationaleItem?.let { item ->
+        PermissionRationaleDialog(
+            permissionTitle = item.title,
+            rationaleDetail = item.rationaleDetail,
+            showSettingsFallback = declinedKinds[item.kind] == true && item.kind != ManagedPermissionKind.VIDEO_LIBRARY,
+            onDismiss = { activeRationaleItem = null },
+            onContinueRequest = {
+                activeRationaleItem = null
+                if (item.runtimePermissions.isNotEmpty()) {
+                    pendingRequestKind = item.kind
+                    settingsPermissionLauncher.launch(item.runtimePermissions.toTypedArray())
+                } else {
+                    PermissionCoordinator.openAppSettings(context)
+                }
+            },
+            onOpenSettings = {
+                activeRationaleItem = null
+                PermissionCoordinator.openAppSettings(context)
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsCategoryHubRow(
+    entry: SettingsHubEntry,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Card(
+        shape = shape,
+        colors = ToWatchGlass.cardColors(),
+        border = ToWatchGlass.cardBorder(),
+        elevation = ToWatchGlass.cardElevation(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .applePressScale(interactionSource, pressedScale = 0.985f)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .testTag(entry.testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 64.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = entry.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun CacheToggleRow(
+    title: String,
+    subtitle: String,
+    sizeBytes: Long,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(
+            MediaRepository.formatBytes(sizeBytes),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun SettingsItem(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .applePressScale(interactionSource, pressedScale = 0.985f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsSwitchItem(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

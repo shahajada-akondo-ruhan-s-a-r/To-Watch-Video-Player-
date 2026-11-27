@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">টু ওয়াচ: ভিডিও প্লেয়ার</string>
+    <string name="nav_home">হোম</string>
+    <string name="nav_videos">ভিডিও</string>
+    <string name="nav_folders">ফোল্ডার</string>
+    <string name="nav_library">লাইব্রেরি</string>
+    <string name="nav_share">শেয়ার</string>
+    <string name="to_watch_share">টু ওয়াচ শেয়ার</string>
+    <string name="share_offline_subtitle">হাই-স্পিড অফলাইন পিয়ার-টু-পিয়ার ট্রান্সফার</string>
+    <string name="nav_settings">সেটিংস</string>
+
+    <string name="continue_watching">দেখা চালিয়ে যান</string>
+    <string name="smart_categories">স্মার্ট ক্যাটাগরি</string>
+    <string name="ai_recommended">আপনার জন্য এআই সুপারিশ</string>
+    <string name="recently_added">সম্প্রতি যুক্ত</string>
+    <string name="all_videos">সকল ভিডিও</string>
+    <string name="video_folders">ভিডিও ফোল্ডার</string>
+    <string name="library_and_tools">লাইব্রেরি ও টুলস</string>
+    <string name="duplicates_finder">ডুপ্লিকেট ভিডিও ফাইন্ডার</string>
+    <string name="storage_analyzer">স্মার্ট স্টোরেজ অ্যানালাইজার</string>
+    <string name="private_vault">প্রাইভেট মিডিয়া ভল্ট</string>
+    <string name="favorites">প্রিয় ভিডিও</string>
+    <string name="watch_later">পরে দেখুন</string>
+
+    <string name="search_placeholder">শিরোনাম, ফোল্ডার, ফরম্যাট খুঁজুন...</string>
+    <string name="play_video">ভিডিও প্লে করুন</string>
+    <string name="delete_video">ভিডিও মুছুন</string>
+    <string name="share_video">শেয়ার করুন</string>
+    <string name="media_info">মিডিয়া তথ্য</string>
+    <string name="audio_tracks">অডিও ট্র্যাক</string>
+    <string name="subtitles">সাবটাইটেল</string>
+    <string name="equalizer">ইকুয়ালাইজার ও সাউন্ড ইফেক্ট</string>
+    <string name="playback_speed">প্লেব্যাক গতি</string>
+    <string name="sleep_timer">স্লিপ টাইমার</string>
+
+    <string name="settings_title">সেটিংস</string>
+    <string name="playback_engine">প্লেব্যাক ইঞ্জিন</string>
+    <string name="default_playback_speed">ডিফল্ট প্লেব্যাক গতি</string>
+    <string name="double_tap_seek_interval">ডাবল-ট্যাপ সিক সময়</string>
+    <string name="seconds_suffix">সেকেন্ড</string>
+    <string name="resume_last_position">শেষ অবস্থান থেকে শুরু</string>
+    <string name="resume_last_position_subtitle">যেখান থেকে দেখা বন্ধ করেছিলেন সেখান থেকে আবার শুরু করুন</string>
+    <string name="background_playback">ব্যাকগ্রাউন্ড প্লেব্যাক</string>
+    <string name="background_playback_subtitle">অ্যাপ মিনিমাইজ থাকলেও অডিও চালু রাখুন</string>
+    <string name="player_gestures">প্লেয়ার জেসচার</string>
+    <string name="player_gestures_subtitle">ভলিউম, উজ্জ্বলতা ও সিক করতে সোয়াইপ করুন</string>
+    <string name="audio_effects">অডিও ও ইফেক্ট</string>
+    <string name="volume_boost_title">ভলিউম বুস্ট (২০০% পর্যন্ত)</string>
+    <string name="volume_boost_subtitle">কম শব্দের ভিডিওতে সফটওয়্যার বুস্টের মাধ্যমে শব্দ বাড়ায়</string>
+    <string name="subtitle_appearance">সাবটাইটেল রূপরেখা</string>
+    <string name="font_size">ফন্টের আকার</string>
+    <string name="text_color">টেক্সটের রঙ</string>
+    <string name="theme_visual_style">থিম ও ভিজ্যুয়াল স্টাইল</string>
+    <string name="theme_mode">থিম মোড</string>
+    <string name="accent_color">অ্যাকসেন্ট রঙ</string>
+    <string name="security_privacy">নিরাপত্তা ও গোপনীয়তা</string>
+    <string name="setup_vault_pin">প্রাইভেট ভল্ট পিন সেট করুন</string>
+    <string name="change_vault_pin">ভল্ট পিন পরিবর্তন করুন</string>
+    <string name="vault_pin_subtitle">৪-সংখ্যার পিন দিয়ে গোপন ভিডিও সুরক্ষিত রাখুন</string>
+    <string name="language_region">ভাষা ও অঞ্চল</string>
+    <string name="application_language">অ্যাপের ভাষা</string>
+    <string name="about_section">অ্যাপ সম্পর্কে</string>
+    <string name="close">বন্ধ করুন</string>
+    <string name="cancel">বাতিল</string>
+    <string name="confirm">নিশ্চিত করুন</string>
+    <string name="save">সংরক্ষণ করুন</string>
+</resources>

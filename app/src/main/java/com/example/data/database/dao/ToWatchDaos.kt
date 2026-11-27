@@ -1,0 +1,122 @@
+package com.example.data.database.dao
+
+import androidx.room.*
+import com.example.data.database.entities.*
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface VideoDao {
+    @Query("SELECT * FROM videos WHERE isHidden = 0 ORDER BY dateAdded DESC")
+    fun getAllVisibleVideos(): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND playbackPosition > 0 AND (duration = 0 OR playbackPosition < (duration * 0.95)) ORDER BY lastPlayed DESC LIMIT 10")
+    fun getContinueWatchingVideos(): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isFavorite = 1 ORDER BY dateAdded DESC")
+    fun getFavoriteVideos(): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isWatchLater = 1 ORDER BY dateAdded DESC")
+    fun getWatchLaterVideos(): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 1 ORDER BY dateAdded DESC")
+    fun getHiddenVideos(): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND folderName = :folderName ORDER BY title ASC")
+    fun getVideosByFolder(folderName: String): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE id = :videoId LIMIT 1")
+    suspend fun getVideoById(videoId: String): VideoEntity?
+
+    @Query("SELECT * FROM videos WHERE uri = :uri LIMIT 1")
+    suspend fun getVideoByUri(uri: String): VideoEntity?
+
+    @Query("SELECT * FROM videos")
+    suspend fun getAllVideosSnapshot(): List<VideoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideos(videos: List<VideoEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideo(video: VideoEntity)
+
+    @Update
+    suspend fun updateVideo(video: VideoEntity)
+
+    @Query("UPDATE videos SET playbackPosition = :position, lastPlayed = :timestamp WHERE id = :videoId")
+    suspend fun updatePlaybackPosition(videoId: String, position: Long, timestamp: Long)
+
+    @Query("UPDATE videos SET playbackPosition = 0 WHERE id = :videoId")
+    suspend fun clearPlaybackPosition(videoId: String)
+
+    @Query("UPDATE videos SET playbackPosition = 0 WHERE isHidden = 0 AND playbackPosition > 0 AND (duration = 0 OR playbackPosition < (duration * 0.95))")
+    suspend fun clearAllContinueWatching()
+
+    @Query("UPDATE videos SET isFavorite = :isFavorite WHERE id = :videoId")
+    suspend fun setFavorite(videoId: String, isFavorite: Boolean)
+
+    @Query("UPDATE videos SET isWatchLater = :isWatchLater WHERE id = :videoId")
+    suspend fun setWatchLater(videoId: String, isWatchLater: Boolean)
+
+    @Query("UPDATE videos SET isHidden = :isHidden WHERE id = :videoId")
+    suspend fun setHidden(videoId: String, isHidden: Boolean)
+
+    @Query("DELETE FROM videos WHERE id = :videoId")
+    suspend fun deleteVideoById(videoId: String)
+
+    @Query("DELETE FROM videos WHERE uri = :uri")
+    suspend fun deleteVideoByUri(uri: String)
+
+    @Query("DELETE FROM videos WHERE id LIKE 'sample_%'")
+    suspend fun purgeDemoVideos()
+
+    @Query("SELECT id FROM videos WHERE isHidden = 0 AND id NOT LIKE 'custom_%' AND id NOT LIKE 'imported_%' AND id NOT LIKE 'vault_%' AND id NOT LIKE 'share_%'")
+    suspend fun getSyncedMediaStoreIds(): List<String>
+
+    @Query("DELETE FROM videos WHERE id IN (:ids)")
+    suspend fun deleteVideosByIds(ids: List<String>)
+}
+
+@Dao
+interface PlaybackHistoryDao {
+    @Query("SELECT * FROM playback_history ORDER BY lastPlayedAt DESC LIMIT 50")
+    fun getRecentHistory(): Flow<List<PlaybackHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistory(history: PlaybackHistoryEntity)
+
+    @Query("DELETE FROM playback_history WHERE videoId = :videoId")
+    suspend fun deleteHistoryForVideo(videoId: String)
+
+    @Query("DELETE FROM playback_history")
+    suspend fun clearAllHistory()
+}
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    fun getAllPlaylists(): Flow<List<PlaylistEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun createPlaylist(playlist: PlaylistEntity): Long
+
+    @Delete
+    suspend fun deletePlaylist(playlist: PlaylistEntity)
+
+    @Query("SELECT * FROM playlist_items WHERE playlistId = :playlistId ORDER BY orderIndex ASC")
+    fun getItemsForPlaylist(playlistId: Long): Flow<List<PlaylistItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylistItem(item: PlaylistItemEntity)
+
+    @Query("DELETE FROM playlist_items WHERE playlistId = :playlistId AND videoId = :videoId")
+    suspend fun removeItemFromPlaylist(playlistId: Long, videoId: String)
+}
+
+@Dao
+interface SubtitlePreferenceDao {
+    @Query("SELECT * FROM subtitle_preferences WHERE videoId = :videoId LIMIT 1")
+    suspend fun getPreferencesForVideo(videoId: String): SubtitlePreferenceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePreferences(preferences: SubtitlePreferenceEntity)
+}

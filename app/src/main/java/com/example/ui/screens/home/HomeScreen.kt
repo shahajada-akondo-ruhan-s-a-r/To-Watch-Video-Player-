@@ -1,0 +1,929 @@
+package com.example.ui.screens.home
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.database.entities.VideoEntity
+import com.example.data.repository.MediaRepository
+import com.example.ui.components.*
+import com.example.ui.theme.AdaptiveContainer
+import com.example.ui.theme.CenteredResponsiveWrapper
+import com.example.ui.theme.LocalDockBottomPadding
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.ScrollToTopPill
+import com.example.ui.theme.ToWatchCompactTopBar
+import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.applePressScale
+import com.example.ui.theme.rememberRevealedKeyRegistry
+import com.example.ui.theme.scrollRevealItem
+import com.example.viewmodel.ToWatchViewModel
+import kotlinx.coroutines.launch
+
+import android.widget.Toast
+import com.example.utils.MediaAccessLevel
+import com.example.utils.PermissionCoordinator
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    viewModel: ToWatchViewModel,
+    onVideoClick: (VideoEntity) -> Unit,
+    onSearchClick: () -> Unit,
+    onShareClick: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
+    mediaAccessLevel: MediaAccessLevel = MediaAccessLevel.FULL,
+    hasDeclinedMediaPermission: Boolean = false,
+    onRequestMediaPermission: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
+    val videos by viewModel.rawVideos.collectAsStateWithLifecycle()
+    val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
+    val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
+    val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+
+    var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
+    var showClearContinueWatchingDialog by remember { mutableStateOf(false) }
+    var showVideoRationaleDialog by remember { mutableStateOf(false) }
+    var isPermissionBannerDismissed by remember(mediaAccessLevel) { mutableStateOf(false) }
+
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val revealedKeys = rememberRevealedKeyRegistry()
+    val isScrolled by remember {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 12
+        }
+    }
+    val showScrollToTop by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex >= 2 }
+    }
+
+    // SAF File picker to import any external video with persistable physical device URI permission
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    it,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            viewModel.importExternalUri(it) { importedVideo ->
+                onVideoClick(importedVideo)
+            }
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Column {
+                ToWatchCompactTopBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = ToWatchGlass.cardBorder(),
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.to_watch_launcher),
+                                    contentDescription = "To Watch",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "To Watch",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Video Player",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        val searchInteraction = remember { MutableInteractionSource() }
+                        val shareInteraction = remember { MutableInteractionSource() }
+                        val settingsInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSearchClick()
+                            },
+                            interactionSource = searchInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(searchInteraction, pressedScale = 0.88f)
+                                .testTag("home_search_button")
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "Search Videos", modifier = Modifier.size(22.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onShareClick()
+                            },
+                            interactionSource = shareInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(shareInteraction, pressedScale = 0.88f)
+                                .testTag("home_share_button")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "To Watch Share", modifier = Modifier.size(21.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSettingsClick()
+                            },
+                            interactionSource = settingsInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(settingsInteraction, pressedScale = 0.88f)
+                                .testTag("top_settings_button")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(22.dp))
+                        }
+                    }
+                )
+                ToWatchGlass.ScrollReactiveDivider(isScrolled = isScrolled)
+            }
+        },
+        modifier = modifier
+    ) { paddingValues ->
+        val dockBottomPadding = LocalDockBottomPadding.current
+        AdaptiveContainer(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) { metrics ->
+            CenteredResponsiveWrapper(maxWidth = metrics.contentMaxWidth) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(metrics.listColumns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = dockBottomPadding),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // 0. Clean On-Demand Permission Banner (Home screen contextual access)
+                    if (mediaAccessLevel != MediaAccessLevel.FULL) {
+                        item(
+                            key = "home_permission_banner_item",
+                            contentType = "permission_banner",
+                            span = { GridItemSpan(metrics.listColumns) }
+                        ) {
+                            AnimatedVisibility(
+                                visible = !isPermissionBannerDismissed,
+                                enter = if (reducedMotion) MotionSpecs.reducedEnter else expandVertically(expandFrom = Alignment.Top) + fadeIn(tween(200)),
+                                exit = if (reducedMotion) MotionSpecs.reducedExit else shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(160))
+                            ) {
+                                HomePermissionBanner(
+                                    mediaAccessLevel = mediaAccessLevel,
+                                    hasDeclinedPreviously = hasDeclinedMediaPermission,
+                                    onAllowClick = {
+                                        if (mediaAccessLevel == MediaAccessLevel.LIMITED) {
+                                            onRequestMediaPermission()
+                                        } else {
+                                            showVideoRationaleDialog = true
+                                        }
+                                    },
+                                    onOpenFileClick = { videoPickerLauncher.launch(arrayOf("video/*")) },
+                                    onOpenAppSettings = onOpenAppSettings,
+                                    onDismissClick = { isPermissionBannerDismissed = true },
+                                    modifier = Modifier.padding(
+                                        start = metrics.horizontalPadding,
+                                        end = metrics.horizontalPadding,
+                                        top = 8.dp,
+                                        bottom = 2.dp
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // 1. Storage & Media Overview Card
+                    item(
+                        key = "home_storage_overview_item",
+                        contentType = "storage_overview",
+                        span = { GridItemSpan(metrics.listColumns) }
+                    ) {
+                        StorageOverviewBanner(
+                            videoCount = storageStats.totalVideosCount,
+                            totalSize = storageStats.formattedTotalSize,
+                            unfinishedCount = continueWatching.size,
+                            isRefreshing = isRefreshing,
+                            onRefreshClick = { viewModel.refreshLibrary() },
+                            onImportClick = { videoPickerLauncher.launch(arrayOf("video/*")) },
+                            modifier = Modifier.padding(horizontal = metrics.horizontalPadding, vertical = 8.dp)
+                        )
+                    }
+
+                    // 2. Continue Watching Section
+                    if (continueWatching.isNotEmpty()) {
+                        item(
+                            key = "home_continue_watching_section",
+                            contentType = "continue_watching_section",
+                            span = { GridItemSpan(metrics.listColumns) }
+                        ) {
+                            Column {
+                                SectionHeader(
+                                    title = stringResource(R.string.continue_watching),
+                                    subtitle = "${continueWatching.size} in progress",
+                                    icon = Icons.Default.History,
+                                    horizontalPadding = metrics.horizontalPadding,
+                                    trailingContent = {
+                                        val clearAllInteraction = remember { MutableInteractionSource() }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showClearContinueWatchingDialog = true
+                                            },
+                                            interactionSource = clearAllInteraction,
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .applePressScale(clearAllInteraction, pressedScale = 0.95f)
+                                                .testTag("clear_all_continue_watching_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ClearAll,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(R.string.clear_all),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(
+                                        items = continueWatching,
+                                        key = { it.id },
+                                        contentType = { "continue_watching" }
+                                    ) { video ->
+                                        ContinueWatchingCard(
+                                            video = video,
+                                            onClick = { onVideoClick(video) },
+                                            onRemoveClick = {
+                                                viewModel.removeFromContinueWatching(video.id)
+                                                Toast.makeText(
+                                                    context,
+                                                    "Removed from Continue Watching",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            onMoreClick = { selectedVideoForAction = video },
+                                            modifier = Modifier
+                                                .width(metrics.carouselCardWidth)
+                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                        }
+                    }
+
+                    // 3. AI Recommended For You
+                    if (recommendations.isNotEmpty()) {
+                        item(
+                            key = "home_ai_recommended_section",
+                            contentType = "ai_recommended_section",
+                            span = { GridItemSpan(metrics.listColumns) }
+                        ) {
+                            Column {
+                                SectionHeader(
+                                    title = stringResource(R.string.ai_recommended),
+                                    subtitle = "Based on your watch history & favorites",
+                                    icon = Icons.Default.AutoAwesome,
+                                    horizontalPadding = metrics.horizontalPadding
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(
+                                        items = recommendations,
+                                        key = { it.id },
+                                        contentType = { "recommended_card" }
+                                    ) { video ->
+                                        RecommendationCard(
+                                            video = video,
+                                            onClick = { onVideoClick(video) },
+                                            onMoreClick = { selectedVideoForAction = video },
+                                            modifier = Modifier
+                                                .width(metrics.carouselCardWidth)
+                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                        }
+                    }
+
+                    // 5. Recently Added Videos
+                    item(
+                        key = "home_recently_added_header",
+                        contentType = "section_header",
+                        span = { GridItemSpan(metrics.listColumns) }
+                    ) {
+                        SectionHeader(
+                            title = stringResource(R.string.recently_added),
+                            subtitle = "${videos.size} videos available",
+                            icon = Icons.Default.Schedule,
+                            horizontalPadding = metrics.horizontalPadding
+                        )
+                    }
+
+                    if (videos.isEmpty()) {
+                        item(
+                            key = "home_empty_videos_placeholder",
+                            contentType = "empty_videos_placeholder",
+                            span = { GridItemSpan(metrics.listColumns) }
+                        ) {
+                            EmptyVideosPlaceholder(
+                                onImportClick = { videoPickerLauncher.launch(arrayOf("video/*")) },
+                                onScanClick = { viewModel.refreshLibrary() }
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = videos.take(12),
+                            key = { _, video -> video.id },
+                            contentType = { _, _ -> "video_row" }
+                        ) { index, video ->
+                            VideoListRow(
+                                video = video,
+                                onClick = { onVideoClick(video) },
+                                onMoreClick = { selectedVideoForAction = video },
+                                displayConfig = displayConfig,
+                                horizontalMargin = if (metrics.listColumns == 1) metrics.horizontalPadding else 10.dp,
+                                modifier = Modifier
+                                    .scrollRevealItem(
+                                        key = "home_${video.id}",
+                                        index = index,
+                                        registry = revealedKeys
+                                    )
+                                    .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                            )
+                        }
+                    }
+                }
+
+                ScrollToTopPill(
+                    visible = showScrollToTop,
+                    onClick = {
+                        scope.launch {
+                            if (reducedMotion) {
+                                gridState.scrollToItem(0)
+                            } else {
+                                gridState.animateScrollToItem(0)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = dockBottomPadding + 8.dp)
+                )
+                }
+            }
+        }
+    }
+
+    selectedVideoForAction?.let { video ->
+        VideoOptionsBottomSheet(
+            video = video,
+            viewModel = viewModel,
+            onDismiss = { selectedVideoForAction = null },
+            onPlay = { onVideoClick(video) },
+            onNavigateToShare = onShareClick
+        )
+    }
+
+    if (showClearContinueWatchingDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearContinueWatchingDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.ClearAll,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.clear_continue_watching_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.clear_continue_watching_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearAllContinueWatching()
+                        showClearContinueWatchingDialog = false
+                        Toast.makeText(context, "Continue Watching cleared", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_clear_all_continue_watching_btn")
+                ) {
+                    Text(stringResource(R.string.clear_all), maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearContinueWatchingDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
+                }
+            }
+        )
+    }
+
+    if (showVideoRationaleDialog) {
+        val videoSpec = remember(context, mediaAccessLevel) {
+            PermissionCoordinator.inspect(context).items.first()
+        }
+        PermissionRationaleDialog(
+            permissionTitle = videoSpec.title,
+            rationaleDetail = videoSpec.rationaleDetail,
+            showSettingsFallback = hasDeclinedMediaPermission,
+            onDismiss = { showVideoRationaleDialog = false },
+            onContinueRequest = {
+                showVideoRationaleDialog = false
+                onRequestMediaPermission()
+            },
+            onOpenSettings = {
+                showVideoRationaleDialog = false
+                onOpenAppSettings()
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            modifier = Modifier.size(26.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (trailingContent != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            trailingContent()
+        }
+    }
+}
+
+@Composable
+fun StorageOverviewBanner(
+    videoCount: Int,
+    totalSize: String,
+    unfinishedCount: Int,
+    isRefreshing: Boolean = false,
+    onRefreshClick: () -> Unit = {},
+    onImportClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val importInteraction = remember { MutableInteractionSource() }
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(emphasized = true),
+        border = ToWatchGlass.cardBorder(),
+        elevation = ToWatchGlass.cardElevation(emphasized = true)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ToWatchGlass.heroBrush())
+                .padding(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.animateContentSize(
+                    animationSpec = MotionSpecs.motionSpring(reducedMotion)
+                )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Media Library",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "$videoCount videos indexed • $totalSize total",
+                            style = MaterialTheme.typography.bodySmall.merge(
+                                TextStyle(fontFeatureSettings = "tnum")
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    val refreshInteraction = remember { MutableInteractionSource() }
+                    val refreshHaptic = LocalHapticFeedback.current
+                    IconButton(
+                        onClick = {
+                            refreshHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRefreshClick()
+                        },
+                        interactionSource = refreshInteraction,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .applePressScale(refreshInteraction, pressedScale = 0.88f)
+                            .testTag("home_refresh_button")
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh Library",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = onImportClick,
+                        interactionSource = importInteraction,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .applePressScale(importInteraction, pressedScale = 0.96f)
+                            .testTag("banner_import_btn")
+                    ) {
+                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Open File", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = unfinishedCount > 0,
+                    enter = if (reducedMotion) MotionSpecs.reducedEnter else expandVertically() + fadeIn(tween(180)),
+                    exit = if (reducedMotion) MotionSpecs.reducedExit else shrinkVertically() + fadeOut(tween(140))
+                ) {
+                    Column {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.PlayCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (unfinishedCount == 1) "1 video ready to resume" else "$unfinishedCount videos ready to resume",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ContinueWatchingCard(
+    video: VideoEntity,
+    onClick: () -> Unit,
+    onRemoveClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val leftText = remember(video.id, video.duration, video.playbackPosition, video.format) {
+        val remaining = (video.duration - video.playbackPosition).coerceAtLeast(0L)
+        val fmt = com.example.ui.components.formatVideoFormatBadge(video.format)
+        "${MediaRepository.formatDuration(remaining)} left" + (fmt?.let { " • $it" } ?: "")
+    }
+
+    Card(
+        modifier = modifier
+            .applePressScale(interactionSource)
+            .clip(ToWatchGlass.CardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple()
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .testTag("continue_watching_${video.id}"),
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(),
+        border = ToWatchGlass.cardBorder(),
+        elevation = ToWatchGlass.cardElevation()
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+            ) {
+                VideoThumbnail(
+                    video = video,
+                    showDuration = false,
+                    showBadges = true,
+                    cornerShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.58f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Resume",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .fillMaxSize()
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(48.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRemoveClick()
+                        }
+                        .testTag("remove_continue_watching_${video.id}"),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.30f)),
+                        modifier = Modifier
+                            .padding(top = 5.dp, end = 5.dp)
+                            .size(24.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.remove_from_continue_watching),
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = leftText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RecommendationCard(
+    video: VideoEntity,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val metaSubtitle = remember(video.id, video.duration, video.format, video.fileSize) {
+        val durText = if (video.duration > 0) MediaRepository.formatDuration(video.duration) else null
+        val fmtText = com.example.ui.components.formatVideoFormatBadge(video.format)
+        val sizeText = MediaRepository.formatBytes(video.fileSize)
+        listOfNotNull(durText, fmtText, sizeText).joinToString(" • ")
+    }
+
+    Card(
+        modifier = modifier
+            .applePressScale(interactionSource)
+            .clip(ToWatchGlass.CardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple()
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .testTag("recommended_${video.id}"),
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(),
+        border = ToWatchGlass.cardBorder(),
+        elevation = ToWatchGlass.cardElevation()
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
+            ) {
+                VideoThumbnail(
+                    video = video,
+                    showDuration = false,
+                    showBadges = true,
+                    cornerShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = metaSubtitle,
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFeatureSettings = "tnum")
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+

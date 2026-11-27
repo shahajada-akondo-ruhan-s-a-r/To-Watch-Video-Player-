@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">To Watch: Player de Vídeo</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_videos">Vídeos</string>
+    <string name="nav_folders">Pastas</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_share">Compartilhar</string>
+    <string name="to_watch_share">To Watch Share</string>
+    <string name="share_offline_subtitle">Transferência rápida ponto a ponto offline</string>
+    <string name="nav_settings">Configurações</string>
+
+    <string name="continue_watching">Continuar assistindo</string>
+    <string name="smart_categories">Categorias inteligentes</string>
+    <string name="ai_recommended">Recomendados por IA</string>
+    <string name="recently_added">Adicionados recentemente</string>
+    <string name="all_videos">Todos os vídeos</string>
+    <string name="video_folders">Pastas de vídeo</string>
+    <string name="library_and_tools">Biblioteca e ferramentas</string>
+    <string name="duplicates_finder">Localizador de duplicados</string>
+    <string name="storage_analyzer">Analisador de armazenamento</string>
+    <string name="private_vault">Cofre privado</string>
+    <string name="favorites">Favoritos</string>
+    <string name="watch_later">Assistir mais tarde</string>
+
+    <string name="search_placeholder">Buscar título, pasta, formato...</string>
+    <string name="play_video">Reproduzir vídeo</string>
+    <string name="delete_video">Excluir vídeo</string>
+    <string name="share_video">Compartilhar vídeo</string>
+    <string name="media_info">Informações da mídia</string>
+    <string name="audio_tracks">Faixas de áudio</string>
+    <string name="subtitles">Legendas</string>
+    <string name="equalizer">Equalizador e efeitos</string>
+    <string name="playback_speed">Velocidade de reprodução</string>
+    <string name="sleep_timer">Temporizador de suspensão</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="playback_engine">Playback Engine</string>
+    <string name="default_playback_speed">Default Playback Speed</string>
+    <string name="double_tap_seek_interval">Double-Tap Seek Interval</string>
+    <string name="seconds_suffix">seconds</string>
+    <string name="resume_last_position">Resume Last Position</string>
+    <string name="resume_last_position_subtitle">Automatically resume videos where you left off</string>
+    <string name="background_playback">Background Playback</string>
+    <string name="background_playback_subtitle">Keep audio playing when app is minimized</string>
+    <string name="player_gestures">Player Gestures</string>
+    <string name="player_gestures_subtitle">Swipe for volume, brightness &amp; seeking</string>
+    <string name="audio_effects">Audio &amp; Effects</string>
+    <string name="volume_boost_title">Volume Boost (up to 200%)</string>
+    <string name="volume_boost_subtitle">Allows software gain amplification on quiet videos</string>
+    <string name="subtitle_appearance">Subtitle Appearance</string>
+    <string name="font_size">Font Size</string>
+    <string name="text_color">Text Color</string>
+    <string name="theme_visual_style">Theme &amp; Visual Style</string>
+    <string name="theme_mode">Theme Mode</string>
+    <string name="accent_color">Accent Color</string>
+    <string name="security_privacy">Security &amp; Privacy</string>
+    <string name="setup_vault_pin">Setup Private Vault PIN</string>
+    <string name="change_vault_pin">Change Vault PIN</string>
+    <string name="vault_pin_subtitle">Protect sensitive videos with a 4-digit master PIN</string>
+    <string name="language_region">Language &amp; Region</string>
+    <string name="application_language">Application Language</string>
+    <string name="about_section">About</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="save">Save</string>
+</resources>

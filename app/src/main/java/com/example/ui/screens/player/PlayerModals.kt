@@ -1,0 +1,827 @@
+package com.example.ui.screens.player
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.database.entities.VideoEntity
+import com.example.data.repository.MediaRepository
+import com.example.player.*
+import com.example.ui.components.VideoThumbnail
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.applePressScale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioTrackBottomSheet(
+    audioTracks: List<AudioTrackInfo>,
+    onSelectTrack: (AudioTrackInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = ToWatchGlass.SheetShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Text(
+                text = "Audio Tracks (${audioTracks.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+
+            if (audioTracks.isEmpty()) {
+                Text(
+                    text = "No alternative audio tracks detected in this video stream.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(audioTracks) { track ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable {
+                                    onSelectTrack(track)
+                                    onDismiss()
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = track.isSelected,
+                                onClick = null
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = track.label,
+                                    fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = "Language: ${track.language} • Channels: ${track.channelCount}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubtitleBottomSheet(
+    subtitleTracks: List<SubtitleTrackInfo>,
+    isSubtitlesEnabled: Boolean,
+    syncDelayMs: Long,
+    onSelectTrack: (SubtitleTrackInfo?) -> Unit,
+    onImportExternalSubtitle: (Uri) -> Unit,
+    onAdjustDelay: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val subtitleFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let {
+            onImportExternalSubtitle(it)
+            onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = ToWatchGlass.SheetShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Text(
+                text = "Subtitle Configuration",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            // Import External Subtitle File button
+            OutlinedButton(
+                onClick = {
+                    subtitleFilePicker.launch(arrayOf("*/*"))
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .padding(vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Import External Subtitle (SRT, VTT, ASS)")
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Subtitle Delay Synchronization controls
+            Text(
+                text = "Synchronization Delay: ${if (syncDelayMs >= 0) "+$syncDelayMs" else "$syncDelayMs"} ms",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp)
+                    .testTag("subtitle_delay_chips_row"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val delayOffsets = listOf(-500L, -250L, -100L, 0L, 100L, 250L, 500L)
+                for (offset in delayOffsets) {
+                    val isSelected = syncDelayMs == offset
+                    SuggestionChip(
+                        onClick = { onAdjustDelay(offset) },
+                        label = {
+                            Text(
+                                text = if (offset == 0L) "0" else if (offset > 0) "+$offset" else "$offset",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        colors = SuggestionChipDefaults.suggestionChipColors(
+                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            ToWatchGlass.subtleDivider()
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Disable option
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(ToWatchGlass.RowShape)
+                    .clickable {
+                        onSelectTrack(null)
+                        onDismiss()
+                    }
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = !isSubtitlesEnabled,
+                    onClick = null
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text("Disable Subtitles", fontWeight = if (!isSubtitlesEnabled) FontWeight.Bold else FontWeight.Normal)
+            }
+
+            // Embedded Subtitle Tracks
+            subtitleTracks.forEach { track ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            onSelectTrack(track)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = isSubtitlesEnabled && track.isSelected,
+                        onClick = null
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "${track.label} (${track.language})",
+                        fontWeight = if (track.isSelected && isSubtitlesEnabled) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EqualizerBottomSheet(
+    equalizerController: EqualizerController,
+    onDismiss: () -> Unit
+) {
+    val state by equalizerController.stateFlow.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+    val scrollState = rememberScrollState()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = ToWatchGlass.SheetShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+        ) {
+            // Header with Master Switch
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Equalizer & Sound",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (state.isEnabled) "DSP audio effects active" else "Effects bypassed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val reducedMotion = LocalReducedMotion.current
+                    AnimatedContent(
+                        targetState = state.isEnabled,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                            } else {
+                                fadeIn(tween(150)) togetherWith fadeOut(tween(110))
+                            }
+                        },
+                        label = "eq_enabled_label"
+                    ) { enabled ->
+                        Text(
+                            text = if (enabled) "ON" else "OFF",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = state.isEnabled,
+                        onCheckedChange = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            equalizerController.setEnabled(it)
+                        }
+                    )
+                }
+            }
+
+            ToWatchGlass.subtleDivider()
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Volume Boost & Loudness Enhancer (100% to 200%)
+            Card(
+                colors = ToWatchGlass.cardColors(),
+                border = ToWatchGlass.cardBorder(),
+                shape = ToWatchGlass.RowShape,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Volume Boost (Loudness Enhancer)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${state.volumeBoostPercent}% (${if (state.volumeBoostPercent > 100) "+${((state.volumeBoostPercent - 100) * 12) / 100} dB" else "Normal"})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    var lastBoostBucket by remember {
+                        mutableIntStateOf(PlayerGestureMath.computeSliderDetentBucket(state.volumeBoostPercent.toFloat(), 100f, 200f, 10))
+                    }
+                    Slider(
+                        value = state.volumeBoostPercent.toFloat(),
+                        onValueChange = {
+                            val bucket = PlayerGestureMath.computeSliderDetentBucket(it, 100f, 200f, 10)
+                            if (bucket != lastBoostBucket) {
+                                lastBoostBucket = bucket
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            equalizerController.setVolumeBoost(it.toInt())
+                        },
+                        valueRange = 100f..200f,
+                        enabled = state.isEnabled,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Presets Selector
+            Text("Equalizer Presets", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(6.dp))
+            val presetScroll = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(presetScroll),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.presets.forEachIndexed { idx, name ->
+                    val isSelected = state.currentPreset.toInt() == idx
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            if (state.isEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                equalizerController.applyPreset(idx.toShort())
+                            }
+                        },
+                        label = { Text(name, fontSize = 11.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                        enabled = state.isEnabled
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Graphic Multi-Band Equalizer Sliders
+            Text("Graphic Equalizer Bands", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Card(
+                colors = ToWatchGlass.cardColors(),
+                border = ToWatchGlass.cardBorder(),
+                shape = ToWatchGlass.RowShape,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    state.bands.forEach { band ->
+                        val freqLabel = when {
+                            band.centerFreqHz >= 1000 -> "${band.centerFreqHz / 1000} kHz"
+                            else -> "${band.centerFreqHz} Hz"
+                        }
+                        val gainDb = band.currentLevelMilliBel / 100
+                        val gainLabel = if (gainDb > 0) "+$gainDb dB" else "$gainDb dB"
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = freqLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.width(64.dp)
+                            )
+                            var lastBandDb by remember(band.index) {
+                                mutableIntStateOf(band.currentLevelMilliBel / 100)
+                            }
+                            Slider(
+                                value = band.currentLevelMilliBel.toFloat(),
+                                onValueChange = {
+                                    val dbStep = (it.toInt() / 100)
+                                    if (dbStep != lastBandDb) {
+                                        lastBandDb = dbStep
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    equalizerController.setBandLevel(band.index, it.toInt().toShort())
+                                },
+                                valueRange = band.minLevelMilliBel.toFloat()..band.maxLevelMilliBel.toFloat(),
+                                enabled = state.isEnabled,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = gainLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (gainDb != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(52.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Bass Boost & Virtualizer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Bass Boost
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = ToWatchGlass.RowShape,
+                    colors = ToWatchGlass.cardColors(),
+                    border = ToWatchGlass.cardBorder()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Bass Boost", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("${(state.bassBoostStrength / 10).toInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                        var lastBassBucket by remember {
+                            mutableIntStateOf(PlayerGestureMath.computeSliderDetentBucket(state.bassBoostStrength.toFloat(), 0f, 1000f, 10))
+                        }
+                        Slider(
+                            value = state.bassBoostStrength.toFloat(),
+                            onValueChange = {
+                                val bucket = PlayerGestureMath.computeSliderDetentBucket(it, 0f, 1000f, 10)
+                                if (bucket != lastBassBucket) {
+                                    lastBassBucket = bucket
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                equalizerController.setBassBoost(it.toInt().toShort())
+                            },
+                            valueRange = 0f..1000f,
+                            enabled = state.isEnabled
+                        )
+                    }
+                }
+
+                // 3D Virtualizer
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = ToWatchGlass.RowShape,
+                    colors = ToWatchGlass.cardColors(),
+                    border = ToWatchGlass.cardBorder()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("3D Surround", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("${(state.virtualizerStrength / 10).toInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                        var lastVirtBucket by remember {
+                            mutableIntStateOf(PlayerGestureMath.computeSliderDetentBucket(state.virtualizerStrength.toFloat(), 0f, 1000f, 10))
+                        }
+                        Slider(
+                            value = state.virtualizerStrength.toFloat(),
+                            onValueChange = {
+                                val bucket = PlayerGestureMath.computeSliderDetentBucket(it, 0f, 1000f, 10)
+                                if (bucket != lastVirtBucket) {
+                                    lastVirtBucket = bucket
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                equalizerController.setVirtualizer(it.toInt().toShort())
+                            },
+                            valueRange = 0f..1000f,
+                            enabled = state.isEnabled
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Reset Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        equalizerController.resetToFlat()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reset to Flat", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SleepTimerDialog(
+    currentRemainingMinutes: Int,
+    onSetTimer: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        Pair(0, "Off"),
+        Pair(15, "15 minutes"),
+        Pair(30, "30 minutes"),
+        Pair(45, "45 minutes"),
+        Pair(60, "60 minutes")
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = ToWatchGlass.DialogShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Playback Sleep Timer") },
+        text = {
+            Column {
+                if (currentRemainingMinutes > 0) {
+                    Text(
+                        text = "Current timer: $currentRemainingMinutes minutes remaining",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                options.forEach { (mins, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(ToWatchGlass.RowShape)
+                            .clickable {
+                                onSetTimer(mins)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = (mins == 0 && currentRemainingMinutes == 0) || mins == currentRemainingMinutes,
+                            onClick = null
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) { Text("Close") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NowPlayingQueueBottomSheet(
+    queueItems: List<VideoEntity>,
+    currentIndex: Int,
+    onSelectIndex: (Int) -> Unit,
+    onRemoveIndex: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = ToWatchGlass.SheetShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+                .testTag("player_queue_sheet")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Now Playing Queue",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${queueItems.size} video${if (queueItems.size == 1) "" else "s"} in queue",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (queueItems.isEmpty()) {
+                Text(
+                    text = "No videos in the active playback queue.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    itemsIndexed(
+                        items = queueItems,
+                        key = { idx, video -> "${video.id}_$idx" }
+                    ) { index, video ->
+                        val isPlaying = index == currentIndex
+                        val shape = ToWatchGlass.expressiveGroupShape(index, queueItems.size)
+                        val rowInteraction = remember(video.id, index) { MutableInteractionSource() }
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectIndex(index)
+                                onDismiss()
+                            },
+                            interactionSource = rowInteraction,
+                            shape = shape,
+                            color = if (isPlaying) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            border = if (isPlaying) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                ToWatchGlass.cardBorder()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .applePressScale(rowInteraction, pressedScale = 0.985f)
+                                .testTag("queue_item_$index")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 68.dp)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VideoThumbnail(
+                                    video = video,
+                                    showDuration = false,
+                                    showBadges = false,
+                                    showProgressBar = false,
+                                    cornerShape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(width = 100.dp, height = 56.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = video.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isPlaying) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (isPlaying) {
+                                            Surface(
+                                                shape = ToWatchGlass.PillShape,
+                                                color = MaterialTheme.colorScheme.primary
+                                            ) {
+                                                Text(
+                                                    text = "Playing",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = MediaRepository.formatDuration(video.duration),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (queueItems.size > 1) {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onRemoveIndex(index)
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("queue_remove_btn_$index")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remove from queue",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

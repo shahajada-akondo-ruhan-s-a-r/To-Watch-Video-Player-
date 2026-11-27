@@ -1,0 +1,737 @@
+package com.example.ui.screens.videos
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.database.entities.VideoEntity
+import com.example.data.repository.VideoSortOrder
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import com.example.ui.components.*
+import com.example.ui.theme.AdaptiveContainer
+import com.example.ui.theme.AppWidthClass
+import com.example.ui.theme.CenteredResponsiveWrapper
+import com.example.ui.theme.LocalDockBottomPadding
+import com.example.ui.theme.LocalIsAmoledTheme
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.ScrollToTopPill
+import com.example.ui.theme.ToWatchCompactTopBar
+import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.applePressScale
+import com.example.ui.theme.rememberRevealedKeyRegistry
+import com.example.ui.theme.scrollRevealItem
+import com.example.viewmodel.ToWatchViewModel
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import com.example.R
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VideosScreen(
+    viewModel: ToWatchViewModel,
+    onVideoClick: (VideoEntity) -> Unit,
+    onNavigateToShare: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
+    val videos by viewModel.filteredVideos.collectAsStateWithLifecycle()
+    val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
+    val isGridView by viewModel.isGridView.collectAsStateWithLifecycle()
+    val selectedVideoIds by viewModel.selectedVideoIds.collectAsStateWithLifecycle()
+    val folderSummaries by viewModel.folderSummaries.collectAsStateWithLifecycle()
+
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyGridState()
+    val revealedKeys = rememberRevealedKeyRegistry()
+    val isScrolled by remember(isGridView) {
+        derivedStateOf {
+            val activeState = if (isGridView) gridState else listState
+            activeState.firstVisibleItemIndex > 0 || activeState.firstVisibleItemScrollOffset > 12
+        }
+    }
+    val showScrollToTop by remember(isGridView) {
+        derivedStateOf {
+            val activeState = if (isGridView) gridState else listState
+            activeState.firstVisibleItemIndex >= 4
+        }
+    }
+
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var showQuickViewSheet by remember { mutableStateOf(false) }
+    var showSelectionOverflow by remember { mutableStateOf(false) }
+    var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
+    var isBatchMoving by remember { mutableStateOf(false) }
+    var isBatchCopying by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        viewModel.clearSelection()
+    }
+
+    val selectedVideos = remember(videos, selectedVideoIds) {
+        videos.filter { selectedVideoIds.contains(it.id) }
+    }
+    val selectedTotalSize = remember(selectedVideos) {
+        selectedVideos.sumOf { it.fileSize }
+    }
+
+    val categories = listOf("All", "Movies", "TV Series", "Anime", "Music Videos", "Camera Videos", "Screen Recordings", "Shorts", "Downloads")
+
+    val videoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri: android.net.Uri? ->
+        uri?.let {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    it,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            viewModel.importExternalUri(it) { importedVideo ->
+                onVideoClick(importedVideo)
+            }
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Column {
+                AnimatedContent(
+                    targetState = isSelectionMode,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                        } else {
+                            (fadeIn(tween(180)) + slideInVertically { -it / 4 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically { -it / 4 })
+                        }
+                    },
+                    label = "videos_topbar_mode"
+                ) { selectionActive ->
+                if (selectionActive) {
+                    ToWatchCompactTopBar(
+                        title = {
+                            Text(
+                                text = "${selectedVideoIds.size} Selected",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(
+                                onClick = {
+                                    isSelectionMode = false
+                                    viewModel.clearSelection()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Exit Selection", modifier = Modifier.size(21.dp))
+                            }
+                        },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                if (selectedVideoIds.size == videos.size) {
+                                    viewModel.clearSelection()
+                                } else {
+                                    viewModel.selectAllVideos(videos)
+                                }
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "Select All")
+                        }
+                        IconButton(
+                            onClick = {
+                                if (selectedVideos.isNotEmpty()) {
+                                    viewModel.startShareHosting(selectedVideos)
+                                    onNavigateToShare()
+                                }
+                            },
+                            enabled = selectedVideoIds.isNotEmpty(),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = "Fast Share", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = { showDeleteConfirmDialog = true },
+                            enabled = selectedVideoIds.isNotEmpty(),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete Selected", tint = MaterialTheme.colorScheme.error)
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showSelectionOverflow = true },
+                                enabled = selectedVideoIds.isNotEmpty(),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More Batch Actions")
+                            }
+                            DropdownMenu(
+                                expanded = showSelectionOverflow,
+                                onDismissRequest = { showSelectionOverflow = false },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = ToWatchGlass.cardBorder()
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Add to Favorites") },
+                                    leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        viewModel.batchToggleFavoriteSelected(true)
+                                        isSelectionMode = false
+                                        android.widget.Toast.makeText(context, "Added to Favorites", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add to Watch Later") },
+                                    leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        viewModel.batchToggleWatchLaterSelected(true)
+                                        isSelectionMode = false
+                                        android.widget.Toast.makeText(context, "Added to Watch Later", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Move to Folder") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        isBatchMoving = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Copy to Folder") },
+                                    leadingIcon = { Icon(Icons.Default.FileCopy, contentDescription = null) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        isBatchCopying = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("System Share") },
+                                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        if (selectedVideos.isNotEmpty()) {
+                                            com.example.share.SystemShareHelper.shareMultipleVideos(context, selectedVideos)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    )
+                } else {
+                    ToWatchCompactTopBar(
+                        title = {
+                            Text(
+                                text = stringResource(R.string.all_videos),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                    actions = {
+                        val toggleViewInteraction = remember { MutableInteractionSource() }
+                        val quickViewInteraction = remember { MutableInteractionSource() }
+                        val batchSelectInteraction = remember { MutableInteractionSource() }
+                        val settingsInteraction = remember { MutableInteractionSource() }
+                        // Toggle Grid / List
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.toggleViewMode()
+                            },
+                            interactionSource = toggleViewInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(toggleViewInteraction, pressedScale = 0.88f)
+                                .testTag("toggle_view_mode_btn")
+                        ) {
+                            AnimatedContent(
+                                targetState = isGridView,
+                                transitionSpec = {
+                                    if (reducedMotion) {
+                                        MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                                    } else {
+                                        (fadeIn(tween(150)) + scaleIn(initialScale = 0.78f)) togetherWith
+                                            (fadeOut(tween(110)) + scaleOut(targetScale = 0.78f))
+                                    }
+                                },
+                                label = "view_mode_icon"
+                            ) { grid ->
+                                Icon(
+                                    imageVector = if (grid) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                    contentDescription = "Toggle View Mode"
+                                )
+                            }
+                        }
+
+                        // Quick View Sheet (Layout, Sort, Display Fields)
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showQuickViewSheet = true
+                            },
+                            interactionSource = quickViewInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(quickViewInteraction, pressedScale = 0.88f)
+                                .testTag("videos_quick_view_btn")
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = "Quick View & Sort")
+                        }
+
+                        // Batch select trigger
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isSelectionMode = true
+                            },
+                            interactionSource = batchSelectInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(batchSelectInteraction, pressedScale = 0.88f)
+                                .testTag("batch_select_btn")
+                        ) {
+                            Icon(Icons.Default.Checklist, contentDescription = "Batch Select")
+                        }
+
+                        // Settings trigger
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSettingsClick()
+                            },
+                            interactionSource = settingsInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(settingsInteraction, pressedScale = 0.88f)
+                                .testTag("top_settings_button")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+                        }
+                    }
+                )
+            }
+                }
+                ToWatchGlass.ScrollReactiveDivider(isScrolled = isScrolled)
+            }
+        },
+        modifier = modifier
+    ) { paddingValues ->
+        val dockBottomPadding = LocalDockBottomPadding.current
+        AdaptiveContainer(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) { metrics ->
+            CenteredResponsiveWrapper(maxWidth = metrics.contentMaxWidth) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Compact Search Input (44dp visual capsule inside 48dp accessible row)
+                    val isDark = LocalIsDarkTheme.current
+                    val isAmoled = LocalIsAmoledTheme.current
+                    val searchContainerColor = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface
+                    val searchBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(
+                        alpha = if (isAmoled || !isDark) 0.95f else 0.55f
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(horizontal = metrics.horizontalPadding, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = ToWatchGlass.InputShape,
+                            color = searchContainerColor,
+                            border = androidx.compose.foundation.BorderStroke(0.9.dp, searchBorderColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 12.dp, end = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search by title, folder, format...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { viewModel.setSearchQuery(it) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("videos_search_field")
+                                    )
+                                }
+                                AnimatedVisibility(
+                                    visible = searchQuery.isNotEmpty(),
+                                    enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(140)) + scaleIn(initialScale = 0.8f),
+                                    exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(110)) + scaleOut(targetScale = 0.8f)
+                                ) {
+                                    IconButton(
+                                        onClick = { viewModel.setSearchQuery("") },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Clear,
+                                            contentDescription = "Clear Search",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Category Filter Chips
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("videos_category_chips_row"),
+                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(
+                            items = categories,
+                            key = { it },
+                            contentType = { "category_chip" }
+                        ) { category ->
+                            val isSelected = selectedCategory.equals(category, ignoreCase = true)
+                            val chipInteraction = remember { MutableInteractionSource() }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setSelectedCategory(category)
+                                },
+                                interactionSource = chipInteraction,
+                                label = { Text(category) },
+                                colors = ToWatchGlass.filterChipColors(),
+                                border = ToWatchGlass.filterChipBorder(isSelected),
+                                modifier = Modifier.applePressScale(chipInteraction, pressedScale = 0.94f)
+                            )
+                        }
+                    }
+
+                    // Videos Count Subtitle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = MotionSpecs.motionSpring(reducedMotion))
+                            .padding(horizontal = metrics.horizontalPadding, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${videos.size} videos found",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        AnimatedVisibility(
+                            visible = selectedCategory != "All" || searchQuery.isNotBlank(),
+                            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(160)) + scaleIn(initialScale = 0.88f),
+                            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(120)) + scaleOut(targetScale = 0.88f)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.setSelectedCategory("All")
+                                    viewModel.setSearchQuery("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Reset filter", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    // Video Collection (Responsive Grid or Responsive Multi-Column List)
+                    val displayState = Triple(videos.isEmpty(), rawVideos.isEmpty(), isGridView)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        AnimatedContent(
+                            targetState = displayState,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                                } else {
+                                    (fadeIn(tween(210)) + scaleIn(initialScale = 0.985f, animationSpec = MotionSpecs.CupertinoFloatSpring)) togetherWith
+                                        fadeOut(tween(150))
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            label = "videos_collection_mode"
+                        ) { (isEmptyList, isRawEmpty, gridActive) ->
+                            if (isEmptyList) {
+                                if (!isRawEmpty) {
+                                    MinimalEmptyState(
+                                        icon = Icons.Default.SearchOff,
+                                        title = "No Matching Videos",
+                                        subtitle = "No videos match your active search or category filter.",
+                                        actionLabel = "Reset Filters",
+                                        onActionClick = {
+                                            viewModel.setSearchQuery("")
+                                            viewModel.setSelectedCategory("All")
+                                        }
+                                    )
+                                } else {
+                                    EmptyVideosPlaceholder(
+                                        onImportClick = { videoPickerLauncher.launch(arrayOf("video/*")) },
+                                        onScanClick = { viewModel.refreshLibrary() }
+                                    )
+                                }
+                            } else if (gridActive) {
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    columns = GridCells.Fixed(metrics.gridColumns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = metrics.horizontalPadding,
+                                        end = metrics.horizontalPadding,
+                                        top = 4.dp,
+                                        bottom = dockBottomPadding
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    itemsIndexed(
+                                        items = videos,
+                                        key = { _, video -> video.id },
+                                        contentType = { _, _ -> "video_grid_card" }
+                                    ) { index, video ->
+                                        VideoGridCard(
+                                            video = video,
+                                            onClick = { onVideoClick(video) },
+                                            onMoreClick = { selectedVideoForAction = video },
+                                            isSelected = selectedVideoIds.contains(video.id),
+                                            isSelectionMode = isSelectionMode,
+                                            onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
+                                            displayConfig = displayConfig,
+                                            modifier = Modifier
+                                                .scrollRevealItem(
+                                                    key = "vgrid_${video.id}",
+                                                    index = index,
+                                                    registry = revealedKeys
+                                                )
+                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    state = listState,
+                                    columns = GridCells.Fixed(metrics.listColumns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
+                                        end = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
+                                        bottom = dockBottomPadding
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    itemsIndexed(
+                                        items = videos,
+                                        key = { _, video -> video.id },
+                                        contentType = { _, _ -> "video_list_row" }
+                                    ) { index, video ->
+                                        VideoListRow(
+                                            video = video,
+                                            onClick = { onVideoClick(video) },
+                                            onMoreClick = { selectedVideoForAction = video },
+                                            isSelected = selectedVideoIds.contains(video.id),
+                                            isSelectionMode = isSelectionMode,
+                                            onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
+                                            displayConfig = displayConfig,
+                                            horizontalMargin = if (metrics.listColumns > 1) 0.dp else metrics.horizontalPadding,
+                                            modifier = Modifier
+                                                .scrollRevealItem(
+                                                    key = "vlist_${video.id}",
+                                                    index = index,
+                                                    registry = revealedKeys
+                                                )
+                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        ScrollToTopPill(
+                            visible = showScrollToTop && videos.isNotEmpty(),
+                            onClick = {
+                                scope.launch {
+                                    val activeState = if (isGridView) gridState else listState
+                                    if (reducedMotion) {
+                                        activeState.scrollToItem(0)
+                                    } else {
+                                        activeState.animateScrollToItem(0)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = dockBottomPadding + 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQuickViewSheet) {
+        QuickViewBottomSheet(
+            isGridView = isGridView,
+            sortOrder = sortOrder,
+            displayConfig = displayConfig,
+            onSetGridView = { viewModel.setGridView(it) },
+            onSetSortOrder = { viewModel.setSortOrder(it) },
+            onToggleField = { field, enabled ->
+                when (field) {
+                    QuickViewField.THUMBNAILS -> viewModel.setShowThumbnails(enabled)
+                    QuickViewField.DURATION -> viewModel.setShowDurationBadge(enabled)
+                    QuickViewField.SIZE -> viewModel.setShowSizeBadge(enabled)
+                    QuickViewField.RESOLUTION -> viewModel.setShowResolutionBadge(enabled)
+                    QuickViewField.FORMAT -> viewModel.setShowFormatBadge(enabled)
+                    QuickViewField.FOLDER -> viewModel.setShowFolderLabel(enabled)
+                    QuickViewField.PROGRESS_BAR -> viewModel.setShowProgressBar(enabled)
+                }
+            },
+            onDismiss = { showQuickViewSheet = false }
+        )
+    }
+
+    selectedVideoForAction?.let { video ->
+        VideoOptionsBottomSheet(
+            video = video,
+            viewModel = viewModel,
+            onDismiss = { selectedVideoForAction = null },
+            onPlay = { onVideoClick(video) },
+            onNavigateToShare = onNavigateToShare
+        )
+    }
+
+    // Batch Move dialog
+    if (isBatchMoving) {
+        MoveCopyFolderPickerDialog(
+            mode = FolderPickerMode.MOVE,
+            folders = folderSummaries,
+            currentFolderName = "",
+            onDismiss = { isBatchMoving = false },
+            onSelectFolder = { targetPath, targetName ->
+                isBatchMoving = false
+                viewModel.batchMoveSelected(targetPath, targetName) { count ->
+                    isSelectionMode = false
+                    android.widget.Toast.makeText(context, "Moved $count videos to $targetName", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    // Batch Copy dialog
+    if (isBatchCopying) {
+        MoveCopyFolderPickerDialog(
+            mode = FolderPickerMode.COPY,
+            folders = folderSummaries,
+            currentFolderName = "",
+            onDismiss = { isBatchCopying = false },
+            onSelectFolder = { targetPath, targetName ->
+                isBatchCopying = false
+                viewModel.batchCopySelected(targetPath, targetName) { count ->
+                    isSelectionMode = false
+                    android.widget.Toast.makeText(context, "Copied $count videos to $targetName", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    // Batch Delete confirmation
+    if (showDeleteConfirmDialog) {
+        BatchDeleteConfirmationDialog(
+            count = selectedVideoIds.size,
+            totalSizeBytes = selectedTotalSize,
+            onDismiss = { showDeleteConfirmDialog = false },
+            onConfirmDelete = {
+                val count = selectedVideoIds.size
+                viewModel.deleteSelectedVideos()
+                isSelectionMode = false
+                showDeleteConfirmDialog = false
+                android.widget.Toast.makeText(context, "Deleted $count videos", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}

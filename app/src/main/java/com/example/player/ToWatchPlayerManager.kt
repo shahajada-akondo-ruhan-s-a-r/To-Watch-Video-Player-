@@ -1,0 +1,895 @@
+package com.example.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.compose.runtime.Immutable
+import androidx.media3.common.*
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionToken
+import androidx.media3.ui.AspectRatioFrameLayout
+import com.example.data.database.entities.VideoEntity
+import com.example.data.repository.MediaRepository
+import com.example.widget.ToWatchMiniPlayerWidgetProvider
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.io.FileOutputStream
+
+@Immutable
+data class AudioTrackInfo(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val id: String,
+    val label: String,
+    val language: String,
+    val channelCount: Int,
+    val isSelected: Boolean
+)
+
+@Immutable
+data class SubtitleTrackInfo(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val id: String,
+    val label: String,
+    val language: String,
+    val isSelected: Boolean
+)
+
+enum class ResizeMode(val value: Int, val label: String) {
+    FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Fit"),
+    FILL(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Fill"),
+    ZOOM(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Crop / Zoom"),
+    FIXED_WIDTH(AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH, "Fixed Width"),
+    FIXED_HEIGHT(AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT, "Fixed Height")
+}
+
+@Immutable
+data class PlayerUiState(
+    val currentVideo: VideoEntity? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isEnded: Boolean = false,
+    val currentPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val volume: Float = 1.0f,
+    val resizeMode: ResizeMode = ResizeMode.FIT,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val isLocked: Boolean = false,
+    val isAudioOnly: Boolean = false,
+    val sleepTimerMinutesRemaining: Int = 0,
+    val availableAudioTracks: List<AudioTrackInfo> = emptyList(),
+    val availableSubtitleTracks: List<SubtitleTrackInfo> = emptyList(),
+    val isSubtitlesEnabled: Boolean = true,
+    val subtitleDelayMs: Long = 0L,
+    val hasNext: Boolean = false,
+    val hasPrevious: Boolean = false,
+    val queueItems: List<VideoEntity> = emptyList(),
+    val currentQueueIndex: Int = 0,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class PlaybackProgressState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L
+)
+
+@OptIn(UnstableApi::class)
+class ToWatchPlayerManager private constructor(context: Context) {
+
+    private val appContext: Context = context.applicationContext
+
+    companion object {
+        @Volatile
+        private var INSTANCE: ToWatchPlayerManager? = null
+
+        fun getInstance(context: Context): ToWatchPlayerManager {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: ToWatchPlayerManager(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+
+        var activeMediaSession: MediaSession? = null
+            private set
+
+        const val MIN_RESUME_SAVE_THRESHOLD_MS = 1_000L
+        const val COMPLETION_FRACTION = 0.95
+
+        /**
+         * Returns the millisecond offset to resume from when opening a video,
+         * or 0L if auto-resume is disabled or the video was already completed (>= 95%).
+         */
+        fun computeSanitizedResumePosition(
+            savedPositionMs: Long,
+            durationMs: Long,
+            autoResume: Boolean
+        ): Long {
+            if (!autoResume || savedPositionMs < MIN_RESUME_SAVE_THRESHOLD_MS) return 0L
+            if (durationMs > 0L && savedPositionMs >= (durationMs * COMPLETION_FRACTION).toLong()) {
+                return 0L
+            }
+            return savedPositionMs
+        }
+
+        /**
+         * Normalizes playback position before writing to Room DB:
+         * - Completed (>= 95% or STATE_ENDED) -> returns 0L to clear from Continue Watching
+         * - Partially watched (>= 1s) -> returns exact positionMs
+         * - Sub-1s accidental tap -> returns null (skip DB write)
+         */
+        fun normalizeProgressForPersistence(
+            positionMs: Long,
+            durationMs: Long,
+            isEnded: Boolean
+        ): Long? {
+            if (isEnded) return 0L
+            val safePos = positionMs.coerceAtLeast(0L)
+            if (durationMs > 0L && safePos >= (durationMs * COMPLETION_FRACTION).toLong()) {
+                return 0L
+            }
+            if (safePos < MIN_RESUME_SAVE_THRESHOLD_MS) return null
+            return safePos
+        }
+
+        /**
+         * In Video Mode (!isAudioOnly), playback must always pause when exiting PlayerScreen
+         * or leaving the app to background (unless actively inside a PiP window).
+         */
+        fun shouldPausePlayback(
+            isAudioOnly: Boolean,
+            isInPipMode: Boolean
+        ): Boolean {
+            return !isAudioOnly && !isInPipMode
+        }
+    }
+
+    private val scope = CoroutineScope(
+        Dispatchers.Main +
+            SupervisorJob() +
+            CoroutineExceptionHandler { _, _ -> }
+    )
+    private var progressJob: Job? = null
+    private var sleepTimerJob: Job? = null
+
+    val equalizerController = EqualizerController()
+    val smartThumbnailManager = SmartThumbnailManager.getInstance(appContext)
+    private val fallbackRepository by lazy { MediaRepository(appContext) }
+
+    private val _uiState = MutableStateFlow(PlayerUiState())
+    val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private val _progressState = MutableStateFlow(PlaybackProgressState())
+    val progressState: StateFlow<PlaybackProgressState> = _progressState.asStateFlow()
+
+    var onSavePositionRequest: ((videoId: String, positionMs: Long, durationMs: Long, isEnded: Boolean) -> Unit)? = null
+    var onVideoPlaybackStarted: ((videoId: String) -> Unit)? = null
+
+    private var serviceControllerStarted = false
+    private var activeMediaController: MediaController? = null
+
+    private val suppressionLock = Any()
+    private val suppressedSaveVideoIds = mutableSetOf<String>()
+
+    // Playlist queue
+    private val queue = mutableListOf<VideoEntity>()
+    private var queueIndex = 0
+    var rememberedBrightnessLevel: Float? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
+            if (isPlaying) {
+                startProgressTracker()
+            } else {
+                stopProgressTracker()
+                val vid = _uiState.value.currentVideo?.id
+                if (vid != null) {
+                    dispatchPositionSave(
+                        vid,
+                        exoPlayer.currentPosition.coerceAtLeast(0L),
+                        exoPlayer.duration.coerceAtLeast(0L),
+                        exoPlayer.playbackState == Player.STATE_ENDED
+                    )
+                }
+            }
+            ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val isBuffering = playbackState == Player.STATE_BUFFERING
+            val isEnded = playbackState == Player.STATE_ENDED
+            val duration = exoPlayer.duration.coerceAtLeast(0L)
+
+            _uiState.value = _uiState.value.copy(
+                isBuffering = isBuffering,
+                isEnded = isEnded,
+                durationMs = duration
+            )
+            _progressState.value = _progressState.value.copy(
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                durationMs = duration.takeIf { it > 0L } ?: _uiState.value.currentVideo?.duration ?: 0L,
+                bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            )
+
+            if (isEnded) {
+                _uiState.value.currentVideo?.id?.let { vid ->
+                    dispatchPositionSave(vid, duration, duration, true)
+                }
+                if (hasNextInQueue()) {
+                    playNextInQueue()
+                } else if (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.isNotEmpty()) {
+                    queueIndex = 0
+                    playVideo(queue[0], 0L)
+                    updateQueueState()
+                }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            extractTracks(tracks)
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            if (audioSessionId > 0) {
+                try {
+                    equalizerController.attachAudioSession(audioSessionId)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _uiState.value = _uiState.value.copy(
+                errorMessage = "Playback Error: ${error.localizedMessage ?: "Unknown media error"}"
+            )
+        }
+    }
+
+    val exoPlayer: ExoPlayer by lazy {
+        val renderersFactory = DefaultRenderersFactory(appContext)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(appContext, renderersFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .build()
+            .apply {
+                playWhenReady = true
+                addListener(playerListener)
+            }
+    }
+
+    init {
+        getOrCreateMediaSession()
+    }
+
+    fun getOrCreateMediaSession(): MediaSession? {
+        if (activeMediaSession == null) {
+            try {
+                activeMediaSession = MediaSession.Builder(appContext, exoPlayer).build()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return activeMediaSession
+    }
+
+    fun ensureMediaServiceConnected() {
+        if (serviceControllerStarted) return
+        serviceControllerStarted = true
+        try {
+            val token = SessionToken(appContext, ComponentName(appContext, ToWatchMediaPlaybackService::class.java))
+            val controllerFuture = MediaController.Builder(appContext, token).buildAsync()
+            controllerFuture.addListener(
+                {
+                    try {
+                        activeMediaController = controllerFuture.get()
+                    } catch (_: Exception) {
+                        serviceControllerStarted = false
+                    }
+                },
+                ContextCompat.getMainExecutor(appContext)
+            )
+        } catch (_: Exception) {
+            serviceControllerStarted = false
+        }
+    }
+
+    fun isVideoSuppressed(videoId: String): Boolean = synchronized(suppressionLock) {
+        suppressedSaveVideoIds.contains(videoId)
+    }
+
+    fun unsuppressVideo(videoId: String) {
+        synchronized(suppressionLock) {
+            suppressedSaveVideoIds.remove(videoId)
+        }
+    }
+
+    fun suppressAndClearIfInactive(videoId: String) {
+        synchronized(suppressionLock) {
+            suppressedSaveVideoIds.add(videoId)
+        }
+        val state = _uiState.value
+        val matchesCurrent = state.currentVideo?.id == videoId
+        if (matchesCurrent && (!state.isAudioOnly || !state.isPlaying)) {
+            clearLoadedMediaInternal()
+        }
+    }
+
+    fun suppressAllAndClearIfInactive(videoIds: Collection<String>) {
+        synchronized(suppressionLock) {
+            suppressedSaveVideoIds.addAll(videoIds)
+            _uiState.value.currentVideo?.id?.let { suppressedSaveVideoIds.add(it) }
+            queue.forEach { suppressedSaveVideoIds.add(it.id) }
+        }
+        val state = _uiState.value
+        if (state.currentVideo != null && (!state.isAudioOnly || !state.isPlaying)) {
+            clearLoadedMediaInternal()
+        }
+    }
+
+    private fun clearLoadedMediaInternal() {
+        stopProgressTracker()
+        sleepTimerJob?.cancel()
+        queue.clear()
+        queueIndex = 0
+        _uiState.value = _uiState.value.copy(
+            currentVideo = null,
+            isPlaying = false,
+            isBuffering = false,
+            isEnded = false,
+            currentPositionMs = 0L,
+            durationMs = 0L,
+            bufferedPositionMs = 0L,
+            isAudioOnly = false,
+            sleepTimerMinutesRemaining = 0,
+            hasNext = false,
+            hasPrevious = false,
+            errorMessage = null
+        )
+        _progressState.value = PlaybackProgressState()
+        try {
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        } catch (_: Exception) {}
+        ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+    }
+
+    private fun dispatchPositionSave(vid: String, posMs: Long, durMs: Long, isEnded: Boolean) {
+        if (isVideoSuppressed(vid)) return
+        val customHandler = onSavePositionRequest
+        if (customHandler != null) {
+            customHandler.invoke(vid, posMs, durMs, isEnded)
+        } else {
+            val normalized = normalizeProgressForPersistence(posMs, durMs, isEnded) ?: return
+            scope.launch(Dispatchers.IO) {
+                try {
+                    if (!isVideoSuppressed(vid)) {
+                        fallbackRepository.updatePlaybackPosition(vid, normalized)
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun setQueue(videos: List<VideoEntity>, startIndex: Int = 0) {
+        queue.clear()
+        queue.addAll(videos)
+        queueIndex = startIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
+        updateQueueState()
+    }
+
+    fun hasNextInQueue(): Boolean = queue.isNotEmpty() && (
+        queueIndex < queue.size - 1 || (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1)
+    )
+
+    fun hasPreviousInQueue(): Boolean = queue.isNotEmpty() && (
+        queueIndex > 0 || (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1)
+    )
+
+    fun playNextInQueue(): Boolean {
+        if (queue.isEmpty()) return false
+        val nextIdx = when {
+            queueIndex < queue.size - 1 -> queueIndex + 1
+            exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1 -> 0
+            else -> return false
+        }
+        reportCurrentProgressSnapshot()
+        queueIndex = nextIdx
+        playVideo(queue[queueIndex], 0L)
+        updateQueueState()
+        return true
+    }
+
+    fun playPreviousInQueue(): Boolean {
+        if (queue.isEmpty()) return false
+        val prevIdx = when {
+            queueIndex > 0 -> queueIndex - 1
+            exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1 -> queue.size - 1
+            else -> return false
+        }
+        reportCurrentProgressSnapshot()
+        queueIndex = prevIdx
+        playVideo(queue[queueIndex], 0L)
+        updateQueueState()
+        return true
+    }
+
+    fun playQueueItemAt(index: Int) {
+        if (index !in queue.indices) return
+        if (index == queueIndex && _uiState.value.currentVideo?.id == queue[index].id) return
+        reportCurrentProgressSnapshot()
+        queueIndex = index
+        playVideo(queue[queueIndex], 0L)
+        updateQueueState()
+    }
+
+    fun removeQueueItemAt(index: Int) {
+        if (index !in queue.indices || queue.size <= 1) return
+        if (index == queueIndex) {
+            queue.removeAt(index)
+            if (queueIndex >= queue.size) {
+                queueIndex = queue.size - 1
+            }
+            playVideo(queue[queueIndex], 0L)
+        } else {
+            queue.removeAt(index)
+            if (index < queueIndex) {
+                queueIndex = (queueIndex - 1).coerceAtLeast(0)
+            }
+        }
+        updateQueueState()
+    }
+
+    private fun reportCurrentProgressSnapshot() {
+        val vid = _uiState.value.currentVideo?.id ?: return
+        try {
+            dispatchPositionSave(
+                vid,
+                exoPlayer.currentPosition.coerceAtLeast(0L),
+                exoPlayer.duration.coerceAtLeast(0L),
+                exoPlayer.playbackState == Player.STATE_ENDED
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun updateQueueState() {
+        _uiState.value = _uiState.value.copy(
+            hasNext = hasNextInQueue(),
+            hasPrevious = hasPreviousInQueue(),
+            queueItems = queue.toList(),
+            currentQueueIndex = queueIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        )
+    }
+
+    fun playVideo(video: VideoEntity, startPositionMs: Long = 0L) {
+        unsuppressVideo(video.id)
+        onVideoPlaybackStarted?.invoke(video.id)
+        val safeStart = startPositionMs.coerceAtLeast(0L)
+        _uiState.value = _uiState.value.copy(
+            currentVideo = video,
+            currentPositionMs = safeStart,
+            errorMessage = null,
+            isEnded = false
+        )
+        _progressState.value = PlaybackProgressState(
+            positionMs = safeStart,
+            durationMs = video.duration.coerceAtLeast(0L),
+            bufferedPositionMs = 0L
+        )
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(video.title)
+            .setArtist(video.folderName.ifBlank { "To Watch" })
+            .setDisplayTitle(video.title)
+            .setArtworkUri(Uri.parse(video.uri))
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(video.uri))
+            .setMediaMetadata(metadata)
+            .build()
+
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, _uiState.value.isAudioOnly)
+            .build()
+
+        exoPlayer.setMediaItem(mediaItem, safeStart)
+        exoPlayer.prepare()
+        exoPlayer.play()
+
+        if (_uiState.value.isAudioOnly) {
+            ensureMediaServiceConnected()
+        }
+
+        try {
+            equalizerController.attachAudioSession(exoPlayer.audioSessionId)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
+        startProgressTracker()
+        updateQueueState()
+        ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+    }
+
+    fun playWithExternalSubtitle(video: VideoEntity, subtitleUri: Uri, mimeType: String = MimeTypes.APPLICATION_SUBRIP) {
+        val subtitle = MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+            .setMimeType(mimeType)
+            .setLanguage("Custom")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(video.title)
+            .setArtist(video.folderName)
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(video.uri))
+            .setSubtitleConfigurations(listOf(subtitle))
+            .setMediaMetadata(metadata)
+            .build()
+
+        _uiState.value = _uiState.value.copy(currentVideo = video, errorMessage = null)
+        val pos = exoPlayer.currentPosition
+        exoPlayer.setMediaItem(mediaItem, pos)
+        exoPlayer.prepare()
+        exoPlayer.play()
+    }
+
+    fun togglePlayPause() {
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        } else {
+            if (_uiState.value.isEnded) {
+                exoPlayer.seekTo(0L)
+            }
+            exoPlayer.play()
+        }
+    }
+
+    fun pausePlayback(resetAudioOnly: Boolean = false, saveProgress: Boolean = true) {
+        if (saveProgress) {
+            reportCurrentProgressSnapshot()
+        }
+        try {
+            if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
+                exoPlayer.pause()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        if (resetAudioOnly && _uiState.value.isAudioOnly) {
+            setAudioOnly(false)
+        }
+        ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+    }
+
+    fun seekTo(positionMs: Long) {
+        val dur = exoPlayer.duration
+        val effectiveDur = dur.takeIf { it > 0L } ?: _uiState.value.currentVideo?.duration ?: 0L
+        val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        exoPlayer.seekTo(target)
+        _progressState.value = _progressState.value.copy(
+            positionMs = target,
+            durationMs = effectiveDur
+        )
+        _uiState.value = _uiState.value.copy(currentPositionMs = target)
+        _uiState.value.currentVideo?.id?.let { vid ->
+            dispatchPositionSave(vid, target, dur.coerceAtLeast(0L), false)
+        }
+        ToWatchMiniPlayerWidgetProvider.notifyProgressTick(
+            context = appContext,
+            positionMs = target,
+            durationMs = effectiveDur,
+            isPlaying = exoPlayer.isPlaying
+        )
+    }
+
+    fun seekDelta(deltaMs: Long) {
+        val dur = exoPlayer.duration
+        val effectiveDur = dur.takeIf { it > 0L } ?: _uiState.value.currentVideo?.duration ?: 0L
+        val rawTarget = exoPlayer.currentPosition + deltaMs
+        val target = if (dur > 0L) rawTarget.coerceIn(0L, dur) else rawTarget.coerceAtLeast(0L)
+        exoPlayer.seekTo(target)
+        _progressState.value = _progressState.value.copy(
+            positionMs = target,
+            durationMs = effectiveDur
+        )
+        _uiState.value = _uiState.value.copy(currentPositionMs = target)
+        _uiState.value.currentVideo?.id?.let { vid ->
+            dispatchPositionSave(vid, target, dur.coerceAtLeast(0L), false)
+        }
+        ToWatchMiniPlayerWidgetProvider.notifyProgressTick(
+            context = appContext,
+            positionMs = target,
+            durationMs = effectiveDur,
+            isPlaying = exoPlayer.isPlaying
+        )
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        exoPlayer.setPlaybackSpeed(speed)
+        _uiState.value = _uiState.value.copy(playbackSpeed = speed)
+    }
+
+    fun setVolume(volume: Float) {
+        val safeVol = volume.coerceIn(0.0f, 2.0f)
+        exoPlayer.volume = safeVol
+        _uiState.value = _uiState.value.copy(volume = safeVol)
+    }
+
+    fun setResizeMode(mode: ResizeMode) {
+        _uiState.value = _uiState.value.copy(resizeMode = mode)
+    }
+
+    fun toggleRepeatMode() {
+        val next = when (exoPlayer.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ONE
+            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+        exoPlayer.repeatMode = next
+        _uiState.value = _uiState.value.copy(
+            repeatMode = next,
+            hasNext = hasNextInQueue(),
+            hasPrevious = hasPreviousInQueue()
+        )
+    }
+
+    fun setScreenLocked(locked: Boolean) {
+        _uiState.value = _uiState.value.copy(isLocked = locked)
+    }
+
+    fun setAudioOnly(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(isAudioOnly = enabled)
+        try {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, enabled)
+                .build()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        if (enabled) {
+            ensureMediaServiceConnected()
+        }
+        ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+    }
+
+    fun toggleAudioOnly() {
+        setAudioOnly(!_uiState.value.isAudioOnly)
+    }
+
+    fun stopAndExitAudioOnly() {
+        pausePlayback(resetAudioOnly = true)
+    }
+
+    fun setSubtitleDelay(delayMs: Long) {
+        _uiState.value = _uiState.value.copy(subtitleDelayMs = delayMs)
+    }
+
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = 0)
+            return
+        }
+
+        _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = minutes)
+        sleepTimerJob = scope.launch {
+            var remaining = minutes
+            while (remaining > 0) {
+                delay(60_000L)
+                remaining--
+                _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = remaining)
+            }
+            exoPlayer.pause()
+            _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = 0)
+        }
+    }
+
+    /**
+     * Video Screenshot Capture
+     * Extracts exact high-resolution frame at current position and saves to cache
+     */
+    suspend fun captureCurrentFrame(context: Context): Uri? {
+        val video = _uiState.value.currentVideo ?: return null
+        val currentPositionMs = withContext(Dispatchers.Main.immediate) {
+            exoPlayer.currentPosition
+        }
+        val currentPositionUs = currentPositionMs * 1000L
+
+        return withContext(Dispatchers.IO) {
+            var bitmap: Bitmap? = null
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (video.uri.startsWith("content://") || video.uri.startsWith("file://")) {
+                    retriever.setDataSource(context, Uri.parse(video.uri))
+                } else {
+                    retriever.setDataSource(video.uri, HashMap<String, String>())
+                }
+                bitmap = retriever.getFrameAtTime(currentPositionUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            } finally {
+                try {
+                    retriever.release()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+
+            if (bitmap == null) return@withContext null
+
+            try {
+                val dir = File(context.cacheDir, "screenshots").apply { mkdirs() }
+                val file = File(dir, "Screenshot_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
+            }
+        }
+    }
+
+    private fun extractTracks(tracks: Tracks) {
+        val audioList = mutableListOf<AudioTrackInfo>()
+        val subtitleList = mutableListOf<SubtitleTrackInfo>()
+
+        for (groupIndex in 0 until tracks.groups.size) {
+            val group = tracks.groups[groupIndex]
+            val trackType = group.type
+
+            for (trackIndex in 0 until group.length) {
+                val format = group.getTrackFormat(trackIndex)
+                val isSelected = group.isTrackSelected(trackIndex)
+                val lang = format.language ?: "Undetermined"
+                val label = format.label ?: if (lang != "Undetermined") lang else "Track ${trackIndex + 1}"
+
+                if (trackType == C.TRACK_TYPE_AUDIO) {
+                    audioList.add(
+                        AudioTrackInfo(
+                            groupIndex = groupIndex,
+                            trackIndex = trackIndex,
+                            id = format.id ?: "$groupIndex-$trackIndex",
+                            label = label,
+                            language = lang,
+                            channelCount = format.channelCount,
+                            isSelected = isSelected
+                        )
+                    )
+                } else if (trackType == C.TRACK_TYPE_TEXT) {
+                    subtitleList.add(
+                        SubtitleTrackInfo(
+                            groupIndex = groupIndex,
+                            trackIndex = trackIndex,
+                            id = format.id ?: "$groupIndex-$trackIndex",
+                            label = label,
+                            language = lang,
+                            isSelected = isSelected
+                        )
+                    )
+                }
+            }
+        }
+
+        _uiState.value = _uiState.value.copy(
+            availableAudioTracks = audioList,
+            availableSubtitleTracks = subtitleList
+        )
+    }
+
+    fun selectAudioTrack(audioTrack: AudioTrackInfo) {
+        val tracks = exoPlayer.currentTracks
+        if (audioTrack.groupIndex < tracks.groups.size) {
+            val group = tracks.groups[audioTrack.groupIndex]
+            val override = TrackSelectionOverride(group.mediaTrackGroup, audioTrack.trackIndex)
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setOverrideForType(override)
+                .build()
+        }
+    }
+
+    fun selectSubtitleTrack(subtitleTrack: SubtitleTrackInfo?) {
+        if (subtitleTrack == null) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            _uiState.value = _uiState.value.copy(isSubtitlesEnabled = false)
+        } else {
+            val tracks = exoPlayer.currentTracks
+            if (subtitleTrack.groupIndex < tracks.groups.size) {
+                val group = tracks.groups[subtitleTrack.groupIndex]
+                val override = TrackSelectionOverride(group.mediaTrackGroup, subtitleTrack.trackIndex)
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(override)
+                    .build()
+                _uiState.value = _uiState.value.copy(isSubtitlesEnabled = true)
+            }
+        }
+    }
+
+    private fun startProgressTracker() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            var lastWidgetSecond = -1L
+            while (isActive) {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.takeIf { it > 0L } ?: _uiState.value.currentVideo?.duration ?: 0L
+                val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                _progressState.value = PlaybackProgressState(
+                    positionMs = pos,
+                    durationMs = dur,
+                    bufferedPositionMs = buf
+                )
+                val currentSecond = pos / 1000L
+                if (currentSecond != lastWidgetSecond) {
+                    lastWidgetSecond = currentSecond
+                    ToWatchMiniPlayerWidgetProvider.notifyProgressTick(
+                        context = appContext,
+                        positionMs = pos,
+                        durationMs = dur,
+                        isPlaying = exoPlayer.isPlaying
+                    )
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun stopProgressTracker() {
+        progressJob?.cancel()
+        progressJob = null
+    }
+
+    fun release() {
+        stopProgressTracker()
+        sleepTimerJob?.cancel()
+        equalizerController.release()
+        try {
+            activeMediaSession?.release()
+            activeMediaSession = null
+            exoPlayer.removeListener(playerListener)
+            exoPlayer.release()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+}
