@@ -88,6 +88,9 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
 
+    private val _lastUpdateCheckedAtMs = MutableStateFlow<Long?>(null)
+    val lastUpdateCheckedAtMs: StateFlow<Long?> = _lastUpdateCheckedAtMs.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -919,34 +922,36 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         shareManager.stopSession()
     }
 
-    fun checkForAppUpdates(overrideRepoSlug: String? = null) {
-        if (_updateState.value is AppUpdateState.Checking) return
-        val slug = overrideRepoSlug ?: preferences.value.updateRepoSlug
-        _updateState.value = AppUpdateState.Checking
-        viewModelScope.launch {
-            _updateState.value = AppUpdateChecker.checkGitHubRelease(
-                rawRepoSlug = slug,
-                installedVersion = BuildConfig.VERSION_NAME
-            )
-        }
-    }
+    private var updateCheckJob: Job? = null
 
-    fun saveUpdateRepoSlug(rawInput: String): Boolean {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) {
-            viewModelScope.launch {
-                preferencesManager.setUpdateRepoSlug("")
-                _updateState.value = AppUpdateState.Idle
+    fun checkForAppUpdates(silent: Boolean = false) {
+        if (silent) {
+            if (_updateState.value !is AppUpdateState.Idle || updateCheckJob?.isActive == true) return
+            updateCheckJob = viewModelScope.launch {
+                val result = AppUpdateChecker.checkGitHubRelease(
+                    installedVersion = BuildConfig.VERSION_NAME,
+                    preferDebugAsset = BuildConfig.DEBUG
+                )
+                // Only surface silent background results when they confirm status; keep offline errors quiet
+                if (result !is AppUpdateState.Error) {
+                    _updateState.value = result
+                    _lastUpdateCheckedAtMs.value = System.currentTimeMillis()
+                }
             }
-            return true
+            return
         }
-        val normalized = AppUpdateChecker.normalizeRepoSlug(trimmed)
-        if (normalized.isEmpty()) return false
-        viewModelScope.launch {
-            preferencesManager.setUpdateRepoSlug(normalized)
-            _updateState.value = AppUpdateState.Idle
+
+        if (_updateState.value is AppUpdateState.Checking) return
+        updateCheckJob?.cancel()
+        _updateState.value = AppUpdateState.Checking
+        updateCheckJob = viewModelScope.launch {
+            val result = AppUpdateChecker.checkGitHubRelease(
+                installedVersion = BuildConfig.VERSION_NAME,
+                preferDebugAsset = BuildConfig.DEBUG
+            )
+            _updateState.value = result
+            _lastUpdateCheckedAtMs.value = System.currentTimeMillis()
         }
-        return true
     }
 
     override fun onCleared() {

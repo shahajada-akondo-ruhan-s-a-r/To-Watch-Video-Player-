@@ -91,7 +91,8 @@ class HomeAndDuplicatesRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Downloads").assertIsDisplayed()
         }
-        assertEquals("com.towatch.videoplayer", app.packageName)
+        val expectedPackage = if (BuildConfig.DEBUG) "com.towatch.videoplayer.debug" else "com.towatch.videoplayer"
+        assertEquals(expectedPackage, app.packageName)
     }
 
     @Test

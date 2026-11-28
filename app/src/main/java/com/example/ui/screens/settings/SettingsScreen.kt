@@ -96,6 +96,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -177,7 +178,8 @@ private data class SettingsHubEntry(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    val testTag: String
+    val testTag: String,
+    val badgeText: String? = null
 )
 
 private fun resizeModeLabel(mode: String): String = when (mode.lowercase()) {
@@ -202,11 +204,16 @@ fun SettingsScreen(
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val cacheBreakdown by viewModel.cacheBreakdown.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val lastUpdateCheckedAtMs by viewModel.lastUpdateCheckedAtMs.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(Unit) {
+        viewModel.checkForAppUpdates(silent = true)
+    }
 
     var currentCategory by remember { mutableStateOf(SettingsCategory.HUB) }
     val categoryListStates = remember {
@@ -236,7 +243,6 @@ fun SettingsScreen(
     var showSeekIntervalDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showUpdateResultDialog by remember { mutableStateOf(false) }
-    var showUpdateRepoDialog by remember { mutableStateOf(false) }
     var showPinResetDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showLibraryLocationsDialog by remember { mutableStateOf(false) }
@@ -365,7 +371,7 @@ fun SettingsScreen(
                     val categoryState = categoryListStates.getValue(activeCategory)
                     when (activeCategory) {
                         SettingsCategory.HUB -> {
-                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel) {
+                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel, updateState) {
                                 listOf(
                                     SettingsHubEntry(
                                         category = SettingsCategory.APPEARANCE,
@@ -421,7 +427,10 @@ fun SettingsScreen(
                                         title = "Language & About",
                                         subtitle = "Language, updates, donate & v${BuildConfig.VERSION_NAME}",
                                         icon = Icons.Default.Translate,
-                                        testTag = "settings_cat_language_about"
+                                        testTag = "settings_cat_language_about",
+                                        badgeText = (updateState as? AppUpdateState.UpdateAvailable)?.let {
+                                            "Update v${it.latestVersion}"
+                                        }
                                     )
                                 )
                             }
@@ -485,19 +494,42 @@ fun SettingsScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            Surface(
-                                                shape = ToWatchGlass.PillShape,
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                            ) {
-                                                Text(
-                                                    text = "v${BuildConfig.VERSION_NAME}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.Bold,
+                                            val availableUpdate = updateState as? AppUpdateState.UpdateAvailable
+                                            if (availableUpdate != null) {
+                                                Surface(
+                                                    shape = ToWatchGlass.PillShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
                                                     modifier = Modifier
-                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                                        .testTag("settings_version_badge")
-                                                )
+                                                        .clip(ToWatchGlass.PillShape)
+                                                        .clickable {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            currentCategory = SettingsCategory.LANGUAGE_ABOUT
+                                                        }
+                                                        .testTag("settings_hub_update_badge")
+                                                ) {
+                                                    Text(
+                                                        text = "Update v${availableUpdate.latestVersion}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                Surface(
+                                                    shape = ToWatchGlass.PillShape,
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "v${BuildConfig.VERSION_NAME}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                            .testTag("settings_version_badge")
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1296,6 +1328,9 @@ fun SettingsScreen(
                         }
 
                         SettingsCategory.LANGUAGE_ABOUT -> {
+                            LaunchedEffect(Unit) {
+                                viewModel.checkForAppUpdates(silent = true)
+                            }
                             LazyColumn(
                                 state = categoryState,
                                 modifier = Modifier
@@ -1311,14 +1346,16 @@ fun SettingsScreen(
                             ) {
                                 languageAboutItems(
                                     appLanguage = preferences.appLanguage,
-                                    updateRepoSlug = preferences.updateRepoSlug,
                                     updateState = updateState,
+                                    lastCheckedAtMs = lastUpdateCheckedAtMs,
                                     onOpenLanguageDialog = { showLanguageDialog = true },
                                     onCheckForUpdates = {
                                         showUpdateResultDialog = true
-                                        viewModel.checkForAppUpdates()
+                                        viewModel.checkForAppUpdates(silent = false)
                                     },
-                                    onConfigureUpdateRepo = { showUpdateRepoDialog = true }
+                                    onAutoCheckUpdates = {
+                                        viewModel.checkForAppUpdates(silent = true)
+                                    }
                                 )
                             }
                         }
@@ -1596,21 +1633,7 @@ fun SettingsScreen(
         UpdateStatusResultDialog(
             updateState = updateState,
             onDismiss = { showUpdateResultDialog = false },
-            onConfigureRepo = { showUpdateRepoDialog = true }
-        )
-    }
-
-    if (showUpdateRepoDialog) {
-        UpdateRepoConfigDialog(
-            currentSlug = preferences.updateRepoSlug,
-            onDismiss = { showUpdateRepoDialog = false },
-            onSave = { rawInput ->
-                val ok = viewModel.saveUpdateRepoSlug(rawInput)
-                if (ok) {
-                    Toast.makeText(context, "Update repository saved", Toast.LENGTH_SHORT).show()
-                }
-                ok
-            }
+            onRetry = { viewModel.checkForAppUpdates(silent = false) }
         )
     }
 
@@ -1843,6 +1866,25 @@ private fun SettingsCategoryHubRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (entry.badgeText != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = ToWatchGlass.PillShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.testTag("${entry.testTag}_badge")
+                ) {
+                    Text(
+                        text = entry.badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

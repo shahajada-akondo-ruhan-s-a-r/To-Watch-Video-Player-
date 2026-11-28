@@ -259,7 +259,8 @@ class ExampleUnitTest {
 
     @Test
     fun `test applicationId is configured to com_towatch_videoplayer`() {
-        assertEquals("com.towatch.videoplayer", BuildConfig.APPLICATION_ID)
+        val expectedId = if (BuildConfig.DEBUG) "com.towatch.videoplayer.debug" else "com.towatch.videoplayer"
+        assertEquals(expectedId, BuildConfig.APPLICATION_ID)
     }
 
     @Test

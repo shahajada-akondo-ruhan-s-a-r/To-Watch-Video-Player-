@@ -18,6 +18,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,18 +35,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.CurrencyBitcoin
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -55,7 +63,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,7 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -75,7 +82,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -84,100 +91,148 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.utils.AppUpdateChecker
 import com.example.utils.AppUpdateState
 import com.example.utils.LocaleHelper
 import kotlinx.coroutines.delay
 
 const val NAGAD_DONATE_NUMBER = "01967154779"
+private const val NAGAD_USSD_URI = "tel:*167%23"
 
 private data class UpcomingGateway(
     val name: String,
     val subtitle: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val tintColor: Color
 )
 
 private val bangladeshUpcomingGateways = listOf(
-    UpcomingGateway("bKash", "Personal & Payment wallet", Icons.Default.AccountBalanceWallet),
-    UpcomingGateway("Rocket", "DBBL mobile banking", Icons.Default.AccountBalanceWallet),
-    UpcomingGateway("Upay & Others", "Additional local wallets", Icons.Default.AccountBalanceWallet)
+    UpcomingGateway(
+        name = "bKash",
+        subtitle = "Personal & Payment wallet",
+        icon = Icons.Default.AccountBalanceWallet,
+        tintColor = Color(0xFFD81B60)
+    ),
+    UpcomingGateway(
+        name = "Rocket",
+        subtitle = "DBBL mobile banking",
+        icon = Icons.Default.RocketLaunch,
+        tintColor = Color(0xFF7B1FA2)
+    ),
+    UpcomingGateway(
+        name = "Upay & Others",
+        subtitle = "Additional local wallets",
+        icon = Icons.Default.Payments,
+        tintColor = Color(0xFF0288D1)
+    )
 )
 
 private val internationalUpcomingGateways = listOf(
-    UpcomingGateway("PayPal", "Global wallet & cards", Icons.Default.Public),
-    UpcomingGateway("Stripe", "Visa, Mastercard & Apple Pay", Icons.Default.CreditCard),
-    UpcomingGateway("Binance Pay", "USDT & crypto transfers", Icons.Default.CurrencyBitcoin),
-    UpcomingGateway("UPI & More", "Instant regional transfers", Icons.Default.Language)
+    UpcomingGateway(
+        name = "PayPal",
+        subtitle = "Global wallet & cards",
+        icon = Icons.Default.Public,
+        tintColor = Color(0xFF005EA6)
+    ),
+    UpcomingGateway(
+        name = "Stripe",
+        subtitle = "Visa, Mastercard & Apple Pay",
+        icon = Icons.Default.CreditCard,
+        tintColor = Color(0xFF5469D4)
+    ),
+    UpcomingGateway(
+        name = "Binance Pay",
+        subtitle = "USDT & crypto transfers",
+        icon = Icons.Default.CurrencyBitcoin,
+        tintColor = Color(0xFFD99B00)
+    ),
+    UpcomingGateway(
+        name = "UPI & More",
+        subtitle = "Instant regional transfers",
+        icon = Icons.Default.AccountBalance,
+        tintColor = Color(0xFF0F9D58)
+    )
 )
 
 private val ExpressiveCardShape = RoundedCornerShape(24.dp)
 
 internal fun LazyListScope.languageAboutItems(
     appLanguage: String,
-    updateRepoSlug: String,
     updateState: AppUpdateState,
+    lastCheckedAtMs: Long?,
     onOpenLanguageDialog: () -> Unit,
     onCheckForUpdates: () -> Unit,
-    onConfigureUpdateRepo: () -> Unit
+    onAutoCheckUpdates: () -> Unit
 ) {
     item(key = "language_section") {
-        ExpressiveSectionHeader(
-            title = stringResource(R.string.language_region),
-            subtitle = "Display language and localization"
-        )
-        Card(
-            shape = ExpressiveCardShape,
-            colors = ToWatchGlass.cardColors(),
-            border = ToWatchGlass.cardBorder(),
-            elevation = ToWatchGlass.cardElevation(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            val interaction = remember { MutableInteractionSource() }
-            val haptic = LocalHapticFeedback.current
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 60.dp)
-                    .applePressScale(interaction, pressedScale = 0.985f)
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = LocalIndication.current
-                    ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenLanguageDialog()
-                    }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExpressiveSectionHeader(
+                title = stringResource(R.string.language_region),
+                subtitle = "Display language and localization"
+            )
+            Card(
+                shape = ExpressiveCardShape,
+                colors = ToWatchGlass.cardColors(),
+                border = ToWatchGlass.cardBorder(),
+                elevation = ToWatchGlass.cardElevation(),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Default.Translate,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.application_language),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = LocaleHelper.getLanguageDisplayName(appLanguage),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer
+                val interaction = remember { MutableInteractionSource() }
+                val haptic = LocalHapticFeedback.current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 60.dp)
+                        .applePressScale(interaction, pressedScale = 0.985f)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = LocalIndication.current
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenLanguageDialog()
+                        }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Change",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Translate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.application_language),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = LocaleHelper.getLanguageDisplayName(appLanguage),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
@@ -185,10 +240,10 @@ internal fun LazyListScope.languageAboutItems(
 
     item(key = "updates_section") {
         UpdatesDistributionSection(
-            updateRepoSlug = updateRepoSlug,
             updateState = updateState,
+            lastCheckedAtMs = lastCheckedAtMs,
             onCheckForUpdates = onCheckForUpdates,
-            onConfigureUpdateRepo = onConfigureUpdateRepo
+            onAutoCheckUpdates = onAutoCheckUpdates
         )
     }
 
@@ -196,12 +251,8 @@ internal fun LazyListScope.languageAboutItems(
         DonateSupportSection()
     }
 
-    item(key = "about_section") {
-        AboutAppSection()
-    }
-
-    item(key = "privacy_section") {
-        PrivacySummarySection()
+    item(key = "version_footer") {
+        SubtleVersionFooter()
     }
 }
 
@@ -213,7 +264,7 @@ private fun ExpressiveSectionHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         Text(
             text = title,
@@ -232,22 +283,25 @@ private fun ExpressiveSectionHeader(
 
 @Composable
 private fun UpdatesDistributionSection(
-    updateRepoSlug: String,
     updateState: AppUpdateState,
+    lastCheckedAtMs: Long?,
     onCheckForUpdates: () -> Unit,
-    onConfigureUpdateRepo: () -> Unit
+    onAutoCheckUpdates: () -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val checkInteraction = remember { MutableInteractionSource() }
-    val repoInteraction = remember { MutableInteractionSource() }
     val isChecking = updateState is AppUpdateState.Checking
+
+    LaunchedEffect(Unit) {
+        onAutoCheckUpdates()
+    }
 
     val latestLabel = when (updateState) {
         AppUpdateState.Idle -> "Up to date"
         AppUpdateState.Checking -> "Checking..."
         is AppUpdateState.UpToDate -> "Up to date"
-        is AppUpdateState.UpdateAvailable -> "v${updateState.latestVersion}"
+        is AppUpdateState.UpdateAvailable -> "v${updateState.latestVersion} available"
         is AppUpdateState.Error -> "Check failed"
     }
 
@@ -299,74 +353,30 @@ private fun UpdatesDistributionSection(
                         },
                         label = "latest_version_status"
                     ) { label ->
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = when (updateState) {
-                                is AppUpdateState.UpdateAvailable -> MaterialTheme.colorScheme.primary
-                                is AppUpdateState.Error -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.onSurface
+                        if (updateState is AppUpdateState.UpdateAvailable) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
                             }
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        0.8.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .applePressScale(repoInteraction, pressedScale = 0.985f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(
-                            interactionSource = repoInteraction,
-                            indication = LocalIndication.current
-                        ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onConfigureUpdateRepo()
-                        }
-                        .testTag("configure_update_repo_row")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        } else {
                             Text(
-                                text = "GitHub release source",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = updateRepoSlug.ifBlank { "Tap to link owner/repo" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = if (updateRepoSlug.isNotBlank()) JetBrainsMonoFontFamily else null,
-                                fontWeight = FontWeight.Medium,
-                                color = if (updateRepoSlug.isNotBlank()) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when (updateState) {
+                                    is AppUpdateState.Error -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit GitHub repository",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
                 }
 
@@ -380,7 +390,11 @@ private fun UpdatesDistributionSection(
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                        if (updateState is AppUpdateState.UpdateAvailable) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                        }
                     ),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     modifier = Modifier
@@ -402,17 +416,33 @@ private fun UpdatesDistributionSection(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.SystemUpdateAlt,
+                            imageVector = if (updateState is AppUpdateState.UpdateAvailable) {
+                                Icons.Default.NewReleases
+                            } else {
+                                Icons.Default.SystemUpdateAlt
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Check for updates",
+                            text = if (updateState is AppUpdateState.UpdateAvailable) {
+                                "View update (v${updateState.latestVersion})"
+                            } else {
+                                "Check for updates"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+
+                if (lastCheckedAtMs != null) {
+                    ExpressiveKeyValueRow(
+                        label = "Last checked",
+                        value = AppUpdateChecker.formatCheckedTime(lastCheckedAtMs),
+                        valueTestTag = "updates_last_checked_text"
+                    )
                 }
 
                 Text(
@@ -430,6 +460,7 @@ private fun DonateSupportSection() {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val copyInteraction = remember { MutableInteractionSource() }
+    val dialInteraction = remember { MutableInteractionSource() }
     var copiedRecently by remember { mutableStateOf(false) }
 
     LaunchedEffect(copiedRecently) {
@@ -439,7 +470,7 @@ private fun DonateSupportSection() {
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExpressiveSectionHeader(
             title = "Donate & Support",
             subtitle = "Support independent Android development"
@@ -471,20 +502,20 @@ private fun DonateSupportSection() {
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(42.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Favorite,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -512,7 +543,7 @@ private fun DonateSupportSection() {
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -566,7 +597,7 @@ private fun DonateSupportSection() {
                             },
                             interactionSource = copyInteraction,
                             shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 48.dp)
                                 .applePressScale(copyInteraction, pressedScale = 0.94f)
@@ -589,6 +620,43 @@ private fun DonateSupportSection() {
                     }
                 }
 
+                // Quick Dial *167# USSD Shortcut (zero-permission ACTION_DIAL)
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        runCatching {
+                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse(NAGAD_USSD_URI))
+                            context.startActivity(dialIntent)
+                        }.onFailure {
+                            Toast.makeText(context, "Unable to open phone dialer", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    interactionSource = dialInteraction,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .applePressScale(dialInteraction, pressedScale = 0.975f)
+                        .testTag("dial_nagad_ussd_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Dialpad,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Dial *167# for Nagad USSD",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
                 // Send Money Guide
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -596,7 +664,7 @@ private fun DonateSupportSection() {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
@@ -606,7 +674,7 @@ private fun DonateSupportSection() {
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "1. Open Nagad app and tap Send Money",
+                            text = "1. Open Nagad app or dial *167# and tap Send Money",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -673,7 +741,7 @@ private fun UpcomingGatewaysCard(
                 if (idx > 0) {
                     HorizontalDivider(
                         thickness = 0.6.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                     )
                 }
                 Row(
@@ -685,15 +753,23 @@ private fun UpcomingGatewaysCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = gateway.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = gateway.tintColor.copy(alpha = 0.13f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = gateway.icon,
+                                    contentDescription = null,
+                                    tint = gateway.tintColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                         Column {
                             Text(
                                 text = gateway.name,
@@ -736,134 +812,21 @@ private fun UpcomingGatewaysCard(
 }
 
 @Composable
-private fun AboutAppSection() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ExpressiveSectionHeader(
-            title = "App",
-            subtitle = "Build & playback architecture"
+private fun SubtleVersionFooter() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "To Watch • v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("language_about_version_footer")
         )
-
-        Card(
-            shape = ExpressiveCardShape,
-            colors = ToWatchGlass.cardColors(),
-            border = ToWatchGlass.cardBorder(),
-            elevation = ToWatchGlass.cardElevation(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("about_app_card")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Offline-first Kotlin & Media3 Video Suite",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    thickness = 0.6.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                )
-
-                ExpressiveKeyValueRow(
-                    label = "App",
-                    value = "To Watch"
-                )
-                ExpressiveKeyValueRow(
-                    label = "Version",
-                    value = "${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
-                    useMonospace = true
-                )
-                ExpressiveKeyValueRow(
-                    label = "Build channel",
-                    value = if (BuildConfig.DEBUG) "Debug" else "Release APK"
-                )
-                ExpressiveKeyValueRow(
-                    label = "Playback stack",
-                    value = "Compose • Media3 • Room"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrivacySummarySection() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ExpressiveSectionHeader(
-            title = "Privacy",
-            subtitle = "What this app does and does not do"
-        )
-
-        Card(
-            shape = ExpressiveCardShape,
-            colors = ToWatchGlass.cardColors(),
-            border = ToWatchGlass.cardBorder(),
-            elevation = ToWatchGlass.cardElevation(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("privacy_summary_card")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "No analytics, advertising or tracking SDKs are included.",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Text(
-                    text = "Your media library, watch history, playlists, and Private Vault remain strictly offline on your device. Internet access is only used when you manually check GitHub Releases for app updates.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
     }
 }
 
@@ -871,7 +834,8 @@ private fun PrivacySummarySection() {
 private fun ExpressiveKeyValueRow(
     label: String,
     value: String,
-    useMonospace: Boolean = false
+    useMonospace: Boolean = false,
+    valueTestTag: String? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -889,16 +853,18 @@ private fun ExpressiveKeyValueRow(
             style = MaterialTheme.typography.bodyLarge,
             fontFamily = if (useMonospace) JetBrainsMonoFontFamily else null,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = if (valueTestTag != null) Modifier.testTag(valueTestTag) else Modifier
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UpdateStatusResultDialog(
     updateState: AppUpdateState,
     onDismiss: () -> Unit,
-    onConfigureRepo: () -> Unit
+    onRetry: () -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -906,9 +872,16 @@ internal fun UpdateStatusResultDialog(
 
     val dialogTitle = when (updateState) {
         is AppUpdateState.UpToDate -> "You're up to date"
-        is AppUpdateState.UpdateAvailable -> "Update available (v${updateState.latestVersion})"
+        is AppUpdateState.UpdateAvailable -> "Update available"
         is AppUpdateState.Error -> "Unable to check updates"
         else -> "Checking for updates"
+    }
+
+    val headerIcon = when (updateState) {
+        is AppUpdateState.UpToDate -> Icons.Default.CheckCircle
+        is AppUpdateState.UpdateAvailable -> Icons.Default.NewReleases
+        is AppUpdateState.Error -> Icons.Default.CloudOff
+        else -> Icons.Default.SystemUpdateAlt
     }
 
     AlertDialog(
@@ -916,17 +889,42 @@ internal fun UpdateStatusResultDialog(
         shape = RoundedCornerShape(28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
-            Text(
-                text = dialogTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.testTag("update_result_dialog_title")
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = when (updateState) {
+                        is AppUpdateState.Error -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.primaryContainer
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = headerIcon,
+                            contentDescription = null,
+                            tint = when (updateState) {
+                                is AppUpdateState.Error -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = dialogTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("update_result_dialog_title")
+                )
+            }
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (updateState) {
                     is AppUpdateState.UpToDate -> {
@@ -935,36 +933,121 @@ internal fun UpdateStatusResultDialog(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!updateState.repoConfigured) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = "Link a GitHub repository (owner/repo) in GitHub release source to pull live APK releases.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }
                     }
 
                     is AppUpdateState.UpdateAvailable -> {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "v${updateState.latestVersion}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            val formattedSize = AppUpdateChecker.formatByteSize(updateState.apkSizeBytes)
+                            if (formattedSize.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = formattedSize,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.testTag("update_channel_badge")
+                            ) {
+                                Text(
+                                    text = updateState.matchedBuildChannel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
                         Text(
                             text = "${updateState.releaseName} is ready to download.",
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (updateState.releaseNotes.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth()
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_release_notes_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = updateState.releaseNotes.take(420),
+                                    text = "What's new",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = updateState.releaseNotes.ifBlank {
+                                        "Includes performance improvements, bug fixes, and playback polish."
+                                    }.take(800),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(12.dp)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+
                         Text(
                             text = "Updates are verified before Android installs them.",
                             style = MaterialTheme.typography.bodySmall,
@@ -986,7 +1069,7 @@ internal fun UpdateStatusResultDialog(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text("Contacting GitHub Releases...")
+                            Text("Checking for updates...")
                         }
                     }
                 }
@@ -1024,6 +1107,30 @@ internal fun UpdateStatusResultDialog(
                     }
                 }
 
+                is AppUpdateState.Error -> {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRetry()
+                        },
+                        interactionSource = primaryInteraction,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .applePressScale(primaryInteraction, pressedScale = 0.96f)
+                            .testTag("update_dialog_retry_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry")
+                    }
+                }
+
                 else -> {
                     Button(
                         onClick = {
@@ -1044,105 +1151,13 @@ internal fun UpdateStatusResultDialog(
             }
         },
         dismissButton = {
-            when {
-                updateState is AppUpdateState.UpdateAvailable -> {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.close))
-                    }
+            if (updateState is AppUpdateState.UpdateAvailable || updateState is AppUpdateState.Error) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.close))
                 }
-                (updateState is AppUpdateState.UpToDate && !updateState.repoConfigured) ||
-                    (updateState is AppUpdateState.Error && updateState.needsRepoConfig) -> {
-                    TextButton(
-                        onClick = {
-                            onDismiss()
-                            onConfigureRepo()
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text("Set Source")
-                    }
-                }
-            }
-        }
-    )
-}
-
-@Composable
-internal fun UpdateRepoConfigDialog(
-    currentSlug: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Boolean
-) {
-    var input by remember(currentSlug) { mutableStateOf(currentSlug) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = {
-            Text(
-                text = "GitHub Release Source",
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Enter your GitHub repository (owner/repo) or URL so To Watch can check the latest APK release tag.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = {
-                        input = it
-                        errorMessage = null
-                    },
-                    label = { Text("Repository (owner/repo)") },
-                    placeholder = { Text("username/ToWatch-Video-Player") },
-                    singleLine = true,
-                    shape = ToWatchGlass.InputShape,
-                    colors = ToWatchGlass.textFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("update_repo_input")
-                )
-                errorMessage?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (onSave(input)) {
-                        onDismiss()
-                    } else {
-                        errorMessage = "Enter a valid GitHub slug like owner/repo"
-                    }
-                },
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("save_update_repo_btn")
-            ) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-            ) {
-                Text(stringResource(R.string.cancel))
             }
         }
     )
