@@ -271,9 +271,9 @@ fun QrScannerOrPasteDialog(
 
                 val controlsSheetBlock: @Composable (Modifier) -> Unit = { cMod ->
                     Surface(
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        shape = ToWatchGlass.SheetShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = ToWatchGlass.cardBorder(),
+                        border = ToWatchGlass.optionalCardBorder(),
                         modifier = cMod
                     ) {
                         Column(
@@ -391,7 +391,7 @@ fun QrScannerOrPasteDialog(
                                         }
                                     },
                                     enabled = payloadInput.isNotBlank(),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = CircleShape,
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 52.dp)
@@ -417,11 +417,11 @@ fun QrScannerOrPasteDialog(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = CircleShape,
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .defaultMinSize(minHeight = 48.dp)
+                                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                         .testTag("qr_gallery_button")
                                 ) {
                                     Icon(
@@ -439,11 +439,11 @@ fun QrScannerOrPasteDialog(
 
                                 OutlinedButton(
                                     onClick = onDismiss,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = CircleShape,
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .defaultMinSize(minHeight = 48.dp)
+                                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 ) {
                                     Text(
                                         text = stringResource(R.string.cancel),
@@ -677,9 +677,9 @@ private fun QrViewfinderSection(
                     if (!hasCameraPermission) {
                         Button(
                             onClick = onRequestCameraPermission,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .testTag("grant_camera_permission_button")
                         ) {
                             Text(
@@ -690,8 +690,8 @@ private fun QrViewfinderSection(
                         }
                         FilledTonalButton(
                             onClick = onOpenAppSettings,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
@@ -708,8 +708,8 @@ private fun QrViewfinderSection(
                     } else {
                         FilledTonalButton(
                             onClick = onPickPhoto,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PhotoLibrary,

@@ -94,8 +94,10 @@ import com.example.player.*
 import com.example.ui.components.VideoDetailsDialog
 import com.example.ui.components.VideoThumbnail
 import com.example.ui.components.formatCompactResolutionTag
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import com.example.utils.LocaleHelper
@@ -2384,15 +2386,16 @@ private fun VerticalSidePillHud(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val animatedFill by animateFloatAsState(
         targetValue = (percentage.coerceIn(0, 100) / 100f),
-        animationSpec = MotionSpecs.motionSpring(reducedMotion, dampingRatio = 0.88f, stiffness = 540f),
+        animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
         label = "hud_vertical_fill"
     )
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = Color(0xFF0B0D13).copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.46f)),
         shadowElevation = 8.dp,
         modifier = modifier
             .width(46.dp)
@@ -2435,9 +2438,9 @@ private fun VerticalSidePillHud(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFFC77DFF),
-                                    Color(0xFF9D4EDD),
-                                    Color(0xFF7B2CBF)
+                                    MaterialTheme.colorScheme.tertiary,
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary
                                 )
                             )
                         )
@@ -2456,6 +2459,7 @@ private fun CenterSeekPreviewHud(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val deltaMs = previewPositionMs - startPositionMs
     val deltaSec = (deltaMs / 1000).toInt()
     val isForward = deltaMs >= 0
@@ -2465,7 +2469,7 @@ private fun CenterSeekPreviewHud(
     val targetProgress = if (durationMs > 0) (previewPositionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = MotionSpecs.motionSpring(reducedMotion, dampingRatio = 0.90f, stiffness = 560f),
+        animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
         label = "seek_hud_progress"
     )
 
@@ -2478,7 +2482,7 @@ private fun CenterSeekPreviewHud(
     ) {
         Column(
             modifier = Modifier
-                .animateContentSize(animationSpec = MotionSpecs.motionSpring(reducedMotion))
+                .animateContentSize(animationSpec = MotionSpecs.adaptiveRevealSpring(motionStyle, reducedMotion))
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -2551,20 +2555,35 @@ private fun SpeedBoostBadge(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val pulseShift = if (reducedMotion) {
-        0f
+    val motionStyle = LocalMotionStyle.current
+    val disableAnim = reducedMotion || motionStyle == MotionStyle.REDUCED
+    val pulseShift: Float
+    val badgeScale: Float
+    if (disableAnim) {
+        pulseShift = 0f
+        badgeScale = 1f
     } else {
         val infiniteTransition = rememberInfiniteTransition(label = "speed_boost_pulse")
-        val animated by infiniteTransition.animateFloat(
+        val animatedShift by infiniteTransition.animateFloat(
             initialValue = -2f,
             targetValue = 3f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 480, easing = LinearEasing),
+                animation = tween(durationMillis = 440, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "speed_boost_arrow_shift"
         )
-        animated
+        val animatedScale by infiniteTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = if (motionStyle == MotionStyle.FLUID) 1.035f else 1.015f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 560),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "speed_boost_badge_scale"
+        )
+        pulseShift = animatedShift
+        badgeScale = animatedScale
     }
     val speedLabel = if (boostSpeed % 1f == 0f) {
         "${boostSpeed.toInt()}X SPEED"
@@ -2577,7 +2596,10 @@ private fun SpeedBoostBadge(
         color = Color(0xFF0B0D13).copy(alpha = 0.92f),
         border = BorderStroke(1.5.dp, Color(0xFFFFB703)),
         shadowElevation = 8.dp,
-        modifier = modifier
+        modifier = modifier.graphicsLayer {
+            scaleX = badgeScale
+            scaleY = badgeScale
+        }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -2609,14 +2631,24 @@ private fun DoubleTapWaveOverlay(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val disableAnim = reducedMotion || motionStyle == MotionStyle.REDUCED
     val isLeft = side == DoubleTapSide.LEFT
     val popScale = remember { Animatable(1f) }
-    LaunchedEffect(seconds, side, reducedMotion) {
-        if (!reducedMotion) {
-            popScale.snapTo(1.18f)
-            popScale.animateTo(1f, MotionSpecs.CupertinoBounceSpring)
+    val rippleExpand = remember { Animatable(0.35f) }
+    LaunchedEffect(seconds, side, disableAnim, motionStyle) {
+        if (!disableAnim) {
+            launch {
+                popScale.snapTo(1.22f)
+                popScale.animateTo(1f, MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+            }
+            launch {
+                rippleExpand.snapTo(0.35f)
+                rippleExpand.animateTo(1.15f, MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 360))
+            }
         } else {
             popScale.snapTo(1f)
+            rippleExpand.snapTo(1f)
         }
     }
     val waveShape = remember(isLeft) {
@@ -2635,14 +2667,30 @@ private fun DoubleTapWaveOverlay(
             .background(
                 Brush.horizontalGradient(
                     colors = if (isLeft) {
-                        listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.34f), Color.Transparent)
+                        listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.36f), Color.Transparent)
                     } else {
-                        listOf(Color.Transparent, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f))
+                        listOf(Color.Transparent, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f))
                     }
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
+        if (!disableAnim) {
+            val rippleAlpha = (1.15f - rippleExpand.value).coerceIn(0f, 0.45f)
+            Box(
+                modifier = Modifier
+                    .size(110.dp)
+                    .graphicsLayer {
+                        val s = rippleExpand.value
+                        scaleX = s
+                        scaleY = s
+                        alpha = rippleAlpha
+                    }
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
+            )
+        }
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.graphicsLayer {

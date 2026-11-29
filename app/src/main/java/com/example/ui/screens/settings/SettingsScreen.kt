@@ -6,14 +6,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +55,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
@@ -67,6 +75,7 @@ import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -131,24 +140,29 @@ import com.example.R
 import com.example.data.repository.MediaRepository
 import com.example.ui.components.PermissionRationaleDialog
 import com.example.ui.components.PermissionsManagerCard
+import com.example.ui.theme.AccentColorOptions
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.AppWidthClass
-import com.example.ui.theme.BrightViolet
 import com.example.ui.theme.CenteredResponsiveWrapper
-import com.example.ui.theme.CyanBlue
-import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
+import com.example.ui.theme.MotionStyleOptions
 import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.RubyRed
 import com.example.ui.theme.ScrollToTopPill
-import com.example.ui.theme.SunsetOrange
 import com.example.ui.theme.ThemeModeOptions
 import com.example.ui.theme.ToWatchCompactTopBar
+import com.example.ui.theme.ToWatchEditorialHeader
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
-import com.example.ui.theme.VividAmber
+import com.example.ui.theme.ToWatchTonalIconBadge
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.isDynamicColorSupported
+import com.example.ui.theme.resolveAccentColorLabel
+import com.example.ui.theme.resolveAccentOption
+import com.example.ui.theme.resolveMotionStyle
 import com.example.ui.theme.resolveThemeModeLabel
 import com.example.utils.AppPermissionBadge
 import com.example.utils.AppUpdateState
@@ -209,6 +223,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val isDarkTheme = LocalIsDarkTheme.current
     val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(Unit) {
@@ -355,14 +371,20 @@ fun SettingsScreen(
                 AnimatedContent(
                     targetState = currentCategory,
                     transitionSpec = {
-                        if (reducedMotion) {
+                        if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                             MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                         } else if (targetState == SettingsCategory.HUB) {
-                            (slideInHorizontally(MotionSpecs.CupertinoOffsetSpring) { -it / 4 } + fadeIn(tween(180))) togetherWith
-                                (slideOutHorizontally(MotionSpecs.CupertinoOffsetSpring) { it / 4 } + fadeOut(tween(140)))
+                            (slideInHorizontally(MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { -it / 4 } +
+                                fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180)) +
+                                scaleIn(initialScale = 0.975f, animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion))) togetherWith
+                                (slideOutHorizontally(MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 4 } +
+                                    fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140)))
                         } else {
-                            (slideInHorizontally(MotionSpecs.CupertinoOffsetSpring) { it / 4 } + fadeIn(tween(180))) togetherWith
-                                (slideOutHorizontally(MotionSpecs.CupertinoOffsetSpring) { -it / 4 } + fadeOut(tween(140)))
+                            (slideInHorizontally(MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 4 } +
+                                fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180))) togetherWith
+                                (slideOutHorizontally(MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { -it / 4 } +
+                                    fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140)) +
+                                    scaleOut(targetScale = 0.985f))
                         }
                     },
                     label = "settings_category_transition",
@@ -371,12 +393,19 @@ fun SettingsScreen(
                     val categoryState = categoryListStates.getValue(activeCategory)
                     when (activeCategory) {
                         SettingsCategory.HUB -> {
-                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel, updateState) {
+                            val dynamicSupported = remember { isDynamicColorSupported() }
+                            val accentSummary = if (preferences.useDynamicColor && dynamicSupported) {
+                                "Wallpaper"
+                            } else {
+                                resolveAccentColorLabel(preferences.accentColor)
+                            }
+                            val motionSummary = resolveMotionStyle(preferences.motionStyle).label
+                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel, updateState, accentSummary, motionSummary) {
                                 listOf(
                                     SettingsHubEntry(
                                         category = SettingsCategory.APPEARANCE,
                                         title = "Appearance",
-                                        subtitle = "${resolveThemeModeLabel(preferences.themeMode)} • ${preferences.accentColor.replaceFirstChar { it.uppercase() }} • Display defaults",
+                                        subtitle = "${resolveThemeModeLabel(preferences.themeMode)} • $accentSummary • $motionSummary",
                                         icon = Icons.Default.Palette,
                                         testTag = "settings_cat_appearance"
                                     ),
@@ -448,11 +477,19 @@ fun SettingsScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                item(key = "settings_editorial_intro") {
+                                    ToWatchEditorialHeader(
+                                        title = "Preferences",
+                                        subtitle = "Appearance, playback, gestures, privacy & updates",
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    )
+                                }
+
                                 item(key = "settings_brand_header") {
                                     Card(
-                                        shape = RoundedCornerShape(20.dp),
+                                        shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(emphasized = true),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation(emphasized = true),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -462,23 +499,16 @@ fun SettingsScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(ToWatchGlass.heroBrush())
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                .padding(ToWatchGlass.HeroCardPadding),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = MaterialTheme.colorScheme.primaryContainer,
-                                                modifier = Modifier.size(46.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.PlayCircle,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(26.dp)
-                                                    )
-                                                }
-                                            }
+                                            ToWatchTonalIconBadge(
+                                                icon = Icons.Default.PlayCircle,
+                                                size = 48.dp,
+                                                iconSize = 26.dp,
+                                                shape = CircleShape,
+                                                onTonalCard = true
+                                            )
                                             Spacer(modifier = Modifier.width(14.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
@@ -487,7 +517,7 @@ fun SettingsScreen(
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
-                                                    text = "${resolveThemeModeLabel(preferences.themeMode)} • ${preferences.accentColor.replaceFirstChar { it.uppercase() }} accent",
+                                                    text = "${resolveThemeModeLabel(preferences.themeMode)} • $accentSummary • $motionSummary",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -554,13 +584,13 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(14.dp))
                                     OutlinedButton(
                                         onClick = { showResetConfirmDialog = true },
-                                        shape = ToWatchGlass.RowShape,
+                                        shape = CircleShape,
                                         colors = ButtonDefaults.outlinedButtonColors(
                                             contentColor = MaterialTheme.colorScheme.error
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 48.dp)
+                                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                             .testTag("settings_reset_btn")
                                     ) {
                                         Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -572,6 +602,15 @@ fun SettingsScreen(
                         }
 
                         SettingsCategory.APPEARANCE -> {
+                            val dynamicSupported = remember { isDynamicColorSupported() }
+                            val dynamicActive = preferences.useDynamicColor && dynamicSupported
+                            val activeAccentOption = remember(preferences.accentColor) {
+                                resolveAccentOption(preferences.accentColor)
+                            }
+                            val activeMotionOption = remember(preferences.motionStyle) {
+                                resolveMotionStyle(preferences.motionStyle)
+                            }
+                            val systemReducedActive = reducedMotion && activeMotionOption != MotionStyle.REDUCED
                             LazyColumn(
                                 state = categoryState,
                                 modifier = Modifier
@@ -585,12 +624,188 @@ fun SettingsScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                item(key = "appearance_live_preview") {
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(emphasized = true),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        elevation = ToWatchGlass.cardElevation(emphasized = true),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("appearance_live_preview")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(ToWatchGlass.heroBrush())
+                                                .padding(ToWatchGlass.HeroCardPadding),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    ToWatchTonalIconBadge(
+                                                        icon = Icons.Default.Palette,
+                                                        size = 44.dp,
+                                                        iconSize = 22.dp,
+                                                        shape = CircleShape,
+                                                        onTonalCard = true
+                                                    )
+                                                    Spacer(modifier = Modifier.width(12.dp))
+                                                    Column {
+                                                        Text(
+                                                            text = "Live Appearance Studio",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${resolveThemeModeLabel(preferences.themeMode)} • ${if (dynamicActive) "Wallpaper Colors" else activeAccentOption.label}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = ToWatchGlass.PillShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = activeMotionOption.label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            // Interactive Mini Player / Card Preview showing primary, secondary, tertiary, and progress morph
+                                            Surface(
+                                                shape = ToWatchGlass.RowShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                                                border = ToWatchGlass.optionalCardBorder(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = "Cinema Cut • 4K HDR",
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = "01:14:20 • Dynamic Surface Preview",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.PlayArrow,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text(
+                                                                    text = "Resume",
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Accent Triad Swatch Strip + Live Progress Bar
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.primary)
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.secondary)
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.tertiary)
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .height(5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth(0.64f)
+                                                                    .fillMaxHeight()
+                                                                    .clip(CircleShape)
+                                                                    .background(
+                                                                        Brush.horizontalGradient(
+                                                                            colors = listOf(
+                                                                                MaterialTheme.colorScheme.primary,
+                                                                                MaterialTheme.colorScheme.tertiary
+                                                                            )
+                                                                        )
+                                                                    )
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 item(key = "appearance_theme") {
                                     SettingsSectionHeader(stringResource(R.string.theme_visual_style))
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -603,69 +818,310 @@ fun SettingsScreen(
                                             )
                                             ToWatchGlass.subtleDivider()
 
-                                            Column(modifier = Modifier.padding(14.dp)) {
-                                                Text(
-                                                    text = stringResource(R.string.accent_color),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
+                                            SettingsSwitchItem(
+                                                title = "Wallpaper Colors (Material You)",
+                                                subtitle = when {
+                                                    !dynamicSupported -> "Requires Android 12 or newer"
+                                                    dynamicActive -> "Active — synced to your wallpaper palette"
+                                                    else -> "Pull primary & tonal colors from your wallpaper"
+                                                },
+                                                icon = Icons.Default.AutoAwesome,
+                                                checked = dynamicActive,
+                                                enabled = dynamicSupported,
+                                                onCheckedChange = { enabled ->
+                                                    if (dynamicSupported) {
+                                                        viewModel.setUseDynamicColor(enabled)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("settings_dynamic_color_switch")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+
+                                            Column(modifier = Modifier.padding(ToWatchGlass.CardPadding)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.accent_color),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Surface(
+                                                        shape = ToWatchGlass.PillShape,
+                                                        color = if (dynamicActive) {
+                                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primaryContainer
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = if (dynamicActive) "Wallpaper Active" else activeAccentOption.label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (dynamicActive) {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                                            },
+                                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (dynamicActive) {
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Text(
+                                                        text = "Tap any curated swatch below to switch back to custom accent colors.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                                 Spacer(modifier = Modifier.height(10.dp))
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .horizontalScroll(rememberScrollState()),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                                 ) {
-                                                    val accents = listOf(
-                                                        Pair("purple", BrightViolet),
-                                                        Pair("cyan", NeonCyan),
-                                                        Pair("blue", CyanBlue),
-                                                        Pair("emerald", EmeraldGreen),
-                                                        Pair("sunset", SunsetOrange),
-                                                        Pair("ruby", RubyRed),
-                                                        Pair("amber", VividAmber)
-                                                    )
-                                                    for ((key, color) in accents) {
-                                                        val isSelected = preferences.accentColor == key
+                                                    AccentColorOptions.forEach { option ->
+                                                        val isSelected = !dynamicActive && preferences.accentColor == option.key
+                                                        val primaryColor = if (isDarkTheme) option.darkPrimary else option.lightPrimary
+                                                        val secondaryColor = if (isDarkTheme) option.darkSecondary else option.lightSecondary
                                                         val swatchInteraction = remember { MutableInteractionSource() }
                                                         val swatchScale by animateFloatAsState(
-                                                            targetValue = if (isSelected) 1.08f else 1f,
-                                                            animationSpec = MotionSpecs.motionSpring(reducedMotion, dampingRatio = 0.72f, stiffness = 460f),
-                                                            label = "accent_color_scale_$key"
+                                                            targetValue = when {
+                                                                isSelected && !reducedMotion && motionStyle != MotionStyle.REDUCED -> 1.12f
+                                                                else -> 1f
+                                                            },
+                                                            animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
+                                                            label = "accent_color_scale_${option.key}"
                                                         )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(48.dp)
-                                                                .clip(CircleShape)
-                                                                .applePressScale(swatchInteraction, pressedScale = 0.90f)
-                                                                .clickable(interactionSource = swatchInteraction, indication = LocalIndication.current) {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    scope.launch { viewModel.preferencesManager.setAccentColor(key) }
-                                                                },
-                                                            contentAlignment = Alignment.Center
+                                                        val ringAlpha by animateFloatAsState(
+                                                            targetValue = if (isSelected) 1f else 0f,
+                                                            animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 200),
+                                                            label = "accent_ring_alpha_${option.key}"
+                                                        )
+                                                        Column(
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            modifier = Modifier.graphicsLayer {
+                                                                alpha = if (dynamicActive && !isSelected) 0.62f else 1f
+                                                            }
                                                         ) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .size(38.dp)
-                                                                    .graphicsLayer {
-                                                                        scaleX = swatchScale
-                                                                        scaleY = swatchScale
-                                                                    }
+                                                                    .size(50.dp)
                                                                     .clip(CircleShape)
-                                                                    .background(color)
-                                                                    .border(
-                                                                        width = if (isSelected) 2.dp else 1.dp,
-                                                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                                                        shape = CircleShape
-                                                                    ),
+                                                                    .applePressScale(swatchInteraction, pressedScale = 0.88f)
+                                                                    .clickable(
+                                                                        interactionSource = swatchInteraction,
+                                                                        indication = LocalIndication.current
+                                                                    ) {
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                        viewModel.setAccentColor(option.key)
+                                                                    }
+                                                                    .testTag("accent_swatch_${option.key}"),
                                                                 contentAlignment = Alignment.Center
                                                             ) {
-                                                                if (isSelected) {
+                                                                // Expressive outer halo ring when active
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(44.dp)
+                                                                        .graphicsLayer {
+                                                                            scaleX = swatchScale
+                                                                            scaleY = swatchScale
+                                                                            alpha = ringAlpha
+                                                                        }
+                                                                        .border(
+                                                                            width = 2.dp,
+                                                                            color = primaryColor,
+                                                                            shape = CircleShape
+                                                                        )
+                                                                )
+                                                                // Dual-tone accent orb (primary + secondary triad gradient)
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(36.dp)
+                                                                        .graphicsLayer {
+                                                                            scaleX = swatchScale
+                                                                            scaleY = swatchScale
+                                                                        }
+                                                                        .clip(CircleShape)
+                                                                        .background(
+                                                                            Brush.linearGradient(
+                                                                                colors = listOf(primaryColor, secondaryColor)
+                                                                            )
+                                                                        )
+                                                                        .border(
+                                                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                                                            color = if (isSelected) {
+                                                                                MaterialTheme.colorScheme.surface
+                                                                            } else {
+                                                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                                                            },
+                                                                            shape = CircleShape
+                                                                        ),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    androidx.compose.animation.AnimatedVisibility(
+                                                                        visible = isSelected,
+                                                                        enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+                                                                            fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140)) +
+                                                                                scaleIn(initialScale = 0.45f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                                                                        },
+                                                                        exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+                                                                            fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 100)) + scaleOut(targetScale = 0.5f)
+                                                                        }
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Default.Check,
+                                                                            contentDescription = "${option.label} selected",
+                                                                            tint = if (primaryColor.luminance() > 0.45f) Color.Black else Color.White,
+                                                                            modifier = Modifier.size(19.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            Spacer(modifier = Modifier.height(3.dp))
+                                                            Text(
+                                                                text = option.label,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                color = if (isSelected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "appearance_motion") {
+                                    SettingsSectionHeader("Motion & Animations")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        elevation = ToWatchGlass.cardElevation(),
+                                        modifier = Modifier.testTag("settings_motion_style_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(ToWatchGlass.CardPadding),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                ToWatchTonalIconBadge(
+                                                    icon = Icons.Default.Animation,
+                                                    size = 38.dp,
+                                                    iconSize = 20.dp,
+                                                    shape = CircleShape,
+                                                    onTonalCard = true
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Motion Style",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = if (systemReducedActive) {
+                                                            "System Reduced Motion is active and overrides app animations"
+                                                        } else {
+                                                            "Controls springs, dock physics, and theme color morphing"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+
+                                            MotionStyleOptions.forEach { option ->
+                                                val isSelected = activeMotionOption == option
+                                                val optionInteraction = remember { MutableInteractionSource() }
+                                                val rowBg by animateColorAsState(
+                                                    targetValue = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f)
+                                                    },
+                                                    animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
+                                                    label = "motion_row_bg_${option.key}"
+                                                )
+                                                val rowBorderColor by animateColorAsState(
+                                                    targetValue = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                    },
+                                                    animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
+                                                    label = "motion_row_border_${option.key}"
+                                                )
+                                                Surface(
+                                                    shape = ToWatchGlass.RowShape,
+                                                    color = rowBg,
+                                                    border = BorderStroke(if (isSelected) 1.5.dp else 0.75.dp, rowBorderColor),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 56.dp)
+                                                        .applePressScale(optionInteraction, pressedScale = 0.975f)
+                                                        .clip(ToWatchGlass.RowShape)
+                                                        .clickable(
+                                                            interactionSource = optionInteraction,
+                                                            indication = LocalIndication.current
+                                                        ) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            viewModel.setMotionStyle(option.key)
+                                                        }
+                                                        .testTag("motion_option_${option.key}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = option.label,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = option.subtitle,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.width(10.dp))
+                                                        AnimatedVisibility(
+                                                            visible = isSelected,
+                                                            enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+                                                                fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140)) +
+                                                                    scaleIn(initialScale = 0.5f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                                                            },
+                                                            exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+                                                                fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 100)) + scaleOut(targetScale = 0.5f)
+                                                            }
+                                                        ) {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(24.dp)
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
                                                                     Icon(
-                                                                        Icons.Default.Check,
-                                                                        contentDescription = null,
-                                                                        tint = if (color.luminance() > 0.45f) Color.Black else Color.White,
-                                                                        modifier = Modifier.size(20.dp)
+                                                                        imageVector = Icons.Default.Check,
+                                                                        contentDescription = "${option.label} active",
+                                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                                        modifier = Modifier.size(15.dp)
                                                                     )
                                                                 }
                                                             }
@@ -682,7 +1138,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -740,7 +1196,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -800,7 +1256,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -863,7 +1319,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -919,7 +1375,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         SettingsSwitchItem(
@@ -936,12 +1392,12 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(emphasized = true),
-                                        border = ToWatchGlass.cardBorder()
+                                        border = ToWatchGlass.optionalCardBorder()
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(14.dp),
+                                                .padding(ToWatchGlass.CardPadding),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
@@ -979,7 +1435,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder()
+                                        border = ToWatchGlass.optionalCardBorder()
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -1015,10 +1471,10 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
-                                        Column(modifier = Modifier.padding(14.dp)) {
+                                        Column(modifier = Modifier.padding(ToWatchGlass.CardPadding)) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1159,7 +1615,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -1191,7 +1647,7 @@ fun SettingsScreen(
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
                                         Column {
@@ -1206,7 +1662,7 @@ fun SettingsScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .animateContentSize(animationSpec = MotionSpecs.motionSpring(reducedMotion))
-                                                    .padding(14.dp)
+                                                    .padding(ToWatchGlass.CardPadding)
                                             ) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
@@ -1312,7 +1768,7 @@ fun SettingsScreen(
                                                         },
                                                         enabled = estimatedSavingsBytes > 0,
                                                         modifier = Modifier
-                                                            .defaultMinSize(minHeight = 48.dp)
+                                                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                                             .testTag("clean_selected_cache_btn")
                                                     ) {
                                                         Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1395,7 +1851,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clickable {
                                     scope.launch { viewModel.preferencesManager.setDefaultSpeed(speed) }
                                     showSpeedDialog = false
@@ -1413,7 +1869,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { showSpeedDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) { Text("Close") }
             }
         )
@@ -1432,7 +1888,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clickable {
                                     scope.launch { viewModel.preferencesManager.setLongPressSpeed(speed) }
                                     showLongPressSpeedDialog = false
@@ -1450,7 +1906,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { showLongPressSpeedDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) { Text("Close") }
             }
         )
@@ -1470,7 +1926,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clickable {
                                     scope.launch { viewModel.preferencesManager.setDefaultResizeMode(modeKey) }
                                     showResizeModeDialog = false
@@ -1488,7 +1944,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { showResizeModeDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) { Text("Close") }
             }
         )
@@ -1507,7 +1963,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clickable {
                                     scope.launch { viewModel.preferencesManager.setDoubleTapSeekSeconds(sec) }
                                     showSeekIntervalDialog = false
@@ -1525,7 +1981,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { showSeekIntervalDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) { Text("Close") }
             }
         )
@@ -1544,7 +2000,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clip(ToWatchGlass.RowShape)
                                 .clickable {
                                     scope.launch { viewModel.preferencesManager.setThemeMode(option.key) }
@@ -1569,7 +2025,7 @@ fun SettingsScreen(
                 TextButton(
                     onClick = { showThemeDialog = false },
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .testTag("theme_dialog_close_btn")
                 ) {
                     Text("Close")
@@ -1613,7 +2069,7 @@ fun SettingsScreen(
                         }
                     },
                     enabled = newPinText.length == 4,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Save PIN")
                 }
@@ -1621,7 +2077,7 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showPinResetDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel")
                 }
@@ -1656,7 +2112,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clickable {
                                     scope.launch {
                                         viewModel.preferencesManager.setAppLanguage(lang.code)
@@ -1680,7 +2136,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { showLanguageDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) { Text(stringResource(R.string.close)) }
             }
         )
@@ -1706,7 +2162,7 @@ fun SettingsScreen(
                     locations.forEach { loc ->
                         Card(
                             colors = ToWatchGlass.cardColors(),
-                            border = ToWatchGlass.cardBorder(),
+                            border = ToWatchGlass.optionalCardBorder(),
                             shape = ToWatchGlass.RowShape,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1727,7 +2183,7 @@ fun SettingsScreen(
                         Toast.makeText(context, "Scanning storage library...", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1737,7 +2193,7 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showLibraryLocationsDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text(stringResource(R.string.close))
                 }
@@ -1767,7 +2223,7 @@ fun SettingsScreen(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Reset")
                 }
@@ -1775,7 +2231,7 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showResetConfirmDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel")
                 }
@@ -1816,7 +2272,7 @@ private fun SettingsCategoryHubRow(
     Card(
         shape = shape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation(),
         modifier = Modifier
             .fillMaxWidth()
@@ -1832,24 +2288,17 @@ private fun SettingsCategoryHubRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .defaultMinSize(minHeight = 72.dp)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = entry.icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
+            ToWatchTonalIconBadge(
+                icon = entry.icon,
+                size = ToWatchGlass.BadgeSize,
+                iconSize = ToWatchGlass.BadgeIconSize,
+                shape = CircleShape,
+                onTonalCard = true
+            )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1932,10 +2381,10 @@ private fun CacheToggleRow(
 private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onBackground,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
     )
 }
 
@@ -1952,7 +2401,7 @@ private fun SettingsItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 64.dp)
             .applePressScale(interactionSource, pressedScale = 0.985f)
             .clickable(
                 interactionSource = interactionSource,
@@ -1961,14 +2410,15 @@ private fun SettingsItem(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
+        ToWatchTonalIconBadge(
+            icon = icon,
+            size = 40.dp,
+            iconSize = 21.dp,
+            shape = CircleShape,
+            onTonalCard = true
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1985,29 +2435,48 @@ private fun SettingsSwitchItem(
     subtitle: String,
     icon: ImageVector,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val badgeBg by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+            checked -> MaterialTheme.colorScheme.primaryContainer
+            !LocalIsDarkTheme.current -> MaterialTheme.colorScheme.surface
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
+        label = "switch_badge_bg"
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 64.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.55f }
             .clickable(
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = LocalIndication.current
             ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(!checked)
             }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
+        ToWatchTonalIconBadge(
+            icon = icon,
+            size = 40.dp,
+            iconSize = 21.dp,
+            shape = CircleShape,
+            onTonalCard = true,
+            containerColor = badgeBg,
+            iconTint = if (checked && enabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -2015,6 +2484,10 @@ private fun SettingsSwitchItem(
             Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled
+        )
     }
 }

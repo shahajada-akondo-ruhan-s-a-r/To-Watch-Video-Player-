@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -37,10 +38,42 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 
+enum class MotionStyle(
+    val key: String,
+    val label: String,
+    val subtitle: String
+) {
+    FLUID(
+        key = "fluid",
+        label = "Fluid",
+        subtitle = "Expressive springs with tactile bounce"
+    ),
+    SNAPPY(
+        key = "snappy",
+        label = "Snappy",
+        subtitle = "Fast, crisp settles with minimal overshoot"
+    ),
+    REDUCED(
+        key = "reduced",
+        label = "Reduced",
+        subtitle = "Gentle crossfades with zero bounce"
+    )
+}
+
+val MotionStyleOptions: List<MotionStyle> = MotionStyle.entries
+
+fun resolveMotionStyle(key: String?): MotionStyle {
+    return when (key?.lowercase()) {
+        "snappy" -> MotionStyle.SNAPPY
+        "reduced" -> MotionStyle.REDUCED
+        else -> MotionStyle.FLUID
+    }
+}
+
 /**
- * Apple / Cupertino-inspired fluid motion tokens for 60/120Hz Compose UI.
- * Uses critically-damped springs, GPU-only graphicsLayer transforms, and
- * automatic scaling down when system Reduced Motion (Animator Duration Scale = 0) is active.
+ * Expressive physics-driven motion tokens for 60/120Hz Compose UI.
+ * Combines user-selected [MotionStyle] (Fluid / Snappy / Reduced) with
+ * system Reduced Motion (Animator Duration Scale = 0) and GPU-only graphicsLayer transforms.
  */
 object MotionSpecs {
 
@@ -65,24 +98,101 @@ object MotionSpecs {
     )
 
     val CupertinoBounceSpring = spring<Float>(
-        dampingRatio = 0.72f,
-        stiffness = 460f
+        dampingRatio = 0.64f,
+        stiffness = 440f
     )
 
     val CupertinoOffsetSpring = spring<IntOffset>(
-        dampingRatio = 0.88f,
+        dampingRatio = 0.84f,
         stiffness = 380f
     )
 
     val CupertinoSheetSpring = spring<IntOffset>(
-        dampingRatio = 0.88f,
+        dampingRatio = 0.84f,
         stiffness = 430f
     )
 
     val CupertinoDpSpring = spring<Dp>(
-        dampingRatio = 0.86f,
+        dampingRatio = 0.82f,
         stiffness = 420f
     )
+
+    fun <T> adaptiveFloatSpring(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<T> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> spring(dampingRatio = 0.90f, stiffness = 740f)
+        else -> spring(dampingRatio = 0.76f, stiffness = 420f)
+    }
+
+    fun <T> adaptiveBounceSpring(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<T> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> spring(dampingRatio = 0.82f, stiffness = 760f)
+        else -> spring(dampingRatio = 0.58f, stiffness = 440f)
+    }
+
+    fun <T> adaptiveGlideSpring(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<T> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> spring(dampingRatio = 0.88f, stiffness = 720f)
+        else -> spring(dampingRatio = 0.72f, stiffness = 460f)
+    }
+
+    fun <T> adaptiveRevealSpring(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<T> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> spring(dampingRatio = 0.90f, stiffness = 680f)
+        else -> spring(dampingRatio = 0.78f, stiffness = 420f)
+    }
+
+    fun adaptiveOffsetSpring(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<IntOffset> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> spring(dampingRatio = 0.92f, stiffness = 680f)
+        else -> spring(dampingRatio = 0.80f, stiffness = 390f)
+    }
+
+    fun adaptiveSheetSpring(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<IntOffset> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> spring(dampingRatio = 0.90f, stiffness = 680f)
+        else -> spring(dampingRatio = 0.82f, stiffness = 430f)
+    }
+
+    fun <T> adaptiveTween(
+        style: MotionStyle,
+        reducedMotion: Boolean,
+        fluidDurationMs: Int = 200,
+        easing: Easing = FastOutSlowInEasing
+    ): FiniteAnimationSpec<T> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> tween(
+            durationMillis = (fluidDurationMs * 0.65f).toInt().coerceAtLeast(80),
+            easing = easing
+        )
+        else -> tween(durationMillis = fluidDurationMs, easing = easing)
+    }
+
+    fun <T> colorMorphSpec(
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): FiniteAnimationSpec<T> = when {
+        reducedMotion || style == MotionStyle.REDUCED -> snap()
+        style == MotionStyle.SNAPPY -> tween(durationMillis = 190, easing = FastOutSlowInEasing)
+        else -> tween(durationMillis = 320, easing = FastOutSlowInEasing)
+    }
 
     fun computeDockPillOffsetPx(
         animatedSlotIndex: Float,
@@ -101,6 +211,14 @@ object MotionSpecs {
         return 1f + (distance.coerceIn(0f, 1.2f) * 0.14f)
     }
 
+    fun computeDockPillSquashY(
+        animatedSlotIndex: Float,
+        targetSlotIndex: Int
+    ): Float {
+        val distance = kotlin.math.abs(animatedSlotIndex - targetSlotIndex.toFloat())
+        return (1f - (distance.coerceIn(0f, 1.2f) * 0.06f)).coerceAtLeast(0.90f)
+    }
+
     fun <T> motionSpring(
         reducedMotion: Boolean,
         dampingRatio: Float = 0.86f,
@@ -113,7 +231,103 @@ object MotionSpecs {
         easing: Easing = FastOutSlowInEasing
     ): FiniteAnimationSpec<T> = if (reducedMotion) snap() else tween(durationMillis, easing = easing)
 
-    // iOS-style horizontal push/pop transitions with subtle parallax & depth fade
+    fun pushEnterTransition(
+        scope: AnimatedContentTransitionScope<NavBackStackEntry>,
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): EnterTransition = if (reducedMotion || style == MotionStyle.REDUCED) {
+        reducedEnter
+    } else {
+        with(scope) {
+            slideIntoContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Left,
+                animationSpec = adaptiveOffsetSpring(style, reducedMotion)
+            ) + fadeIn(animationSpec = adaptiveTween(style, reducedMotion, 220))
+        }
+    }
+
+    fun pushExitTransition(
+        scope: AnimatedContentTransitionScope<NavBackStackEntry>,
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): ExitTransition = if (reducedMotion || style == MotionStyle.REDUCED) {
+        reducedExit
+    } else {
+        with(scope) {
+            slideOutOfContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Left,
+                animationSpec = adaptiveOffsetSpring(style, reducedMotion),
+                targetOffset = { fullOffset -> (fullOffset * 0.28f).toInt() }
+            ) + fadeOut(animationSpec = adaptiveTween(style, reducedMotion, 200))
+        }
+    }
+
+    fun popEnterTransition(
+        scope: AnimatedContentTransitionScope<NavBackStackEntry>,
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): EnterTransition = if (reducedMotion || style == MotionStyle.REDUCED) {
+        reducedEnter
+    } else {
+        with(scope) {
+            slideIntoContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Right,
+                animationSpec = adaptiveOffsetSpring(style, reducedMotion),
+                initialOffset = { fullOffset -> (fullOffset * 0.28f).toInt() }
+            ) + fadeIn(animationSpec = adaptiveTween(style, reducedMotion, 220))
+        }
+    }
+
+    fun popExitTransition(
+        scope: AnimatedContentTransitionScope<NavBackStackEntry>,
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): ExitTransition = if (reducedMotion || style == MotionStyle.REDUCED) {
+        reducedExit
+    } else {
+        with(scope) {
+            slideOutOfContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Right,
+                animationSpec = adaptiveOffsetSpring(style, reducedMotion)
+            ) + fadeOut(animationSpec = adaptiveTween(style, reducedMotion, 200))
+        }
+    }
+
+    fun tabEnterTransition(style: MotionStyle, reducedMotion: Boolean): EnterTransition {
+        if (reducedMotion || style == MotionStyle.REDUCED) return reducedEnter
+        return fadeIn(animationSpec = adaptiveTween(style, reducedMotion, 200)) +
+            scaleIn(initialScale = 0.978f, animationSpec = adaptiveFloatSpring(style, reducedMotion)) +
+            slideInVertically(
+                animationSpec = adaptiveOffsetSpring(style, reducedMotion),
+                initialOffsetY = { (it * 0.018f).toInt() }
+            )
+    }
+
+    fun tabExitTransition(style: MotionStyle, reducedMotion: Boolean): ExitTransition {
+        if (reducedMotion || style == MotionStyle.REDUCED) return reducedExit
+        return fadeOut(animationSpec = adaptiveTween(style, reducedMotion, 140)) +
+            scaleOut(targetScale = 0.99f, animationSpec = adaptiveTween(style, reducedMotion, 140))
+    }
+
+    fun playerEnterTransition(style: MotionStyle, reducedMotion: Boolean): EnterTransition {
+        if (reducedMotion || style == MotionStyle.REDUCED) return reducedEnter
+        return slideInVertically(
+            animationSpec = adaptiveSheetSpring(style, reducedMotion),
+            initialOffsetY = { (it * 0.18f).toInt() }
+        ) + fadeIn(animationSpec = adaptiveTween(style, reducedMotion, 220)) +
+            scaleIn(initialScale = 0.95f, animationSpec = adaptiveFloatSpring(style, reducedMotion))
+    }
+
+    fun playerExitTransition(style: MotionStyle, reducedMotion: Boolean): ExitTransition {
+        if (reducedMotion || style == MotionStyle.REDUCED) return reducedExit
+        return slideOutVertically(
+            animationSpec = adaptiveSheetSpring(style, reducedMotion),
+            targetOffsetY = { (it * 0.22f).toInt() }
+        ) + fadeOut(animationSpec = adaptiveTween(style, reducedMotion, 190)) +
+            scaleOut(targetScale = 0.96f, animationSpec = adaptiveFloatSpring(style, reducedMotion))
+    }
+
+    // Legacy static navigation transitions retained for compatibility
     val pushEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
         slideIntoContainer(
             towards = AnimatedContentTransitionScope.SlideDirection.Left,
@@ -144,7 +358,6 @@ object MotionSpecs {
         ) + fadeOut(animationSpec = tween(200))
     }
 
-    // Top-level bottom bar / rail tab switching: crisp subtle lift + scale + crossfade
     val tabEnter: EnterTransition = fadeIn(
         animationSpec = tween(190, easing = FastOutSlowInEasing)
     ) + scaleIn(
@@ -159,7 +372,6 @@ object MotionSpecs {
         animationSpec = tween(140, easing = FastOutSlowInEasing)
     )
 
-    // Modal sheet / fullscreen player presentation: slides smoothly from bottom
     val playerEnter: EnterTransition = slideInVertically(
         animationSpec = CupertinoSheetSpring,
         initialOffsetY = { (it * 0.18f).toInt() }
@@ -192,65 +404,70 @@ fun rememberRevealedKeyRegistry(): MutableSet<Any> = androidx.compose.runtime.re
 
 /**
  * Single-pass GPU-only entrance reveal for list/grid items.
- * Respects [LocalReducedMotion] and [registry] to guarantee zero flicker on re-composition or back-scroll.
+ * Respects [LocalReducedMotion], [LocalMotionStyle], and [registry] to guarantee zero flicker on back-scroll.
  */
 fun Modifier.scrollRevealItem(
     key: Any,
     index: Int = 0,
     registry: MutableSet<Any>? = null,
-    slideDistanceDp: Dp = 12.dp
+    slideDistanceDp: Dp = 14.dp
 ): Modifier = composed {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val alreadyRevealed = registry?.contains(key) == true
-    if (reducedMotion || alreadyRevealed) {
+    if (reducedMotion || motionStyle == MotionStyle.REDUCED || alreadyRevealed) {
         return@composed this
     }
     val progress = androidx.compose.runtime.remember(key) {
         androidx.compose.animation.core.Animatable(0f)
     }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val slidePx = with(density) { slideDistanceDp.toPx() }
-    androidx.compose.runtime.LaunchedEffect(key) {
+    val effectiveSlideDp = if (motionStyle == MotionStyle.SNAPPY) slideDistanceDp * 0.7f else slideDistanceDp
+    val slidePx = with(density) { effectiveSlideDp.toPx() }
+    androidx.compose.runtime.LaunchedEffect(key, motionStyle) {
         if (registry?.contains(key) == true) {
             progress.snapTo(1f)
             return@LaunchedEffect
         }
-        val staggerMs = (index.coerceIn(0, 5) * 16L)
+        val perItemMs = if (motionStyle == MotionStyle.SNAPPY) 10L else 22L
+        val staggerMs = (index.coerceIn(0, 6) * perItemMs)
         if (staggerMs > 0L) {
             kotlinx.coroutines.delay(staggerMs)
         }
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = MotionSpecs.CupertinoRevealSpring
+            animationSpec = MotionSpecs.adaptiveRevealSpring(motionStyle, reducedMotion = false)
         )
         registry?.add(key)
     }
     graphicsLayer {
-        val p = progress.value.coerceIn(0f, 1f)
-        val inv = 1f - p
-        alpha = 0.35f + 0.65f * p
+        val p = progress.value
+        val inv = (1f - p).coerceAtLeast(0f)
+        alpha = (0.28f + 0.72f * p).coerceIn(0f, 1f)
         translationY = inv * slidePx
-        val s = 0.978f + 0.022f * p
+        val s = 0.968f + 0.032f * p
         scaleX = s
         scaleY = s
     }
 }
 
 /**
- * GPU-accelerated Cupertino press-scale feedback driven by an existing [InteractionSource].
- * Performs zero relayout and smoothly springs back when released.
- * Automatically disables bounce scaling when Reduced Motion is active.
+ * GPU-accelerated expressive press-scale feedback driven by an existing [InteractionSource].
+ * Rebounds with playful spring bounce in [MotionStyle.FLUID], settles briskly in [MotionStyle.SNAPPY],
+ * and disables bounce scaling when [LocalReducedMotion] or [MotionStyle.REDUCED] is active.
  */
 fun Modifier.applePressScale(
     interactionSource: InteractionSource,
-    pressedScale: Float = 0.968f
+    pressedScale: Float = 0.962f
 ): Modifier = composed {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val isPressed by interactionSource.collectIsPressedAsState()
-    val targetScale = if (isPressed && !reducedMotion) pressedScale else 1f
+    val effectiveDisabled = reducedMotion || motionStyle == MotionStyle.REDUCED
+    val targetScale = if (isPressed && !effectiveDisabled) pressedScale else 1f
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoBounceSpring,
+        animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
         label = "apple_press_scale"
     )
     graphicsLayer {
@@ -266,13 +483,15 @@ fun Modifier.applePressScale(
 @Composable
 fun Modifier.subtleShimmerPlaceholder(active: Boolean): Modifier {
     val reducedMotion = LocalReducedMotion.current
-    if (!active || reducedMotion) return this
+    val motionStyle = LocalMotionStyle.current
+    if (!active || reducedMotion || motionStyle == MotionStyle.REDUCED) return this
     val transition = rememberInfiniteTransition(label = "thumb_shimmer")
+    val duration = if (motionStyle == MotionStyle.SNAPPY) 850 else 1150
     val shift by transition.animateFloat(
         initialValue = -0.6f,
         targetValue = 1.6f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            animation = tween(durationMillis = duration, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "thumb_shimmer_shift"
@@ -291,4 +510,3 @@ fun Modifier.subtleShimmerPlaceholder(active: Boolean): Modifier {
         )
     )
 }
-

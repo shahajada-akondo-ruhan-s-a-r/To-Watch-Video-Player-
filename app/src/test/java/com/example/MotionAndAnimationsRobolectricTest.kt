@@ -17,6 +17,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,20 +25,26 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.database.ToWatchDatabase
 import com.example.data.database.entities.VideoEntity
 import com.example.data.datastore.PreferencesManager
 import com.example.ui.components.SelectionCheckBadge
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchTheme
+import com.example.ui.theme.buildDynamicToWatchColorScheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,6 +71,9 @@ class MotionAndAnimationsRobolectricTest {
             insertedIds.forEach { db.videoDao().deleteVideoById(it) }
             val prefs = PreferencesManager(app)
             prefs.setThemeMode("system")
+            prefs.setAccentColor("purple")
+            prefs.setUseDynamicColor(false)
+            prefs.setMotionStyle("fluid")
             prefs.setGridView(true)
             prefs.setPrivateVaultPin("")
         }
@@ -315,6 +325,107 @@ class MotionAndAnimationsRobolectricTest {
             assertTrue(selectedState.value)
             composeRule.onNodeWithTag("test_selection_badge")
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        }
+    }
+
+    @Test
+    fun `PreferencesManager and ToWatchTheme handle Dynamic Color AMOLED fusion and MotionStyle persistence`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = PreferencesManager(app)
+
+        runBlocking {
+            prefs.setUseDynamicColor(true)
+            assertTrue(prefs.preferencesFlow.first().useDynamicColor)
+
+            // Picking an accent swatch atomically disables Wallpaper Dynamic Color
+            prefs.setAccentColor("cyan")
+            val afterAccent = prefs.preferencesFlow.first()
+            assertEquals("cyan", afterAccent.accentColor)
+            assertFalse(afterAccent.useDynamicColor)
+
+            prefs.setMotionStyle("snappy")
+            assertEquals("snappy", prefs.preferencesFlow.first().motionStyle)
+
+            prefs.setMotionStyle("unknown_fallback")
+            assertEquals("fluid", prefs.preferencesFlow.first().motionStyle)
+        }
+
+        // Dynamic color on SDK 36 AMOLED keeps pure black canvas & cards
+        val dynamicAmoled = buildDynamicToWatchColorScheme(app, isDark = true, isAmoled = true)
+        assertNotNull(dynamicAmoled)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, dynamicAmoled?.background)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, dynamicAmoled?.surfaceContainer)
+
+        var observedStyle: MotionStyle = MotionStyle.FLUID
+        var observedReduced = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    ToWatchTheme(motionStyle = "reduced") {
+                        observedStyle = LocalMotionStyle.current
+                        observedReduced = LocalReducedMotion.current
+                    }
+                }
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+            assertEquals(MotionStyle.REDUCED, observedStyle)
+            assertTrue(observedReduced)
+        }
+    }
+
+    @Test
+    fun `Appearance Studio toggles Wallpaper Colors, Accent Swatches, and Motion Style live`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = PreferencesManager(app)
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("top_settings_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_lazy_column")
+                .performScrollToNode(hasTestTag("settings_cat_appearance"))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_cat_appearance").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("appearance_live_preview").assertIsDisplayed()
+
+            // Toggle Wallpaper Colors ON
+            composeRule.onNodeWithTag("settings_appearance_column")
+                .performScrollToNode(hasTestTag("settings_dynamic_color_switch"))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_dynamic_color_switch").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                runBlocking { prefs.preferencesFlow.first().useDynamicColor }
+            }
+
+            // Tap Cyan curated swatch -> switches accent to cyan & clears Wallpaper Colors
+            composeRule.onNodeWithTag("accent_swatch_cyan").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                runBlocking {
+                    val updated = prefs.preferencesFlow.first()
+                    updated.accentColor == "cyan" && !updated.useDynamicColor
+                }
+            }
+
+            // Select Snappy Motion Style
+            composeRule.onNodeWithTag("settings_appearance_column")
+                .performScrollToNode(hasTestTag("settings_motion_style_card"))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("motion_option_snappy").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                runBlocking { prefs.preferencesFlow.first().motionStyle == "snappy" }
+            }
         }
     }
 }

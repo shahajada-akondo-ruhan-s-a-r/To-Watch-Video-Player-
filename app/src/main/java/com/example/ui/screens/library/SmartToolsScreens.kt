@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
@@ -184,15 +183,15 @@ fun DuplicatesScreen(
                 Surface(
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
-                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                    border = ToWatchGlass.cardBorder(),
+                    shape = ToWatchGlass.SheetShape,
+                    border = ToWatchGlass.optionalCardBorder(),
                     color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -222,9 +221,9 @@ fun DuplicatesScreen(
                                 containerColor = MaterialTheme.colorScheme.error,
                                 contentColor = MaterialTheme.colorScheme.onError
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .testTag("duplicates_delete_selected_btn")
                         ) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -278,10 +277,10 @@ fun DuplicatesScreen(
                             start = metrics.horizontalPadding,
                             end = metrics.horizontalPadding,
                             top = 10.dp,
-                            bottom = if (selectedVideos.isNotEmpty()) 88.dp + navBottom else dockBottomPadding
+                            bottom = if (selectedVideos.isNotEmpty()) 96.dp + navBottom else dockBottomPadding
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing),
+                        verticalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing)
                     ) {
                         item(
                             key = "duplicates_summary_card",
@@ -291,11 +290,11 @@ fun DuplicatesScreen(
                             Card(
                                 shape = ToWatchGlass.CardShape,
                                 colors = ToWatchGlass.cardColors(emphasized = true),
-                                border = ToWatchGlass.cardBorder(),
+                                border = ToWatchGlass.optionalCardBorder(),
                                 elevation = ToWatchGlass.cardElevation(emphasized = true),
                                 modifier = Modifier.testTag("duplicates_summary_card")
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                Column(modifier = Modifier.padding(ToWatchGlass.HeroCardPadding)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -345,10 +344,10 @@ fun DuplicatesScreen(
                                                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                                 viewModel.selectRedundantDuplicates()
                                             },
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = CircleShape,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .defaultMinSize(minHeight = 48.dp)
+                                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                                 .testTag("duplicates_select_redundant_btn")
                                         ) {
                                             Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -359,9 +358,9 @@ fun DuplicatesScreen(
                                         if (selectedDuplicateIds.isNotEmpty()) {
                                             OutlinedButton(
                                                 onClick = { viewModel.clearDuplicateSelection() },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = CircleShape,
                                                 modifier = Modifier
-                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                                     .testTag("duplicates_clear_selection_btn")
                                             ) {
                                                 Text("Clear", maxLines = 1, softWrap = false)
@@ -395,7 +394,7 @@ fun DuplicatesScreen(
                 }
 
                 val pillBottom = if (selectedVideos.isNotEmpty()) {
-                    88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 } else {
                     dockBottomPadding
                 }
@@ -454,7 +453,7 @@ fun DuplicatesScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .testTag("duplicates_confirm_delete_btn")
                 ) {
                     Text("Delete", maxLines = 1, softWrap = false)
@@ -463,7 +462,7 @@ fun DuplicatesScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showDeleteConfirmDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel", maxLines = 1, softWrap = false)
                 }
@@ -511,11 +510,11 @@ private fun DuplicateGroupCard(
     Card(
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation(),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(ToWatchGlass.CardPadding)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -777,15 +776,15 @@ fun StorageAnalyzerScreen(
                 Surface(
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
-                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                    border = ToWatchGlass.cardBorder(),
+                    shape = ToWatchGlass.SheetShape,
+                    border = ToWatchGlass.optionalCardBorder(),
                     color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -810,8 +809,8 @@ fun StorageAnalyzerScreen(
                                 containerColor = MaterialTheme.colorScheme.error,
                                 contentColor = MaterialTheme.colorScheme.onError
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         ) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -843,10 +842,10 @@ fun StorageAnalyzerScreen(
                         start = metrics.horizontalPadding,
                         end = metrics.horizontalPadding,
                         top = 10.dp,
-                        bottom = if (isBatchMode || selectedStorageIds.isNotEmpty()) 88.dp + navBottom else dockBottomPadding
+                        bottom = if (isBatchMode || selectedStorageIds.isNotEmpty()) 96.dp + navBottom else dockBottomPadding
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing),
+                    verticalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing)
                 ) {
                     // 1. Device Free Storage Meter Card
                     item(
@@ -857,10 +856,10 @@ fun StorageAnalyzerScreen(
                         Card(
                             shape = ToWatchGlass.CardShape,
                             colors = ToWatchGlass.cardColors(emphasized = true),
-                            border = ToWatchGlass.cardBorder(),
+                            border = ToWatchGlass.optionalCardBorder(),
                             elevation = ToWatchGlass.cardElevation(emphasized = true)
                         ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(ToWatchGlass.HeroCardPadding)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -977,10 +976,10 @@ fun StorageAnalyzerScreen(
                     Card(
                         shape = ToWatchGlass.CardShape,
                         colors = ToWatchGlass.cardColors(),
-                        border = ToWatchGlass.cardBorder(),
+                        border = ToWatchGlass.optionalCardBorder(),
                         elevation = ToWatchGlass.cardElevation()
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(ToWatchGlass.CardPadding)) {
                             Text(
                                 text = "Format Distribution",
                                 style = MaterialTheme.typography.titleMedium,
@@ -1043,9 +1042,9 @@ fun StorageAnalyzerScreen(
                                     val count = storageStats.formatBreakdown[format] ?: 0
                                     val size = storageStats.formatBytesBreakdown[format] ?: 0L
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = CircleShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = ToWatchGlass.cardBorder(),
+                                        border = ToWatchGlass.optionalCardBorder(),
                                         modifier = Modifier.padding(vertical = 2.dp)
                                     ) {
                                         Row(
@@ -1114,8 +1113,8 @@ fun StorageAnalyzerScreen(
                         ) {
                             Text(
                                 text = folder,
+                                style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1123,7 +1122,7 @@ fun StorageAnalyzerScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = MediaRepository.formatBytes(size),
-                                fontSize = 13.sp,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 softWrap = false
@@ -1170,9 +1169,9 @@ fun StorageAnalyzerScreen(
                     if (!isBatchMode) {
                         FilledTonalButton(
                             onClick = { isBatchMode = true },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         ) {
                             Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1245,7 +1244,7 @@ fun StorageAnalyzerScreen(
                             .padding(vertical = 12.dp),
                         shape = ToWatchGlass.CardShape,
                         colors = ToWatchGlass.cardColors(),
-                        border = ToWatchGlass.cardBorder()
+                        border = ToWatchGlass.optionalCardBorder()
                     ) {
                         Box(
                             modifier = Modifier
@@ -1265,7 +1264,7 @@ fun StorageAnalyzerScreen(
                 }
 
                 val storagePillBottom = if (isBatchMode || selectedStorageIds.isNotEmpty()) {
-                    88.dp + navBottom
+                    96.dp + navBottom
                 } else {
                     dockBottomPadding
                 }
@@ -1315,12 +1314,12 @@ fun StorageAnalyzerScreen(
                         viewModel.deleteSelectedStorageVideos(storageStats.largestVideos)
                         isBatchMode = false
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     ),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Delete $formattedSelectedSize", maxLines = 1, softWrap = false)
                 }
@@ -1328,7 +1327,7 @@ fun StorageAnalyzerScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showDeleteConfirmationDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel")
                 }

@@ -87,15 +87,15 @@ fun HomePermissionBanner(
             .testTag("home_permission_banner"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(emphasized = true),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f)),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation(emphasized = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = MotionSpecs.motionSpring(reducedMotion))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -104,19 +104,19 @@ fun HomePermissionBanner(
                 Surface(
                     shape = CircleShape,
                     color = accentColor.copy(alpha = 0.16f),
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isLimited) Icons.Default.VideoLibrary else Icons.Default.FolderOpen,
                             contentDescription = null,
                             tint = accentColor,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -167,10 +167,10 @@ fun HomePermissionBanner(
                 Button(
                     onClick = onAllowClick,
                     interactionSource = allowInteraction,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .applePressScale(allowInteraction)
                         .testTag("home_permission_allow_btn")
                 ) {
@@ -187,16 +187,16 @@ fun HomePermissionBanner(
                 if (hasDeclinedPreviously || isLimited) {
                     FilledTonalButton(
                         onClick = onOpenAppSettings,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .testTag("home_permission_settings_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -208,16 +208,16 @@ fun HomePermissionBanner(
                 } else {
                     OutlinedButton(
                         onClick = onOpenFileClick,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .testTag("home_permission_open_file_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Default.FileOpen,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -284,9 +284,9 @@ fun PermissionRationaleDialog(
                         onContinueRequest()
                     }
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("permission_rationale_confirm_btn")
             ) {
                 Text(
@@ -305,14 +305,14 @@ fun PermissionRationaleDialog(
                 if (!showSettingsFallback) {
                     TextButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     ) {
                         Text(stringResource(R.string.permission_open_settings), maxLines = 1)
                     }
                 }
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text(stringResource(R.string.cancel), maxLines = 1)
                 }
@@ -335,7 +335,7 @@ fun PermissionsManagerCard(
             .testTag("settings_permissions_manager_card"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation()
     ) {
         Column(
@@ -358,13 +358,13 @@ fun PermissionsManagerCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Only essential permissions are kept",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
@@ -372,13 +372,13 @@ fun PermissionsManagerCard(
                 TextButton(
                     onClick = onOpenAppSettings,
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .testTag("settings_system_permissions_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("System Settings", maxLines = 1, softWrap = false)
@@ -416,25 +416,25 @@ private fun PermissionManagerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             shape = CircleShape,
             color = badgeColor.copy(alpha = 0.14f),
-            modifier = Modifier.size(34.dp)
+            modifier = Modifier.size(40.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = badgeColor,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Row(
@@ -450,9 +450,8 @@ private fun PermissionManagerRow(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Surface(
-                    shape = RoundedCornerShape(50),
-                    color = badgeColor.copy(alpha = 0.16f),
-                    border = BorderStroke(0.75.dp, badgeColor.copy(alpha = 0.35f))
+                    shape = CircleShape,
+                    color = badgeColor.copy(alpha = 0.14f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -490,10 +489,10 @@ private fun PermissionManagerRow(
 
         FilledTonalButton(
             onClick = onActionClick,
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 .testTag("permission_action_${item.kind.name.lowercase()}")
         ) {
             Text(

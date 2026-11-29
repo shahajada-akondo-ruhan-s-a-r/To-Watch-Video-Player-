@@ -45,6 +45,7 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
+import com.example.ui.theme.ToWatchEditorialHeader
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
@@ -162,12 +163,25 @@ fun FoldersScreen(
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
-                                    top = 10.dp,
+                                    top = 12.dp,
                                     bottom = dockBottomPadding
                                 ),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                item(
+                                    key = "folders_editorial_header",
+                                    span = { androidx.compose.foundation.lazy.grid.GridItemSpan(metrics.folderColumns) }
+                                ) {
+                                    val totalBytes = remember(folderSummaries) {
+                                        MediaRepository.formatBytes(folderSummaries.sumOf { it.totalSizeBytes })
+                                    }
+                                    ToWatchEditorialHeader(
+                                        title = "Directories",
+                                        subtitle = "${folderSummaries.size} folders • $totalBytes total",
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
                                 itemsIndexed(
                                     items = folderSummaries,
                                     key = { _, folder -> folder.folderName },
@@ -234,19 +248,19 @@ fun FolderCard(
             .testTag("folder_card_${folder.folderName}"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(ToWatchGlass.CardPadding),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Large 16:9 Folder Thumbnail preview
             Box(
                 modifier = Modifier
-                    .size(96.dp, 58.dp)
+                    .size(ToWatchGlass.FolderThumbnailWidth, ToWatchGlass.FolderThumbnailHeight)
                     .clip(ToWatchGlass.ThumbShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -266,17 +280,17 @@ fun FolderCard(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(30.dp)
                             .align(Alignment.Center)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = folder.folderName,
@@ -286,7 +300,7 @@ fun FolderCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MetadataPillTag(text = "${folder.videoCount} videos")
@@ -415,10 +429,10 @@ fun FolderDetailScreen(
                                 contentPadding = PaddingValues(
                                     start = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
                                     end = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
-                                    top = 8.dp,
+                                    top = 10.dp,
                                     bottom = dockBottomPadding
                                 ),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 itemsIndexed(

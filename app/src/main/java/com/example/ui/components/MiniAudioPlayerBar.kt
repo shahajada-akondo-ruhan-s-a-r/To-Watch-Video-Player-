@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -42,8 +43,12 @@ import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.player.PlaybackProgressState
 import com.example.player.PlayerUiState
+import com.example.ui.theme.LocalIsAmoledTheme
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import kotlinx.coroutines.flow.StateFlow
@@ -62,17 +67,25 @@ fun MiniAudioPlayerBar(
 ) {
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val isDark = LocalIsDarkTheme.current
+    val isAmoled = LocalIsAmoledTheme.current
     val barInteraction = remember { MutableInteractionSource() }
     val prevInteraction = remember { MutableInteractionSource() }
     val playInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
     val closeInteraction = remember { MutableInteractionSource() }
     val folderLabel = remember(video.id, video.folderName) { video.folderName.ifBlank { "To Watch" } }
+    val barContainerColor = when {
+        isAmoled -> MaterialTheme.colorScheme.surfaceContainer
+        isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surface
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .applePressScale(barInteraction, pressedScale = 0.985f)
             .clip(ToWatchGlass.CardShape)
             .clickable(
@@ -84,10 +97,10 @@ fun MiniAudioPlayerBar(
             }
             .testTag("mini_audio_player_bar"),
         shape = ToWatchGlass.CardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = barContainerColor,
         tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = ToWatchGlass.cardBorder()
+        shadowElevation = if (isAmoled) 0.dp else 10.dp,
+        border = ToWatchGlass.optionalCardBorder()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Isolated high-frequency progress strip — only this bar recomposes on 250ms ticks
@@ -100,13 +113,42 @@ fun MiniAudioPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val thumbGlowAlpha = if (playerState.isPlaying && !reducedMotion && motionStyle != MotionStyle.REDUCED) {
+                    val glowTransition = rememberInfiniteTransition(label = "mini_thumb_glow")
+                    val alpha by glowTransition.animateFloat(
+                        initialValue = 0.35f,
+                        targetValue = 0.85f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "mini_thumb_glow_alpha"
+                    )
+                    alpha
+                } else if (playerState.isPlaying) {
+                    0.75f
+                } else {
+                    0f
+                }
+
                 Box(
                     modifier = Modifier
-                        .size(width = 64.dp, height = 36.dp)
+                        .size(width = 72.dp, height = 42.dp)
                         .clip(ToWatchGlass.ThumbShape)
+                        .then(
+                            if (thumbGlowAlpha > 0f) {
+                                Modifier.border(
+                                    width = 1.4.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = thumbGlowAlpha),
+                                    shape = ToWatchGlass.ThumbShape
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     VideoThumbnail(
                         video = video,
@@ -126,35 +168,37 @@ fun MiniAudioPlayerBar(
                                 .background(Color.Black.copy(alpha = 0.65f))
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         ) {
-                            MiniEqualizerPulse(reducedMotion = reducedMotion)
+                            MiniEqualizerPulse(reducedMotion = reducedMotion || motionStyle == MotionStyle.REDUCED)
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     AnimatedContent(
                         targetState = video.title,
                         transitionSpec = {
-                            if (reducedMotion) {
+                            if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                                 MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                             } else {
-                                (fadeIn(tween(180)) + slideInVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it / 3 }) togetherWith
-                                    (fadeOut(tween(120)) + slideOutVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { -it / 3 })
+                                (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180)) +
+                                    slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 3 }) togetherWith
+                                    (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 120)) +
+                                        slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { -it / 3 })
                             }
                         },
                         label = "mini_player_title_switch"
                     ) { activeTitle ->
                         Text(
                             text = activeTitle,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.height(1.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     MiniPlayerLiveSubtitle(
                         folderLabel = folderLabel,
                         videoDurationMs = video.duration,
@@ -197,17 +241,18 @@ fun MiniAudioPlayerBar(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             AnimatedContent(
                                 targetState = playerState.isPlaying,
                                 transitionSpec = {
-                                    if (reducedMotion) {
+                                    if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                                         MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                                     } else {
-                                        (fadeIn(tween(130)) + scaleIn(initialScale = 0.70f, animationSpec = MotionSpecs.CupertinoDetentSpring)) togetherWith
-                                            (fadeOut(tween(100)) + scaleOut(targetScale = 0.70f))
+                                        (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 130)) +
+                                            scaleIn(initialScale = 0.66f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))) togetherWith
+                                            (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 100)) + scaleOut(targetScale = 0.70f))
                                     }
                                 },
                                 label = "mini_play_pause_morph"
@@ -216,7 +261,7 @@ fun MiniAudioPlayerBar(
                                     imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = if (playing) "Pause audio" else "Play audio",
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -278,27 +323,34 @@ private fun MiniEqualizerPulse(reducedMotion: Boolean) {
             Box(Modifier.width(2.dp).height(6.dp).clip(CircleShape).background(barColor))
             Box(Modifier.width(2.dp).height(10.dp).clip(CircleShape).background(barColor))
             Box(Modifier.width(2.dp).height(7.dp).clip(CircleShape).background(barColor))
+            Box(Modifier.width(2.dp).height(5.dp).clip(CircleShape).background(barColor))
         }
         return
     }
     val transition = rememberInfiniteTransition(label = "mini_eq_pulse")
     val b1 by transition.animateFloat(
-        initialValue = 0.35f,
+        initialValue = 0.30f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(430, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "eq_b1"
     )
     val b2 by transition.animateFloat(
         initialValue = 1.0f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
+        targetValue = 0.28f,
+        animationSpec = infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "eq_b2"
     )
     val b3 by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse),
+        initialValue = 0.40f,
+        targetValue = 0.96f,
+        animationSpec = infiniteRepeatable(tween(510, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "eq_b3"
+    )
+    val b4 by transition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(tween(390, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "eq_b4"
     )
     Row(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -308,6 +360,7 @@ private fun MiniEqualizerPulse(reducedMotion: Boolean) {
         Box(Modifier.width(2.dp).height((10f * b1).dp).clip(CircleShape).background(barColor))
         Box(Modifier.width(2.dp).height((10f * b2).dp).clip(CircleShape).background(barColor))
         Box(Modifier.width(2.dp).height((10f * b3).dp).clip(CircleShape).background(barColor))
+        Box(Modifier.width(2.dp).height((10f * b4).dp).clip(CircleShape).background(barColor))
     }
 }
 
@@ -318,12 +371,13 @@ private fun MiniPlayerLiveProgressBar(
     progressFlow: StateFlow<PlaybackProgressState>
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val progressState by progressFlow.collectAsStateWithLifecycle()
     val totalMs = videoDurationMs.coerceAtLeast(progressState.durationMs).coerceAtLeast(fallbackDurationMs).coerceAtLeast(1L)
     val rawProgress = (progressState.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = MotionSpecs.motionTween(reducedMotion, 220),
+        animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 220),
         label = "mini_player_progress"
     )
     LinearProgressIndicator(

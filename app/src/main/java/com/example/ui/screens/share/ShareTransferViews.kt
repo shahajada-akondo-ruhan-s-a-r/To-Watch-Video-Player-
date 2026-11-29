@@ -131,10 +131,10 @@ fun ConnectingView(
                 )
                 OutlinedButton(
                     onClick = onCancel,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel", maxLines = 1, softWrap = false)
                 }
@@ -351,9 +351,9 @@ fun TransferringView(
         }
 
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = ToWatchGlass.SheetShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = ToWatchGlass.cardBorder(),
+            border = ToWatchGlass.optionalCardBorder(),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
@@ -366,13 +366,13 @@ fun TransferringView(
             ) {
                 OutlinedButton(
                     onClick = onCancel,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 560.dp)
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .testTag("transfer_cancel_btn")
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null)
@@ -399,14 +399,7 @@ private fun TelemetryMetricBlock(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (highlight) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            }
-        ),
+        border = ToWatchGlass.optionalCardBorder(),
         modifier = modifier
     ) {
         Row(
@@ -466,7 +459,7 @@ private fun TransferQueueRow(item: ShareQueueItem) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -665,14 +658,14 @@ fun TransferCompletedView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(10.dp),
+                            .padding(14.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(96.dp)
-                                .height(54.dp)
+                                .width(104.dp)
+                                .height(58.dp)
                         ) {
                             VideoThumbnail(
                                 video = video,
@@ -710,10 +703,10 @@ fun TransferCompletedView(
                                 onPlayVideo(video)
                             },
                             interactionSource = playInteraction,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .applePressScale(playInteraction, pressedScale = 0.94f)
                                 .testTag("share_completed_play_${video.id}")
                         ) {
@@ -731,9 +724,9 @@ fun TransferCompletedView(
         }
 
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = ToWatchGlass.SheetShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = ToWatchGlass.cardBorder(),
+            border = ToWatchGlass.optionalCardBorder(),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
@@ -753,11 +746,11 @@ fun TransferCompletedView(
                         onShareMore()
                     },
                     interactionSource = moreInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .widthIn(max = 220.dp)
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .applePressScale(moreInteraction, pressedScale = 0.96f)
                         .testTag("share_completed_more_btn")
                 ) {
@@ -769,11 +762,11 @@ fun TransferCompletedView(
                         onDone()
                     },
                     interactionSource = doneInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .widthIn(max = 220.dp)
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .applePressScale(doneInteraction, pressedScale = 0.96f)
                         .testTag("share_completed_done_btn")
                 ) {
@@ -875,20 +868,20 @@ fun TransferErrorView(
                 ) {
                     OutlinedButton(
                         onClick = onCancel,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .testTag("share_error_close_btn")
                     ) {
                         Text("Close", maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = onRetry,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .testTag("share_error_retry_btn")
                     ) {
                         Icon(
@@ -991,9 +984,9 @@ fun ManualIpConnectDialog(
                         else -> onConnect(trimmedIp, validPort)
                     }
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("manual_ip_connect_btn")
             ) {
                 Text("Connect", maxLines = 1, softWrap = false)
@@ -1002,7 +995,7 @@ fun ManualIpConnectDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("Cancel", maxLines = 1, softWrap = false)
             }
@@ -1070,7 +1063,7 @@ fun HotspotGuideDialog(onDismiss: () -> Unit) {
             Button(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("Got It")
             }

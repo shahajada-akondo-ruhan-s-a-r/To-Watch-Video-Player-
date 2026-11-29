@@ -161,8 +161,8 @@ fun QuickViewBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
                 .testTag("quick_view_sheet"),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -192,7 +192,7 @@ fun QuickViewBottomSheet(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close Quick View",
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -202,7 +202,8 @@ fun QuickViewBottomSheet(
                 Text(
                     text = "Layout",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -249,7 +250,8 @@ fun QuickViewBottomSheet(
                     Text(
                         text = "Sort By",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
 
                     val dirInteraction = remember { MutableInteractionSource() }
@@ -344,15 +346,15 @@ fun QuickViewBottomSheet(
                             Surface(
                                 shape = CircleShape,
                                 color = bgColor,
-                                border = if (selected) null else ToWatchGlass.cardBorder(),
-                                modifier = Modifier.size(50.dp)
+                                border = ToWatchGlass.optionalCardBorder(selected = false),
+                                modifier = Modifier.size(54.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = dim.icon,
                                         contentDescription = dim.label,
                                         tint = iconTint,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
@@ -375,7 +377,8 @@ fun QuickViewBottomSheet(
                 Text(
                     text = "Display Fields",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -465,9 +468,9 @@ private fun LayoutOptionPill(
         interactionSource = interaction,
         shape = ToWatchGlass.RowShape,
         color = bg,
-        border = if (selected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(selected = selected),
         modifier = modifier
-            .defaultMinSize(minHeight = 50.dp)
+            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             .applePressScale(interaction, pressedScale = 0.96f)
             .graphicsLayer {
                 scaleX = selectedScale
@@ -475,11 +478,11 @@ private fun LayoutOptionPill(
             }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+            Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(21.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,

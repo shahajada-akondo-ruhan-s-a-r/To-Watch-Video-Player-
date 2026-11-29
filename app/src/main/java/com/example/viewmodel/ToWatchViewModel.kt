@@ -116,6 +116,13 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     private val _isPrivateVaultUnlocked = MutableStateFlow(false)
     val isPrivateVaultUnlocked: StateFlow<Boolean> = _isPrivateVaultUnlocked.asStateFlow()
 
+    private val _librarySelectedTab = MutableStateFlow(0)
+    val librarySelectedTab: StateFlow<Int> = _librarySelectedTab.asStateFlow()
+
+    fun setLibrarySelectedTab(tab: Int) {
+        _librarySelectedTab.value = tab.coerceIn(0, 1)
+    }
+
     // Base flows from repository
     val rawVideos: StateFlow<List<VideoEntity>> = repository.allVisibleVideos
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -304,6 +311,22 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
 
     fun setShowProgressBar(show: Boolean) {
         viewModelScope.launch { preferencesManager.setShowProgressBar(show) }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { preferencesManager.setThemeMode(mode) }
+    }
+
+    fun setAccentColor(accent: String) {
+        viewModelScope.launch { preferencesManager.setAccentColor(accent) }
+    }
+
+    fun setUseDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setUseDynamicColor(enabled) }
+    }
+
+    fun setMotionStyle(style: String) {
+        viewModelScope.launch { preferencesManager.setMotionStyle(style) }
     }
 
     fun resetSettingsToDefaults() {

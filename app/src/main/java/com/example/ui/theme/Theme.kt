@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,11 +19,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -48,13 +52,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.utils.findActivity
@@ -85,9 +94,106 @@ fun resolveIsDarkTheme(themeMode: String, isSystemDark: Boolean): Boolean {
     }
 }
 
+data class AccentColorOption(
+    val key: String,
+    val label: String,
+    val darkPrimary: Color,
+    val darkSecondary: Color,
+    val darkTertiary: Color,
+    val lightPrimary: Color,
+    val lightSecondary: Color,
+    val lightTertiary: Color
+)
+
+val AccentColorOptions: List<AccentColorOption> = listOf(
+    AccentColorOption(
+        key = "purple",
+        label = "Violet",
+        darkPrimary = BrightViolet,
+        darkSecondary = DeepViolet,
+        darkTertiary = SkyBlue,
+        lightPrimary = LightAccentViolet,
+        lightSecondary = LightAccentVioletDeep,
+        lightTertiary = LightAccentBlueDeep
+    ),
+    AccentColorOption(
+        key = "cyan",
+        label = "Cyan",
+        darkPrimary = NeonCyan,
+        darkSecondary = TealMint,
+        darkTertiary = BrightViolet,
+        lightPrimary = LightAccentCyan,
+        lightSecondary = LightAccentCyanDeep,
+        lightTertiary = LightAccentViolet
+    ),
+    AccentColorOption(
+        key = "blue",
+        label = "Cobalt",
+        darkPrimary = RoyalBlueAccent,
+        darkSecondary = CyanBlue,
+        darkTertiary = SoftViolet,
+        lightPrimary = LightAccentBlue,
+        lightSecondary = LightAccentBlueDeep,
+        lightTertiary = LightAccentViolet
+    ),
+    AccentColorOption(
+        key = "emerald",
+        label = "Emerald",
+        darkPrimary = EmeraldGreen,
+        darkSecondary = JadeTeal,
+        darkTertiary = WarmGold,
+        lightPrimary = LightAccentEmerald,
+        lightSecondary = LightAccentEmeraldDeep,
+        lightTertiary = LightAccentAmber
+    ),
+    AccentColorOption(
+        key = "sunset",
+        label = "Sunset",
+        darkPrimary = SunsetOrange,
+        darkSecondary = CoralRose,
+        darkTertiary = VividAmber,
+        lightPrimary = LightAccentSunset,
+        lightSecondary = LightAccentSunsetDeep,
+        lightTertiary = LightAccentAmber
+    ),
+    AccentColorOption(
+        key = "ruby",
+        label = "Ruby",
+        darkPrimary = RubyRed,
+        darkSecondary = OrchidPink,
+        darkTertiary = SunsetOrange,
+        lightPrimary = LightAccentRuby,
+        lightSecondary = LightAccentRubyDeep,
+        lightTertiary = LightAccentSunset
+    ),
+    AccentColorOption(
+        key = "amber",
+        label = "Amber",
+        darkPrimary = VividAmber,
+        darkSecondary = SunsetOrange,
+        darkTertiary = EmeraldGreen,
+        lightPrimary = LightAccentAmber,
+        lightSecondary = LightAccentAmberDeep,
+        lightTertiary = LightAccentEmerald
+    )
+)
+
+fun resolveAccentOption(accentColor: String): AccentColorOption {
+    return AccentColorOptions.firstOrNull { it.key == accentColor } ?: AccentColorOptions.first()
+}
+
+fun resolveAccentColorLabel(accentColor: String): String {
+    return resolveAccentOption(accentColor).label
+}
+
+fun isDynamicColorSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+    return sdkInt >= Build.VERSION_CODES.S
+}
+
 internal val LocalIsDarkTheme = staticCompositionLocalOf { true }
 internal val LocalIsAmoledTheme = staticCompositionLocalOf { false }
 internal val LocalReducedMotion = staticCompositionLocalOf { false }
+internal val LocalMotionStyle = staticCompositionLocalOf { MotionStyle.FLUID }
 
 private fun readSystemReducedMotion(context: android.content.Context): Boolean {
     return try {
@@ -103,33 +209,46 @@ private fun readSystemReducedMotion(context: android.content.Context): Boolean {
 }
 
 val ToWatchShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 object ToWatchGlass {
-    val TopBarHeight = 60.dp
-    val CompactBarHeight = 60.dp
-    val FloatingDockHeight = 62.dp
-    val FloatingActionButtonSize = 58.dp
-    val DockBottomClearance = 104.dp
-    val CardShape = RoundedCornerShape(18.dp)
-    val RowShape = RoundedCornerShape(16.dp)
-    val ThumbShape = RoundedCornerShape(12.dp)
-    val InputShape = RoundedCornerShape(16.dp)
+    val TopBarHeight = 64.dp
+    val CompactBarHeight = 64.dp
+    val FloatingDockHeight = 68.dp
+    val FloatingActionButtonSize = 64.dp
+    val DockBottomClearance = 114.dp
+    val ActionCircleSize = 40.dp
+    val BadgeSize = 44.dp
+    val BadgeIconSize = 22.dp
+    val ButtonMinHeight = 52.dp
+    val SearchCapsuleHeight = 50.dp
+    val CardPadding = 16.dp
+    val HeroCardPadding = 18.dp
+    val SectionSpacing = 12.dp
+    val ListThumbnailWidth = 136.dp
+    val ListThumbnailHeight = 76.dp
+    val FolderThumbnailWidth = 112.dp
+    val FolderThumbnailHeight = 64.dp
+    val CarouselThumbnailHeight = 128.dp
+    val CardShape = RoundedCornerShape(24.dp)
+    val RowShape = RoundedCornerShape(20.dp)
+    val ThumbShape = RoundedCornerShape(14.dp)
+    val InputShape = RoundedCornerShape(22.dp)
     val PillShape = RoundedCornerShape(50)
-    val SquircleShape = RoundedCornerShape(18.dp)
-    val SheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    val DialogShape = RoundedCornerShape(22.dp)
+    val SquircleShape = RoundedCornerShape(22.dp)
+    val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val DialogShape = RoundedCornerShape(28.dp)
 
     fun expressiveGroupShape(index: Int, count: Int): RoundedCornerShape {
         return when {
-            count <= 1 -> RoundedCornerShape(20.dp)
-            index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-            index == count - 1 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+            count <= 1 -> RoundedCornerShape(24.dp)
+            index == 0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+            index == count - 1 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
             else -> RoundedCornerShape(6.dp)
         }
     }
@@ -140,6 +259,7 @@ object ToWatchGlass {
         val isDark = LocalIsDarkTheme.current
         val container = when {
             isAmoled -> AmoledCard
+            !isDark && emphasized -> lerp(LightCard, MaterialTheme.colorScheme.primary, 0.045f)
             !isDark -> LightCard
             emphasized -> MaterialTheme.colorScheme.surfaceContainerHigh
             else -> MaterialTheme.colorScheme.surfaceContainer
@@ -156,6 +276,7 @@ object ToWatchGlass {
         val isDark = LocalIsDarkTheme.current
         val container = when {
             isAmoled -> AmoledCard
+            !isDark && emphasized -> lerp(LightCard, MaterialTheme.colorScheme.primary, 0.045f)
             !isDark -> LightCard
             emphasized -> MaterialTheme.colorScheme.surfaceContainerHigh
             else -> MaterialTheme.colorScheme.surfaceContainer
@@ -168,39 +289,24 @@ object ToWatchGlass {
 
     @Composable
     fun cardElevation(emphasized: Boolean = false): CardElevation {
-        val isDark = LocalIsDarkTheme.current
-        return CardDefaults.cardElevation(
-            defaultElevation = when {
-                isDark -> 0.dp
-                emphasized -> 2.dp
-                else -> 1.dp
-            }
-        )
+        return CardDefaults.cardElevation(defaultElevation = 0.dp)
+    }
+
+    @Composable
+    fun optionalCardBorder(selected: Boolean = false, error: Boolean = false): BorderStroke? {
+        val isAmoled = LocalIsAmoledTheme.current
+        return when {
+            error -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.72f))
+            selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            isAmoled -> BorderStroke(0.85.dp, AmoledBorder)
+            else -> null
+        }
     }
 
     @Composable
     fun cardBorder(selected: Boolean = false, error: Boolean = false): BorderStroke {
-        val isAmoled = LocalIsAmoledTheme.current
-        val isDark = LocalIsDarkTheme.current
-        val defaultAlpha = when {
-            isAmoled -> 0.95f
-            !isDark -> 0.90f
-            else -> 0.65f
-        }
-        val width = when {
-            selected -> 1.5.dp
-            isAmoled -> 0.9.dp
-            !isDark -> 0.85.dp
-            else -> 0.75.dp
-        }
-        return BorderStroke(
-            width = width,
-            color = when {
-                error -> MaterialTheme.colorScheme.error.copy(alpha = 0.75f)
-                selected -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = defaultAlpha)
-            }
-        )
+        return optionalCardBorder(selected = selected, error = error)
+            ?: BorderStroke(0.dp, Color.Transparent)
     }
 
     @Composable
@@ -211,13 +317,13 @@ object ToWatchGlass {
             colors = when {
                 isAmoled -> listOf(
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.04f),
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.03f),
                     Color.Transparent
                 )
                 !isDark -> listOf(
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.03f),
-                    LightSurface
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.02f),
+                    Color.Transparent
                 )
                 else -> listOf(
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
@@ -229,12 +335,11 @@ object ToWatchGlass {
     }
 
     @Composable
-    fun subtleDivider(alpha: Float = 0.55f) {
+    fun subtleDivider(alpha: Float = 0.45f) {
         val isAmoled = LocalIsAmoledTheme.current
-        val isDark = LocalIsDarkTheme.current
-        val resolvedAlpha = if (isAmoled || !isDark) maxOf(alpha, 0.85f) else alpha
+        val resolvedAlpha = if (isAmoled) maxOf(alpha, 0.85f) else alpha
         HorizontalDivider(
-            thickness = if (isAmoled || !isDark) 0.75.dp else 0.6.dp,
+            thickness = if (isAmoled) 0.75.dp else 0.6.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = resolvedAlpha)
         )
     }
@@ -243,12 +348,11 @@ object ToWatchGlass {
     fun ScrollReactiveDivider(isScrolled: Boolean) {
         val reducedMotion = LocalReducedMotion.current
         val isAmoled = LocalIsAmoledTheme.current
-        val isDark = LocalIsDarkTheme.current
         val targetAlpha = when {
-            isScrolled && (isAmoled || !isDark) -> 0.96f
-            isScrolled -> 0.85f
-            isAmoled || !isDark -> 0.45f
-            else -> 0.28f
+            isScrolled && isAmoled -> 0.92f
+            isScrolled -> 0.55f
+            isAmoled -> 0.35f
+            else -> 0.0f
         }
         val animatedAlpha by animateFloatAsState(
             targetValue = targetAlpha,
@@ -256,30 +360,25 @@ object ToWatchGlass {
             label = "scroll_reactive_divider_alpha"
         )
         HorizontalDivider(
-            thickness = if (isScrolled) 0.85.dp else 0.6.dp,
-            color = if (isScrolled) {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = animatedAlpha)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = animatedAlpha)
-            }
+            thickness = if (isScrolled) 0.75.dp else 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = animatedAlpha)
         )
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     fun topAppBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
-        containerColor = MaterialTheme.colorScheme.surface,
-        scrolledContainerColor = MaterialTheme.colorScheme.surface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-        navigationIconContentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = MaterialTheme.colorScheme.background,
+        scrolledContainerColor = MaterialTheme.colorScheme.background,
+        titleContentColor = MaterialTheme.colorScheme.onBackground,
+        actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+        navigationIconContentColor = MaterialTheme.colorScheme.onBackground
     )
 
     @Composable
     fun filterChipColors(): SelectableChipColors {
-        val isDark = LocalIsDarkTheme.current
         return FilterChipDefaults.filterChipColors(
-            containerColor = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
             iconColor = MaterialTheme.colorScheme.primary,
             selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -289,34 +388,181 @@ object ToWatchGlass {
     }
 
     @Composable
-    fun filterChipBorder(selected: Boolean): BorderStroke {
+    fun filterChipBorder(selected: Boolean): BorderStroke? {
         val isAmoled = LocalIsAmoledTheme.current
-        val isDark = LocalIsDarkTheme.current
-        return FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = selected,
-            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(
-                alpha = if (isAmoled || !isDark) 0.95f else 0.60f
-            ),
-            selectedBorderColor = MaterialTheme.colorScheme.primary,
-            borderWidth = if (isAmoled || !isDark) 0.85.dp else 0.75.dp,
-            selectedBorderWidth = 1.dp
-        )
+        return when {
+            selected -> null
+            isAmoled -> BorderStroke(0.85.dp, AmoledBorder)
+            else -> null
+        }
     }
 
     @Composable
     fun textFieldColors(): TextFieldColors {
         val isAmoled = LocalIsAmoledTheme.current
-        val isDark = LocalIsDarkTheme.current
-        val fieldContainer = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface
+        val fieldContainer = MaterialTheme.colorScheme.surfaceContainer
         return OutlinedTextFieldDefaults.colors(
             focusedContainerColor = fieldContainer,
             unfocusedContainerColor = fieldContainer,
-            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(
-                alpha = if (isAmoled || !isDark) 0.95f else 0.55f
-            ),
+            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            unfocusedBorderColor = if (isAmoled) {
+                AmoledBorder
+            } else {
+                Color.Transparent
+            },
             cursorColor = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+@Composable
+fun ToWatchEditorialHeader(
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (trailingContent != null) {
+            Spacer(modifier = Modifier.width(10.dp))
+            trailingContent()
+        }
+    }
+}
+
+@Composable
+fun ToWatchTonalIconBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    size: Dp = ToWatchGlass.BadgeSize,
+    iconSize: Dp = ToWatchGlass.BadgeIconSize,
+    shape: Shape = CircleShape,
+    onTonalCard: Boolean = false,
+    containerColor: Color? = null,
+    iconTint: Color = MaterialTheme.colorScheme.primary
+) {
+    val isDark = LocalIsDarkTheme.current
+    val resolvedContainer = containerColor ?: when {
+        onTonalCard && !isDark -> LightSurface
+        onTonalCard && isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    Surface(
+        shape = shape,
+        color = resolvedContainer,
+        border = if (LocalIsAmoledTheme.current) BorderStroke(0.75.dp, AmoledBorder) else null,
+        modifier = modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
+fun ToWatchPastelQuickTile(
+    label: String,
+    icon: ImageVector,
+    lightBg: Color,
+    lightFg: Color,
+    darkBg: Color,
+    darkFg: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0
+) {
+    val isDark = LocalIsDarkTheme.current
+    val isAmoled = LocalIsAmoledTheme.current
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor = if (isDark) darkBg else lightBg
+    val fgColor = if (isDark) darkFg else lightFg
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .applePressScale(interactionSource, pressedScale = 0.93f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple()
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(vertical = 6.dp)
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = bgColor,
+                border = if (isAmoled) BorderStroke(0.75.dp, fgColor.copy(alpha = 0.35f)) else null,
+                modifier = Modifier.size(62.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = fgColor,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+            if (badgeCount > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = fgColor,
+                    modifier = Modifier.padding(top = 2.dp, end = 2.dp)
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) Color.Black else Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -344,8 +590,8 @@ fun ToWatchCompactTopBar(
                 .fillMaxWidth()
                 .height(ToWatchGlass.TopBarHeight)
                 .padding(
-                    start = if (navigationIcon != null) 6.dp else 16.dp,
-                    end = 6.dp
+                    start = if (navigationIcon != null) 8.dp else 16.dp,
+                    end = 10.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -353,7 +599,7 @@ fun ToWatchCompactTopBar(
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
                     navigationIcon()
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
             }
             Box(
                 modifier = Modifier
@@ -383,6 +629,7 @@ fun ToWatchExpressiveBackButton(
     contentDescription: String = "Back",
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
     Box(
@@ -402,16 +649,16 @@ fun ToWatchExpressiveBackButton(
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = ToWatchGlass.cardBorder(),
-            modifier = Modifier.size(40.dp)
+            border = ToWatchGlass.optionalCardBorder(),
+            modifier = Modifier.size(ToWatchGlass.ActionCircleSize)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = contentDescription,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
@@ -425,19 +672,22 @@ fun ScrollToTopPill(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val isDark = LocalIsDarkTheme.current
+    val isAmoled = LocalIsAmoledTheme.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     AnimatedVisibility(
         visible = visible,
-        enter = if (reducedMotion) MotionSpecs.reducedEnter else {
-            fadeIn(tween(170)) +
-                scaleIn(initialScale = 0.82f, animationSpec = MotionSpecs.CupertinoBounceSpring) +
-                slideInVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it / 2 }
+        enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+            fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 170)) +
+                scaleIn(initialScale = 0.78f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion)) +
+                slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 2 }
         },
-        exit = if (reducedMotion) MotionSpecs.reducedExit else {
-            fadeOut(tween(130)) +
+        exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+            fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 130)) +
                 scaleOut(targetScale = 0.84f) +
-                slideOutVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it / 2 }
+                slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 2 }
         },
         modifier = modifier
     ) {
@@ -448,10 +698,10 @@ fun ScrollToTopPill(
             },
             interactionSource = interactionSource,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.primary,
-            border = ToWatchGlass.cardBorder(),
-            shadowElevation = if (LocalIsAmoledTheme.current) 0.dp else 6.dp,
+            border = ToWatchGlass.optionalCardBorder(),
+            shadowElevation = if (isAmoled) 0.dp else 8.dp,
             modifier = Modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .applePressScale(interactionSource, pressedScale = 0.90f)
@@ -459,14 +709,14 @@ fun ScrollToTopPill(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowUp,
                     contentDescription = "Scroll to top",
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "Top",
                     style = MaterialTheme.typography.labelMedium,
@@ -479,79 +729,102 @@ fun ScrollToTopPill(
 
 val LocalDockBottomPadding = staticCompositionLocalOf { 16.dp }
 
-@Composable
-fun ToWatchTheme(
-    themeMode: String = "system", // system (default), light, dark, amoled
-    accentColor: String = "purple", // purple, cyan, blue, emerald, sunset, ruby, amber
-    content: @Composable () -> Unit
-) {
-    val isSystemDark = isSystemInDarkTheme()
-    val isDark = resolveIsDarkTheme(themeMode, isSystemDark)
-    val isAmoled = themeMode == "amoled"
-
-    val darkPrimaryAccent = when (accentColor) {
-        "cyan" -> NeonCyan
-        "blue" -> CyanBlue
-        "emerald" -> EmeraldGreen
-        "sunset" -> SunsetOrange
-        "ruby" -> RubyRed
-        "amber" -> VividAmber
-        else -> BrightViolet
+fun buildDynamicToWatchColorScheme(
+    context: android.content.Context,
+    isDark: Boolean,
+    isAmoled: Boolean
+): ColorScheme? {
+    if (!isDynamicColorSupported()) return null
+    val base = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    return when {
+        isAmoled -> base.copy(
+            primaryContainer = lerp(AmoledBg, base.primary, 0.20f),
+            onPrimaryContainer = TextPrimaryDark,
+            secondaryContainer = lerp(AmoledBg, base.secondary, 0.16f),
+            onSecondaryContainer = lerp(base.secondary, Color.White, 0.58f),
+            tertiaryContainer = lerp(AmoledBg, base.tertiary, 0.16f),
+            onTertiaryContainer = lerp(base.tertiary, Color.White, 0.62f),
+            background = AmoledBg,
+            onBackground = TextPrimaryDark,
+            surface = AmoledSurface,
+            onSurface = TextPrimaryDark,
+            surfaceVariant = AmoledSurfaceVariant,
+            onSurfaceVariant = TextSecondaryDark,
+            surfaceContainerLowest = AmoledBg,
+            surfaceContainerLow = AmoledSurfaceLow,
+            surfaceContainer = AmoledCard,
+            surfaceContainerHigh = AmoledModalSurface,
+            surfaceContainerHighest = AmoledSurfaceHigh,
+            outline = base.primary.copy(alpha = 0.56f),
+            outlineVariant = AmoledBorder
+        )
+        isDark -> base.copy(
+            background = lerp(CharcoalBg, base.primary, 0.025f),
+            surface = lerp(CharcoalSurface, base.primary, 0.025f),
+            surfaceContainerLowest = CharcoalBg,
+            surfaceContainerLow = lerp(CharcoalSurfaceLow, base.primary, 0.035f),
+            surfaceContainer = lerp(CharcoalCard, base.primary, 0.055f),
+            surfaceContainerHigh = lerp(CharcoalSurfaceElevated, base.primary, 0.065f),
+            surfaceContainerHighest = lerp(CharcoalSurfaceHigh, base.primary, 0.08f),
+            outline = base.primary.copy(alpha = 0.48f),
+            outlineVariant = lerp(CharcoalBorder, base.primary, 0.08f)
+        )
+        else -> base.copy(
+            background = lerp(LightBg, base.primary, 0.025f),
+            surface = LightSurface,
+            surfaceContainerLowest = LightSurface,
+            surfaceContainerLow = lerp(LightSurfaceLow, base.primary, 0.03f),
+            surfaceContainer = lerp(LightCard, base.primary, 0.05f),
+            surfaceContainerHigh = LightSurface,
+            surfaceContainerHighest = lerp(LightSurfaceHigh, base.primary, 0.065f),
+            outline = base.primary.copy(alpha = 0.44f),
+            outlineVariant = lerp(LightBorder, base.primary, 0.10f)
+        )
     }
+}
 
-    val darkSecondaryAccent = when (accentColor) {
-        "cyan" -> ElectricBlue
-        "blue" -> Color(0xFF0284C7)
-        "emerald" -> Color(0xFF059669)
-        "sunset" -> Color(0xFFEA580C)
-        "ruby" -> CrimsonRose
-        "amber" -> Color(0xFFD97706)
-        else -> DeepViolet
-    }
-
-    val lightPrimaryAccent = when (accentColor) {
-        "cyan" -> LightAccentCyan
-        "blue" -> LightAccentBlue
-        "emerald" -> LightAccentEmerald
-        "sunset" -> LightAccentSunset
-        "ruby" -> LightAccentRuby
-        "amber" -> LightAccentAmber
-        else -> LightAccentViolet
-    }
-
-    val lightSecondaryAccent = when (accentColor) {
-        "cyan" -> LightAccentCyanDeep
-        "blue" -> LightAccentBlueDeep
-        "emerald" -> LightAccentEmeraldDeep
-        "sunset" -> LightAccentSunsetDeep
-        "ruby" -> LightAccentRubyDeep
-        "amber" -> LightAccentAmberDeep
-        else -> LightAccentVioletDeep
-    }
+fun buildAccentToWatchColorScheme(
+    accentColor: String,
+    isDark: Boolean,
+    isAmoled: Boolean
+): ColorScheme {
+    val option = resolveAccentOption(accentColor)
+    val darkPrimaryAccent = option.darkPrimary
+    val darkSecondaryAccent = option.darkSecondary
+    val darkTertiaryAccent = option.darkTertiary
+    val lightPrimaryAccent = option.lightPrimary
+    val lightSecondaryAccent = option.lightSecondary
+    val lightTertiaryAccent = option.lightTertiary
 
     val onPrimaryDark = if (darkPrimaryAccent == NeonCyan || darkPrimaryAccent == VividAmber) {
         Color.Black
     } else {
         Color.White
     }
+    val onSecondaryDark = if (darkSecondaryAccent == TealMint || darkSecondaryAccent == CoralRose) {
+        Color.Black
+    } else {
+        Color.White
+    }
 
-    val colorScheme = when {
+    return when {
         isAmoled -> {
-            val amoledPrimaryContainer = lerp(AmoledBg, darkPrimaryAccent, 0.16f)
-            val amoledSecondaryContainer = lerp(AmoledBg, darkSecondaryAccent, 0.14f)
+            val amoledPrimaryContainer = lerp(AmoledBg, darkPrimaryAccent, 0.18f)
+            val amoledSecondaryContainer = lerp(AmoledBg, darkSecondaryAccent, 0.15f)
+            val amoledTertiaryContainer = lerp(AmoledBg, darkTertiaryAccent, 0.15f)
             darkColorScheme(
                 primary = darkPrimaryAccent,
                 onPrimary = onPrimaryDark,
                 primaryContainer = amoledPrimaryContainer,
                 onPrimaryContainer = TextPrimaryDark,
                 secondary = darkSecondaryAccent,
-                onSecondary = Color.White,
+                onSecondary = onSecondaryDark,
                 secondaryContainer = amoledSecondaryContainer,
-                onSecondaryContainer = lerp(darkSecondaryAccent, Color.White, 0.55f),
-                tertiary = SoftViolet,
+                onSecondaryContainer = lerp(darkSecondaryAccent, Color.White, 0.58f),
+                tertiary = darkTertiaryAccent,
                 onTertiary = Color.Black,
-                tertiaryContainer = Color(0xFF1A1526),
-                onTertiaryContainer = SoftViolet,
+                tertiaryContainer = amoledTertiaryContainer,
+                onTertiaryContainer = lerp(darkTertiaryAccent, Color.White, 0.60f),
                 background = AmoledBg,
                 onBackground = TextPrimaryDark,
                 surface = AmoledSurface,
@@ -563,7 +836,7 @@ fun ToWatchTheme(
                 surfaceContainer = AmoledCard,
                 surfaceContainerHigh = AmoledModalSurface,
                 surfaceContainerHighest = AmoledSurfaceHigh,
-                outline = darkPrimaryAccent.copy(alpha = 0.55f),
+                outline = darkPrimaryAccent.copy(alpha = 0.56f),
                 outlineVariant = AmoledBorder,
                 error = CrimsonRose,
                 onError = Color.White,
@@ -572,32 +845,39 @@ fun ToWatchTheme(
             )
         }
         isDark -> {
+            val primaryContainer = if (option.key == "purple") {
+                CharcoalVioletContainer
+            } else {
+                lerp(CharcoalCard, darkPrimaryAccent, 0.22f)
+            }
+            val secondaryContainer = lerp(CharcoalSurfaceHigh, darkSecondaryAccent, 0.24f)
+            val tertiaryContainer = lerp(CharcoalCard, darkTertiaryAccent, 0.18f)
             darkColorScheme(
                 primary = darkPrimaryAccent,
                 onPrimary = onPrimaryDark,
-                primaryContainer = if (accentColor == "purple") CharcoalVioletContainer else lerp(CharcoalCard, darkPrimaryAccent, 0.18f),
+                primaryContainer = primaryContainer,
                 onPrimaryContainer = TextPrimaryDark,
                 secondary = darkSecondaryAccent,
-                onSecondary = Color.White,
-                secondaryContainer = CharcoalSurfaceHigh,
-                onSecondaryContainer = SoftViolet,
-                tertiary = SoftViolet,
+                onSecondary = onSecondaryDark,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = lerp(darkSecondaryAccent, Color.White, 0.65f),
+                tertiary = darkTertiaryAccent,
                 onTertiary = Color.Black,
-                tertiaryContainer = CharcoalVioletContainer,
-                onTertiaryContainer = SoftViolet,
-                background = CharcoalBg,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = lerp(darkTertiaryAccent, Color.White, 0.65f),
+                background = lerp(CharcoalBg, darkPrimaryAccent, 0.02f),
                 onBackground = TextPrimaryDark,
-                surface = CharcoalSurface,
+                surface = lerp(CharcoalSurface, darkPrimaryAccent, 0.02f),
                 onSurface = TextPrimaryDark,
-                surfaceVariant = CharcoalSurfaceVariant,
+                surfaceVariant = lerp(CharcoalSurfaceVariant, darkPrimaryAccent, 0.04f),
                 onSurfaceVariant = TextSecondaryDark,
                 surfaceContainerLowest = CharcoalBg,
-                surfaceContainerLow = CharcoalSurfaceLow,
-                surfaceContainer = CharcoalCard,
-                surfaceContainerHigh = CharcoalSurfaceElevated,
-                surfaceContainerHighest = CharcoalSurfaceHigh,
+                surfaceContainerLow = lerp(CharcoalSurfaceLow, darkPrimaryAccent, 0.03f),
+                surfaceContainer = lerp(CharcoalCard, darkPrimaryAccent, 0.045f),
+                surfaceContainerHigh = lerp(CharcoalSurfaceElevated, darkPrimaryAccent, 0.055f),
+                surfaceContainerHighest = lerp(CharcoalSurfaceHigh, darkPrimaryAccent, 0.07f),
                 outline = darkPrimaryAccent.copy(alpha = 0.48f),
-                outlineVariant = CharcoalBorder,
+                outlineVariant = lerp(CharcoalBorder, darkPrimaryAccent, 0.08f),
                 error = CrimsonRose,
                 onError = Color.White,
                 errorContainer = Color(0xFF3E1423),
@@ -605,10 +885,12 @@ fun ToWatchTheme(
             )
         }
         else -> {
-            val tintedPrimaryContainer = lerp(Color.White, lightPrimaryAccent, 0.12f)
-            val tintedOnPrimaryContainer = lerp(lightPrimaryAccent, TextPrimaryLight, 0.52f)
-            val tintedSecondaryContainer = lerp(Color.White, lightSecondaryAccent, 0.10f)
-            val tintedOnSecondaryContainer = lerp(lightSecondaryAccent, TextPrimaryLight, 0.52f)
+            val tintedPrimaryContainer = lerp(Color.White, lightPrimaryAccent, 0.15f)
+            val tintedOnPrimaryContainer = lerp(lightPrimaryAccent, TextPrimaryLight, 0.48f)
+            val tintedSecondaryContainer = lerp(Color.White, lightSecondaryAccent, 0.13f)
+            val tintedOnSecondaryContainer = lerp(lightSecondaryAccent, TextPrimaryLight, 0.48f)
+            val tintedTertiaryContainer = lerp(Color.White, lightTertiaryAccent, 0.13f)
+            val tintedOnTertiaryContainer = lerp(lightTertiaryAccent, TextPrimaryLight, 0.48f)
             lightColorScheme(
                 primary = lightPrimaryAccent,
                 onPrimary = Color.White,
@@ -618,23 +900,23 @@ fun ToWatchTheme(
                 onSecondary = Color.White,
                 secondaryContainer = tintedSecondaryContainer,
                 onSecondaryContainer = tintedOnSecondaryContainer,
-                tertiary = LightAccentViolet,
+                tertiary = lightTertiaryAccent,
                 onTertiary = Color.White,
-                tertiaryContainer = lerp(Color.White, LightAccentViolet, 0.11f),
-                onTertiaryContainer = lerp(LightAccentViolet, TextPrimaryLight, 0.52f),
-                background = LightBg,
+                tertiaryContainer = tintedTertiaryContainer,
+                onTertiaryContainer = tintedOnTertiaryContainer,
+                background = lerp(LightBg, lightPrimaryAccent, 0.02f),
                 onBackground = TextPrimaryLight,
                 surface = LightSurface,
                 onSurface = TextPrimaryLight,
-                surfaceVariant = LightSurfaceVariant,
+                surfaceVariant = lerp(LightSurfaceVariant, lightPrimaryAccent, 0.045f),
                 onSurfaceVariant = TextSecondaryLight,
                 surfaceContainerLowest = LightSurface,
-                surfaceContainerLow = LightSurfaceLow,
-                surfaceContainer = LightCard,
+                surfaceContainerLow = lerp(LightSurfaceLow, lightPrimaryAccent, 0.025f),
+                surfaceContainer = lerp(LightCard, lightPrimaryAccent, 0.045f),
                 surfaceContainerHigh = LightSurface,
-                surfaceContainerHighest = LightSurfaceHigh,
-                outline = lightPrimaryAccent.copy(alpha = 0.45f),
-                outlineVariant = LightBorder,
+                surfaceContainerHighest = lerp(LightSurfaceHigh, lightPrimaryAccent, 0.06f),
+                outline = lightPrimaryAccent.copy(alpha = 0.44f),
+                outlineVariant = lerp(LightBorder, lightPrimaryAccent, 0.10f),
                 error = Color(0xFFC81E3A),
                 onError = Color.White,
                 errorContainer = LightErrorContainer,
@@ -642,14 +924,98 @@ fun ToWatchTheme(
             )
         }
     }
+}
 
+@Composable
+private fun animateToWatchColorScheme(
+    target: ColorScheme,
+    motionStyle: MotionStyle,
+    reducedMotion: Boolean
+): ColorScheme {
+    if (reducedMotion || motionStyle == MotionStyle.REDUCED) return target
+    val spec = MotionSpecs.colorMorphSpec<Color>(motionStyle, reducedMotion)
+    val primary by animateColorAsState(target.primary, spec, label = "theme_primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "theme_on_primary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "theme_primary_container")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "theme_on_primary_container")
+    val secondary by animateColorAsState(target.secondary, spec, label = "theme_secondary")
+    val onSecondary by animateColorAsState(target.onSecondary, spec, label = "theme_on_secondary")
+    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "theme_secondary_container")
+    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, spec, label = "theme_on_secondary_container")
+    val tertiary by animateColorAsState(target.tertiary, spec, label = "theme_tertiary")
+    val onTertiary by animateColorAsState(target.onTertiary, spec, label = "theme_on_tertiary")
+    val tertiaryContainer by animateColorAsState(target.tertiaryContainer, spec, label = "theme_tertiary_container")
+    val onTertiaryContainer by animateColorAsState(target.onTertiaryContainer, spec, label = "theme_on_tertiary_container")
+    val background by animateColorAsState(target.background, spec, label = "theme_background")
+    val onBackground by animateColorAsState(target.onBackground, spec, label = "theme_on_background")
+    val surface by animateColorAsState(target.surface, spec, label = "theme_surface")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "theme_on_surface")
+    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "theme_surface_variant")
+    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "theme_on_surface_variant")
+    val surfaceContainerLowest by animateColorAsState(target.surfaceContainerLowest, spec, label = "theme_sc_lowest")
+    val surfaceContainerLow by animateColorAsState(target.surfaceContainerLow, spec, label = "theme_sc_low")
+    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "theme_sc")
+    val surfaceContainerHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "theme_sc_high")
+    val surfaceContainerHighest by animateColorAsState(target.surfaceContainerHighest, spec, label = "theme_sc_highest")
+    val outline by animateColorAsState(target.outline, spec, label = "theme_outline")
+    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "theme_outline_variant")
+    val error by animateColorAsState(target.error, spec, label = "theme_error")
+    val onError by animateColorAsState(target.onError, spec, label = "theme_on_error")
+    val errorContainer by animateColorAsState(target.errorContainer, spec, label = "theme_error_container")
+    val onErrorContainer by animateColorAsState(target.onErrorContainer, spec, label = "theme_on_error_container")
+
+    return target.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        onTertiary = onTertiary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
+        surfaceContainerLowest = surfaceContainerLowest,
+        surfaceContainerLow = surfaceContainerLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceContainerHigh,
+        surfaceContainerHighest = surfaceContainerHighest,
+        outline = outline,
+        outlineVariant = outlineVariant,
+        error = error,
+        onError = onError,
+        errorContainer = errorContainer,
+        onErrorContainer = onErrorContainer
+    )
+}
+
+@Composable
+fun ToWatchTheme(
+    themeMode: String = "system", // system (default), light, dark, amoled
+    accentColor: String = "purple", // purple, cyan, blue, emerald, sunset, ruby, amber
+    useDynamicColor: Boolean = false,
+    motionStyle: String = "fluid",
+    content: @Composable () -> Unit
+) {
     val context = LocalContext.current
-    var isReducedMotion by remember(context) { mutableStateOf(readSystemReducedMotion(context)) }
+    val isSystemDark = isSystemInDarkTheme()
+    val isDark = resolveIsDarkTheme(themeMode, isSystemDark)
+    val isAmoled = themeMode == "amoled"
+
+    var isSystemReducedMotion by remember(context) { mutableStateOf(readSystemReducedMotion(context)) }
     DisposableEffect(context) {
         val resolver = context.contentResolver
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                isReducedMotion = readSystemReducedMotion(context)
+                isSystemReducedMotion = readSystemReducedMotion(context)
             }
         }
         runCatching {
@@ -663,6 +1029,24 @@ fun ToWatchTheme(
             runCatching { resolver.unregisterContentObserver(observer) }
         }
     }
+
+    val resolvedMotionStyle = resolveMotionStyle(motionStyle)
+    val effectiveReducedMotion = isSystemReducedMotion || resolvedMotionStyle == MotionStyle.REDUCED
+
+    val targetColorScheme = remember(context, isDark, isAmoled, accentColor, useDynamicColor) {
+        if (useDynamicColor) {
+            buildDynamicToWatchColorScheme(context = context, isDark = isDark, isAmoled = isAmoled)
+                ?: buildAccentToWatchColorScheme(accentColor = accentColor, isDark = isDark, isAmoled = isAmoled)
+        } else {
+            buildAccentToWatchColorScheme(accentColor = accentColor, isDark = isDark, isAmoled = isAmoled)
+        }
+    }
+
+    val animatedColorScheme = animateToWatchColorScheme(
+        target = targetColorScheme,
+        motionStyle = resolvedMotionStyle,
+        reducedMotion = effectiveReducedMotion
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -682,10 +1066,11 @@ fun ToWatchTheme(
     CompositionLocalProvider(
         LocalIsDarkTheme provides isDark,
         LocalIsAmoledTheme provides isAmoled,
-        LocalReducedMotion provides isReducedMotion
+        LocalReducedMotion provides effectiveReducedMotion,
+        LocalMotionStyle provides resolvedMotionStyle
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = animatedColorScheme,
             typography = Typography,
             shapes = ToWatchShapes,
             content = content

@@ -16,6 +16,8 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "to
 data class PlayerPreferences(
     val themeMode: String = "system", // system (default), light, dark, amoled
     val accentColor: String = "purple", // purple, cyan, blue, emerald, sunset, ruby, amber
+    val useDynamicColor: Boolean = false, // Android 12+ Material You wallpaper palette
+    val motionStyle: String = "fluid", // fluid, snappy, reduced
     val defaultSpeed: Float = 1.0f,
     val defaultResizeMode: String = "fit", // fit, fill, zoom, stretch
     val doubleTapSeekSeconds: Int = 10,
@@ -49,6 +51,8 @@ class PreferencesManager(private val context: Context) {
     private object PreferenceKeys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_COLOR = stringPreferencesKey("accent_color")
+        val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        val MOTION_STYLE = stringPreferencesKey("motion_style")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val DEFAULT_RESIZE_MODE = stringPreferencesKey("default_resize_mode")
         val DOUBLE_TAP_SEEK_SECONDS = intPreferencesKey("double_tap_seek_seconds")
@@ -89,6 +93,8 @@ class PreferencesManager(private val context: Context) {
             PlayerPreferences(
                 themeMode = preferences[PreferenceKeys.THEME_MODE] ?: "system",
                 accentColor = preferences[PreferenceKeys.ACCENT_COLOR] ?: "purple",
+                useDynamicColor = preferences[PreferenceKeys.USE_DYNAMIC_COLOR] ?: false,
+                motionStyle = preferences[PreferenceKeys.MOTION_STYLE] ?: "fluid",
                 defaultSpeed = preferences[PreferenceKeys.DEFAULT_SPEED] ?: 1.0f,
                 defaultResizeMode = preferences[PreferenceKeys.DEFAULT_RESIZE_MODE] ?: "fit",
                 doubleTapSeekSeconds = preferences[PreferenceKeys.DOUBLE_TAP_SEEK_SECONDS] ?: 10,
@@ -123,7 +129,23 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setAccentColor(accent: String) {
-        context.dataStore.edit { it[PreferenceKeys.ACCENT_COLOR] = accent }
+        context.dataStore.edit {
+            it[PreferenceKeys.ACCENT_COLOR] = accent
+            it[PreferenceKeys.USE_DYNAMIC_COLOR] = false
+        }
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        context.dataStore.edit { it[PreferenceKeys.USE_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setMotionStyle(style: String) {
+        val normalized = when (style.lowercase()) {
+            "snappy" -> "snappy"
+            "reduced" -> "reduced"
+            else -> "fluid"
+        }
+        context.dataStore.edit { it[PreferenceKeys.MOTION_STYLE] = normalized }
     }
 
     suspend fun setDefaultSpeed(speed: Float) {

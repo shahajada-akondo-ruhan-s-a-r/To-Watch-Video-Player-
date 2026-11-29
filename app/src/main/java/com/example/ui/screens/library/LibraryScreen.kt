@@ -50,7 +50,9 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
+import com.example.ui.theme.ToWatchEditorialHeader
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.ToWatchTonalIconBadge
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
@@ -82,7 +84,7 @@ fun LibraryScreen(
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val selectedTab by viewModel.librarySelectedTab.collectAsStateWithLifecycle()
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
 
     val gridState = rememberLazyGridState()
@@ -177,8 +179,8 @@ fun LibraryScreen(
                         end = if (cols > 1) metrics.horizontalPadding else 0.dp,
                         bottom = dockBottomPadding
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (cols > 1) 8.dp else 0.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (cols > 1) 12.dp else 0.dp)
                 ) {
                     // Smart Utility Cards Grid
                     item(
@@ -191,9 +193,9 @@ fun LibraryScreen(
                                 .fillMaxWidth()
                                 .padding(
                                     horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
-                                    vertical = 8.dp
+                                    vertical = 10.dp
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             // To Watch Share Hero Banner
                             val shareInteraction = remember { MutableInteractionSource() }
@@ -205,7 +207,7 @@ fun LibraryScreen(
                                 interactionSource = shareInteraction,
                                 shape = ToWatchGlass.CardShape,
                                 colors = ToWatchGlass.cardColors(emphasized = true),
-                                border = ToWatchGlass.cardBorder(),
+                                border = ToWatchGlass.optionalCardBorder(),
                                 elevation = ToWatchGlass.cardElevation(emphasized = true),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -216,22 +218,22 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(ToWatchGlass.heroBrush())
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(ToWatchGlass.HeroCardPadding),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(38.dp)
+                                        modifier = Modifier.size(ToWatchGlass.BadgeSize)
                                     ) {
                                         Icon(
                                             Icons.Default.Share,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.padding(8.dp)
+                                            modifier = Modifier.padding(11.dp)
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -247,12 +249,12 @@ fun LibraryScreen(
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = CircleShape,
                                                 color = MaterialTheme.colorScheme.primary
                                             ) {
                                                 Text(
                                                     text = "50+ MB/s",
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.onPrimary,
@@ -279,13 +281,19 @@ fun LibraryScreen(
                                 }
                             }
 
+                            ToWatchEditorialHeader(
+                                title = "Smart Tools",
+                                subtitle = "Organize, clean & protect your library",
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+
                             if (metrics.toolColumns >= 4) {
                                 // Wide screens / Tablets / Landscape: 4-column single row
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(IntrinsicSize.Max),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     LibraryToolCard(
                                         title = "Playlists",
@@ -329,7 +337,7 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(IntrinsicSize.Max),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     LibraryToolCard(
                                         title = "Playlists",
@@ -356,7 +364,7 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(IntrinsicSize.Max),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     LibraryToolCard(
                                         title = stringResource(R.string.storage_analyzer),
@@ -386,11 +394,19 @@ fun LibraryScreen(
                         span = { GridItemSpan(cols) }
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            ToWatchEditorialHeader(
+                                title = "Saved Media",
+                                subtitle = "Favorites & watch later queue",
+                                modifier = Modifier.padding(
+                                    horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                    vertical = 4.dp
+                                )
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Surface(
                                 shape = ToWatchGlass.PillShape,
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = ToWatchGlass.cardBorder(),
+                                border = ToWatchGlass.optionalCardBorder(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding)
@@ -406,7 +422,7 @@ fun LibraryScreen(
                                         icon = if (selectedTab == 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                         selected = selectedTab == 0,
                                         reducedMotion = reducedMotion,
-                                        onClick = { selectedTab = 0 },
+                                        onClick = { viewModel.setLibrarySelectedTab(0) },
                                         modifier = Modifier.weight(1f)
                                     )
                                     LibrarySegmentPill(
@@ -414,7 +430,7 @@ fun LibraryScreen(
                                         icon = if (selectedTab == 1) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                         selected = selectedTab == 1,
                                         reducedMotion = reducedMotion,
-                                        onClick = { selectedTab = 1 },
+                                        onClick = { viewModel.setLibrarySelectedTab(1) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -452,7 +468,7 @@ fun LibraryScreen(
                                 onMoreClick = { selectedVideoForAction = video },
                                 displayConfig = displayConfig,
                                 horizontalMargin = if (cols > 1) 0.dp else metrics.horizontalPadding,
-                                verticalMargin = if (cols > 1) 0.dp else 3.dp,
+                                verticalMargin = if (cols > 1) 0.dp else 5.dp,
                                 modifier = Modifier
                                     .scrollRevealItem(
                                         key = "lib_${selectedTab}_${video.id}",
@@ -510,7 +526,7 @@ fun LibraryToolCard(
 
     Card(
         modifier = modifier
-            .defaultMinSize(minHeight = 86.dp)
+            .defaultMinSize(minHeight = 96.dp)
             .applePressScale(interactionSource)
             .clip(ToWatchGlass.CardShape)
             .clickable(
@@ -523,13 +539,13 @@ fun LibraryToolCard(
             .testTag("tool_card_${title.lowercase().replace(' ', '_')}"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(11.dp),
+                .padding(ToWatchGlass.CardPadding),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -537,30 +553,24 @@ fun LibraryToolCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = badgeColor.copy(alpha = 0.15f),
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = badgeColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                ToWatchTonalIconBadge(
+                    icon = icon,
+                    size = ToWatchGlass.BadgeSize,
+                    iconSize = ToWatchGlass.BadgeIconSize,
+                    shape = CircleShape,
+                    containerColor = badgeColor.copy(alpha = 0.14f),
+                    iconTint = badgeColor
+                )
 
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Column {
                 Text(
@@ -568,13 +578,13 @@ fun LibraryToolCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
-                    lineHeight = 18.sp,
+                    lineHeight = 20.sp,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -619,11 +629,11 @@ private fun LibrarySegmentPill(
         shape = ToWatchGlass.PillShape,
         color = bgColor,
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             .applePressScale(interactionSource, pressedScale = 0.96f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -632,7 +642,7 @@ private fun LibrarySegmentPill(
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier
-                    .size(17.dp)
+                    .size(19.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale

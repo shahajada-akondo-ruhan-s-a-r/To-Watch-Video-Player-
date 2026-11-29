@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
@@ -85,9 +86,9 @@ fun RenameVideoDialog(
                     }
                 },
                 enabled = newTitle.isNotBlank() && errorMessage == null,
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("rename_confirm_btn")
             ) {
                 Text("Rename")
@@ -96,7 +97,7 @@ fun RenameVideoDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("Cancel")
             }
@@ -133,8 +134,8 @@ fun MoveCopyFolderPickerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 24.dp)
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(bottom = 28.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -193,20 +194,20 @@ fun MoveCopyFolderPickerDialog(
                         },
                         enabled = newFolderName.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     ) {
                         Text(actionVerb, maxLines = 1, softWrap = false)
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = "Select destination directory:",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (folders.isEmpty()) {
                 Box(
@@ -219,7 +220,7 @@ fun MoveCopyFolderPickerDialog(
                 }
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(weight = 1f, fill = false)
                 ) {
                     items(folders, key = { it.id }) { folder ->
@@ -227,10 +228,10 @@ fun MoveCopyFolderPickerDialog(
                         Card(
                             shape = ToWatchGlass.RowShape,
                             colors = ToWatchGlass.cardColors(emphasized = isCurrent),
-                            border = ToWatchGlass.cardBorder(selected = isCurrent),
+                            border = ToWatchGlass.optionalCardBorder(selected = isCurrent),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 56.dp)
+                                .defaultMinSize(minHeight = 64.dp)
                                 .clip(ToWatchGlass.RowShape)
                                 .clickable {
                                     val targetPath = folder.path.ifBlank { "/storage/emulated/0/${folder.name}" }
@@ -240,13 +241,14 @@ fun MoveCopyFolderPickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .padding(ToWatchGlass.CardPadding),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Default.Folder,
                                     contentDescription = null,
-                                    tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -310,19 +312,19 @@ fun DeleteConfirmationDialog(
                 Spacer(modifier = Modifier.height(4.dp))
                 Card(
                     colors = ToWatchGlass.cardColors(),
-                    border = ToWatchGlass.cardBorder(),
+                    border = ToWatchGlass.optionalCardBorder(),
                     shape = ToWatchGlass.RowShape
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Text(
                             text = video.title,
                             fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2
                         )
                         Text(
                             text = "${video.folderName} • ${MediaRepository.formatBytes(video.fileSize)} • ${video.format}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -332,13 +334,13 @@ fun DeleteConfirmationDialog(
         confirmButton = {
             Button(
                 onClick = onConfirmDelete,
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("delete_confirm_btn")
             ) {
                 Text("Delete Permanently")
@@ -347,8 +349,8 @@ fun DeleteConfirmationDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                shape = CircleShape,
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("Cancel")
             }
@@ -393,13 +395,13 @@ fun BatchDeleteConfirmationDialog(
         confirmButton = {
             Button(
                 onClick = onConfirmDelete,
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("batch_delete_confirm_btn")
             ) {
                 Text("Delete $count Videos")
@@ -408,8 +410,8 @@ fun BatchDeleteConfirmationDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                shape = CircleShape,
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("Cancel")
             }

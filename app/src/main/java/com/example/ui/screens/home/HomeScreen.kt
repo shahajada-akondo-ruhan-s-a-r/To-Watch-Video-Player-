@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -48,15 +49,34 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
+import com.example.utils.AppUpdateState
 import com.example.ui.components.*
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.CenteredResponsiveWrapper
 import com.example.ui.theme.LocalDockBottomPadding
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.PastelBlueBgDark
+import com.example.ui.theme.PastelBlueBgLight
+import com.example.ui.theme.PastelBlueFgDark
+import com.example.ui.theme.PastelBlueFgLight
+import com.example.ui.theme.PastelMintBgDark
+import com.example.ui.theme.PastelMintBgLight
+import com.example.ui.theme.PastelMintFgDark
+import com.example.ui.theme.PastelMintFgLight
+import com.example.ui.theme.PastelRoseBgDark
+import com.example.ui.theme.PastelRoseBgLight
+import com.example.ui.theme.PastelRoseFgDark
+import com.example.ui.theme.PastelRoseFgLight
+import com.example.ui.theme.PastelVioletBgDark
+import com.example.ui.theme.PastelVioletBgLight
+import com.example.ui.theme.PastelVioletFgDark
+import com.example.ui.theme.PastelVioletFgLight
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.ToWatchPastelQuickTile
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
@@ -75,6 +95,10 @@ fun HomeScreen(
     onSearchClick: () -> Unit,
     onShareClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
+    onNavigateToWatchLater: () -> Unit = {},
+    onNavigateToFavorites: () -> Unit = {},
+    onNavigateToPlaylists: () -> Unit = {},
+    onNavigateToVault: () -> Unit = {},
     mediaAccessLevel: MediaAccessLevel = MediaAccessLevel.FULL,
     hasDeclinedMediaPermission: Boolean = false,
     onRequestMediaPermission: () -> Unit = {},
@@ -84,6 +108,7 @@ fun HomeScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val isDark = LocalIsDarkTheme.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
     val videos by viewModel.rawVideos.collectAsStateWithLifecycle()
@@ -91,6 +116,11 @@ fun HomeScreen(
     val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val watchLater by viewModel.watchLater.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
     var showClearContinueWatchingDialog by remember { mutableStateOf(false) }
@@ -135,10 +165,10 @@ fun HomeScreen(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = ToWatchGlass.cardBorder(),
-                                modifier = Modifier.size(30.dp)
+                                border = ToWatchGlass.optionalCardBorder(),
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.to_watch_launcher),
@@ -146,10 +176,10 @@ fun HomeScreen(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = "To Watch",
@@ -161,7 +191,7 @@ fun HomeScreen(
                                 Text(
                                     text = "Video Player",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -172,6 +202,11 @@ fun HomeScreen(
                         val searchInteraction = remember { MutableInteractionSource() }
                         val shareInteraction = remember { MutableInteractionSource() }
                         val settingsInteraction = remember { MutableInteractionSource() }
+                        val actionCircleBg = if (isDark) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        }
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -183,7 +218,21 @@ fun HomeScreen(
                                 .applePressScale(searchInteraction, pressedScale = 0.88f)
                                 .testTag("home_search_button")
                         ) {
-                            Icon(Icons.Default.Search, contentDescription = "Search Videos", modifier = Modifier.size(22.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = actionCircleBg,
+                                border = ToWatchGlass.optionalCardBorder(),
+                                modifier = Modifier.size(ToWatchGlass.ActionCircleSize)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Search,
+                                        contentDescription = "Search Videos",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -196,7 +245,21 @@ fun HomeScreen(
                                 .applePressScale(shareInteraction, pressedScale = 0.88f)
                                 .testTag("home_share_button")
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = "To Watch Share", modifier = Modifier.size(21.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = actionCircleBg,
+                                border = ToWatchGlass.optionalCardBorder(),
+                                modifier = Modifier.size(ToWatchGlass.ActionCircleSize)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Share,
+                                        contentDescription = "To Watch Share",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -209,7 +272,32 @@ fun HomeScreen(
                                 .applePressScale(settingsInteraction, pressedScale = 0.88f)
                                 .testTag("top_settings_button")
                         ) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(22.dp))
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = actionCircleBg,
+                                    border = ToWatchGlass.optionalCardBorder(),
+                                    modifier = Modifier.size(ToWatchGlass.ActionCircleSize)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.Settings,
+                                            contentDescription = "Settings",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+                                if (updateState is AppUpdateState.UpdateAvailable) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 2.dp, end = 2.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                            }
                         }
                     }
                 )
@@ -229,7 +317,9 @@ fun HomeScreen(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(metrics.listColumns),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("home_lazy_grid"),
                     contentPadding = PaddingValues(bottom = dockBottomPadding),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -282,8 +372,75 @@ fun HomeScreen(
                             isRefreshing = isRefreshing,
                             onRefreshClick = { viewModel.refreshLibrary() },
                             onImportClick = { videoPickerLauncher.launch(arrayOf("video/*")) },
-                            modifier = Modifier.padding(horizontal = metrics.horizontalPadding, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = metrics.horizontalPadding, vertical = 10.dp)
                         )
+                    }
+
+                    // 1b. Pastel Quick Access Tiles (Watch Later, Favorites, Playlists, Vault)
+                    item(
+                        key = "home_quick_access_tiles",
+                        contentType = "quick_access_tiles",
+                        span = { GridItemSpan(metrics.listColumns) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = metrics.horizontalPadding, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ToWatchPastelQuickTile(
+                                label = stringResource(R.string.watch_later),
+                                icon = Icons.Filled.Bookmark,
+                                lightBg = PastelBlueBgLight,
+                                lightFg = PastelBlueFgLight,
+                                darkBg = PastelBlueBgDark,
+                                darkFg = PastelBlueFgDark,
+                                badgeCount = watchLater.size,
+                                onClick = onNavigateToWatchLater,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_quick_watch_later")
+                            )
+                            ToWatchPastelQuickTile(
+                                label = stringResource(R.string.favorites),
+                                icon = Icons.Filled.Favorite,
+                                lightBg = PastelRoseBgLight,
+                                lightFg = PastelRoseFgLight,
+                                darkBg = PastelRoseBgDark,
+                                darkFg = PastelRoseFgDark,
+                                badgeCount = favorites.size,
+                                onClick = onNavigateToFavorites,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_quick_favorites")
+                            )
+                            ToWatchPastelQuickTile(
+                                label = "Playlists",
+                                icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                lightBg = PastelVioletBgLight,
+                                lightFg = PastelVioletFgLight,
+                                darkBg = PastelVioletBgDark,
+                                darkFg = PastelVioletFgDark,
+                                badgeCount = playlists.size,
+                                onClick = onNavigateToPlaylists,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_quick_playlists")
+                            )
+                            ToWatchPastelQuickTile(
+                                label = "Vault",
+                                icon = Icons.Filled.Security,
+                                lightBg = PastelMintBgLight,
+                                lightFg = PastelMintFgLight,
+                                darkBg = PastelMintBgDark,
+                                darkFg = PastelMintFgDark,
+                                badgeCount = hiddenVideos.size,
+                                onClick = onNavigateToVault,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_quick_vault")
+                            )
+                        }
                     }
 
                     // 2. Continue Watching Section
@@ -297,7 +454,6 @@ fun HomeScreen(
                                 SectionHeader(
                                     title = stringResource(R.string.continue_watching),
                                     subtitle = "${continueWatching.size} in progress",
-                                    icon = Icons.Default.History,
                                     horizontalPadding = metrics.horizontalPadding,
                                     trailingContent = {
                                         val clearAllInteraction = remember { MutableInteractionSource() }
@@ -307,8 +463,8 @@ fun HomeScreen(
                                                 showClearContinueWatchingDialog = true
                                             },
                                             interactionSource = clearAllInteraction,
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .applePressScale(clearAllInteraction, pressedScale = 0.95f)
@@ -332,7 +488,7 @@ fun HomeScreen(
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     items(
                                         items = continueWatching,
@@ -373,12 +529,11 @@ fun HomeScreen(
                                 SectionHeader(
                                     title = stringResource(R.string.ai_recommended),
                                     subtitle = "Based on your watch history & favorites",
-                                    icon = Icons.Default.AutoAwesome,
                                     horizontalPadding = metrics.horizontalPadding
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     items(
                                         items = recommendations,
@@ -395,7 +550,7 @@ fun HomeScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                             }
                         }
                     }
@@ -409,7 +564,6 @@ fun HomeScreen(
                         SectionHeader(
                             title = stringResource(R.string.recently_added),
                             subtitle = "${videos.size} videos available",
-                            icon = Icons.Default.Schedule,
                             horizontalPadding = metrics.horizontalPadding
                         )
                     }
@@ -511,7 +665,7 @@ fun HomeScreen(
                         showClearContinueWatchingDialog = false
                         Toast.makeText(context, "Continue Watching cleared", Toast.LENGTH_SHORT).show()
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("confirm_clear_all_continue_watching_btn")
@@ -555,49 +709,39 @@ fun HomeScreen(
 private fun SectionHeader(
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = horizontalPadding, vertical = 5.dp),
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = 14.dp,
+                bottom = 8.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-            modifier = Modifier.size(26.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         if (trailingContent != null) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             trailingContent()
         }
     }
@@ -613,20 +757,21 @@ fun StorageOverviewBanner(
     onImportClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
     val reducedMotion = LocalReducedMotion.current
     val importInteraction = remember { MutableInteractionSource() }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(emphasized = true),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation(emphasized = true)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ToWatchGlass.heroBrush())
-                .padding(14.dp)
+                .padding(ToWatchGlass.HeroCardPadding)
         ) {
             Column(
                 modifier = Modifier.animateContentSize(
@@ -641,10 +786,10 @@ fun StorageOverviewBanner(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Media Library",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = "$videoCount videos indexed • $totalSize total",
                             style = MaterialTheme.typography.bodySmall.merge(
@@ -656,7 +801,7 @@ fun StorageOverviewBanner(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
 
                     val refreshInteraction = remember { MutableInteractionSource() }
                     val refreshHaptic = LocalHapticFeedback.current
@@ -671,35 +816,48 @@ fun StorageOverviewBanner(
                             .applePressScale(refreshInteraction, pressedScale = 0.88f)
                             .testTag("home_refresh_button")
                     ) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh Library",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
+                            border = ToWatchGlass.optionalCardBorder(),
+                            modifier = Modifier.size(ToWatchGlass.ActionCircleSize)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh Library",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
                     FilledTonalButton(
                         onClick = onImportClick,
                         interactionSource = importInteraction,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(importInteraction, pressedScale = 0.96f)
                             .testTag("banner_import_btn")
                     ) {
-                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("Open File", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open File", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -709,30 +867,31 @@ fun StorageOverviewBanner(
                     exit = if (reducedMotion) MotionSpecs.reducedExit else shrinkVertically() + fadeOut(tween(140))
                 ) {
                     Column {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(8.dp)
+                            color = if (isDark) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.surface,
+                            shape = CircleShape,
+                            border = ToWatchGlass.optionalCardBorder()
                         ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.PlayCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (unfinishedCount == 1) "1 video ready to resume" else "$unfinishedCount videos ready to resume",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (unfinishedCount == 1) "1 video ready to resume" else "$unfinishedCount videos ready to resume",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
-                    }
                     }
                 }
             }
@@ -770,20 +929,20 @@ fun ContinueWatchingCard(
             .testTag("continue_watching_${video.id}"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation()
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(120.dp)
+                    .height(ToWatchGlass.CarouselThumbnailHeight)
             ) {
                 VideoThumbnail(
                     video = video,
                     showDuration = false,
                     showBadges = true,
-                    cornerShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    cornerShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -793,14 +952,14 @@ fun ContinueWatchingCard(
                     border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(34.dp)
+                        .size(38.dp)
                 ) {
                     Icon(
                         Icons.Default.PlayArrow,
                         contentDescription = "Resume",
                         tint = Color.White,
                         modifier = Modifier
-                            .padding(6.dp)
+                            .padding(7.dp)
                             .fillMaxSize()
                     )
                 }
@@ -821,22 +980,22 @@ fun ContinueWatchingCard(
                         color = Color.Black.copy(alpha = 0.62f),
                         border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.30f)),
                         modifier = Modifier
-                            .padding(top = 5.dp, end = 5.dp)
-                            .size(24.dp)
+                            .padding(top = 6.dp, end = 6.dp)
+                            .size(26.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = stringResource(R.string.remove_from_continue_watching),
                                 tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
                 }
             }
 
-            Column(modifier = Modifier.padding(10.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
                 Text(
                     text = video.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -844,7 +1003,7 @@ fun ContinueWatchingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = leftText,
                     style = MaterialTheme.typography.labelSmall,
@@ -887,24 +1046,24 @@ fun RecommendationCard(
             .testTag("recommended_${video.id}"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation()
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .height(ToWatchGlass.CarouselThumbnailHeight)
             ) {
                 VideoThumbnail(
                     video = video,
                     showDuration = false,
                     showBadges = true,
-                    cornerShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    cornerShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Column(modifier = Modifier.padding(10.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
                 Text(
                     text = video.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -912,7 +1071,7 @@ fun RecommendationCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = metaSubtitle,
                     style = MaterialTheme.typography.labelSmall.merge(

@@ -56,8 +56,8 @@ fun computeAdaptiveMetrics(maxWidth: Dp, maxHeight: Dp): AdaptiveMetrics {
             folderColumns = 3,
             toolColumns = 4,
             contentMaxWidth = 1140.dp,
-            horizontalPadding = 20.dp,
-            carouselCardWidth = 212.dp
+            horizontalPadding = 24.dp,
+            carouselCardWidth = 232.dp
         )
         AppWidthClass.MEDIUM -> AdaptiveMetrics(
             widthClass = widthClass,
@@ -69,8 +69,8 @@ fun computeAdaptiveMetrics(maxWidth: Dp, maxHeight: Dp): AdaptiveMetrics {
             folderColumns = 2,
             toolColumns = 4,
             contentMaxWidth = 860.dp,
-            horizontalPadding = 16.dp,
-            carouselCardWidth = 196.dp
+            horizontalPadding = 20.dp,
+            carouselCardWidth = 216.dp
         )
         AppWidthClass.COMPACT -> AdaptiveMetrics(
             widthClass = widthClass,
@@ -86,8 +86,8 @@ fun computeAdaptiveMetrics(maxWidth: Dp, maxHeight: Dp): AdaptiveMetrics {
             folderColumns = if (isLandscape) 2 else 1,
             toolColumns = if (isLandscape) 4 else 2,
             contentMaxWidth = Dp.Unspecified,
-            horizontalPadding = 12.dp,
-            carouselCardWidth = if (isLandscape) 192.dp else (maxWidth * 0.49f).coerceIn(160.dp, 204.dp)
+            horizontalPadding = 16.dp,
+            carouselCardWidth = if (isLandscape) 208.dp else (maxWidth * 0.56f).coerceIn(184.dp, 232.dp)
         )
     }
 }

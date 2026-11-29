@@ -189,29 +189,26 @@ fun ShareNetworkStatusBanner(
         } else {
             MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.25f)
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = statusColor.copy(alpha = if (networkStatus.isReady) 0.35f else 0.55f)
-        ),
+        border = ToWatchGlass.optionalCardBorder(),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
                 shape = CircleShape,
                 color = statusColor.copy(alpha = 0.16f),
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (networkStatus.isReady) Icons.Default.Wifi else Icons.Default.WifiOff,
                         contentDescription = null,
                         tint = statusColor,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -285,14 +282,14 @@ private fun ShareLiveRadarHeroCard(
             .testTag("share_hero_radar_card"),
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.cardColors(emphasized = true),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation(emphasized = true)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ToWatchGlass.heroBrush())
-                .padding(14.dp),
+                .padding(ToWatchGlass.HeroCardPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -318,9 +315,8 @@ private fun ShareLiveRadarHeroCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = "50+ MB/s",
@@ -483,9 +479,9 @@ private fun HeroTransportDotPill(
 ) {
     val dotColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.32f))
+        border = ToWatchGlass.optionalCardBorder()
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -519,7 +515,7 @@ private fun SendReceiveActionRow(
         modifier = modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Max),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing)
     ) {
         ShareActionCard(
             title = "Send",
@@ -578,16 +574,16 @@ private fun ShareActionCard(
             containerColor = containerColor,
             contentColor = contentColor
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier
-            .defaultMinSize(minHeight = 128.dp)
+            .defaultMinSize(minHeight = 136.dp)
             .applePressScale(interactionSource, pressedScale = 0.965f)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
+                .padding(ToWatchGlass.CardPadding),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -670,7 +666,7 @@ private fun QuickPairActionStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(ToWatchGlass.CardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -794,10 +790,10 @@ private fun QuickPairActionButton(
     FilledTonalButton(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             .applePressScale(interactionSource, pressedScale = 0.95f)
     ) {
         Icon(

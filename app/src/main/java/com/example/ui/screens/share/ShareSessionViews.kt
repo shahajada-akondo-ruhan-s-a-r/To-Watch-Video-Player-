@@ -250,9 +250,9 @@ fun SendVideoPickerView(
                     }
                 },
                 interactionSource = selectAllInteraction,
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .applePressScale(selectAllInteraction, pressedScale = 0.94f)
                     .testTag("share_picker_select_all_btn")
             ) {
@@ -331,8 +331,8 @@ fun SendVideoPickerView(
                         top = 4.dp,
                         bottom = 8.dp
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (cols > 1) 6.dp else 0.dp)
+                    horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing),
+                    verticalArrangement = Arrangement.spacedBy(if (cols > 1) ToWatchGlass.SectionSpacing else 0.dp)
                 ) {
                     itemsIndexed(
                         items = filtered,
@@ -371,9 +371,9 @@ fun SendVideoPickerView(
 
         // Two-tier Bottom Material 3 Selection Bar
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = ToWatchGlass.SheetShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = ToWatchGlass.cardBorder(),
+            border = ToWatchGlass.optionalCardBorder(),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
@@ -381,7 +381,7 @@ fun SendVideoPickerView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = metrics.horizontalPadding, vertical = 10.dp),
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -401,9 +401,8 @@ fun SendVideoPickerView(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = MediaRepository.formatBytes(totalSize),
@@ -431,10 +430,10 @@ fun SendVideoPickerView(
                             onCancel()
                         },
                         interactionSource = cancelInteraction,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .weight(0.40f)
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(cancelInteraction, pressedScale = 0.96f)
                     ) {
                         Text(
@@ -451,10 +450,10 @@ fun SendVideoPickerView(
                         },
                         interactionSource = sendInteraction,
                         enabled = selectedIds.isNotEmpty(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .weight(0.60f)
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(sendInteraction, pressedScale = 0.96f)
                             .testTag("share_start_sending_btn")
                     ) {
@@ -652,9 +651,9 @@ fun HostingSenderView(
             }
 
             Surface(
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                shape = ToWatchGlass.SheetShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = ToWatchGlass.cardBorder(),
+                border = ToWatchGlass.optionalCardBorder(),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
             ) {
@@ -662,7 +661,7 @@ fun HostingSenderView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = metrics.horizontalPadding, vertical = 10.dp)
+                        .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
                 ) {
                     StopHostingButton(onCancel = onCancel)
                 }
@@ -700,9 +699,9 @@ private fun SenderSegmentedToggle(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         modifier = modifier.fillMaxWidth()
     ) {
         BoxWithConstraints(
@@ -719,11 +718,11 @@ private fun SenderSegmentedToggle(
             )
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .width(slotWidth)
-                    .height(48.dp)
+                    .height(ToWatchGlass.ButtonMinHeight)
                     .graphicsLayer {
                         translationX = pillOffsetPx
                         scaleX = stretchX
@@ -738,7 +737,7 @@ private fun SenderSegmentedToggle(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(itemInteraction, pressedScale = 0.94f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(
@@ -835,7 +834,7 @@ private fun HostStatusCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CircularProgressIndicator(
@@ -869,9 +868,8 @@ private fun HostStatusCard(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
             ) {
                 Text(
                     text = "${formatVideoCountLabel(fileCount)} • ${MediaRepository.formatBytes(totalBytes)}",
@@ -959,7 +957,7 @@ private fun QrBroadcastCard(
         border = ToWatchGlass.cardBorder()
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(ToWatchGlass.HeroCardPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
@@ -1006,11 +1004,11 @@ private fun HostConnectionPill(ip: String, port: Int) {
             clipboard?.setPrimaryClip(ClipData.newPlainText("ToWatch Host", "$ip:$port"))
             Toast.makeText(context, "Copied $ip:$port", Toast.LENGTH_SHORT).show()
         },
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        border = ToWatchGlass.optionalCardBorder(),
         modifier = Modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             .testTag("share_host_copy_pill")
     ) {
         Row(
@@ -1056,7 +1054,7 @@ private fun QueuedFilesListCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(ToWatchGlass.CardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
@@ -1068,13 +1066,13 @@ private fun QueuedFilesListCard(
             files.take(previewLimit).forEach { video ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(80.dp)
-                            .height(45.dp)
+                            .width(96.dp)
+                            .height(54.dp)
                     ) {
                         VideoThumbnail(
                             video = video,
@@ -1119,14 +1117,14 @@ private fun QueuedFilesListCard(
 private fun StopHostingButton(onCancel: () -> Unit) {
     OutlinedButton(
         onClick = onCancel,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.error
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
     ) {
         Icon(Icons.Default.Close, contentDescription = null)
         Spacer(modifier = Modifier.width(6.dp))
@@ -1281,9 +1279,9 @@ fun RadarScanningReceiverView(
             }
 
             Surface(
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                shape = ToWatchGlass.SheetShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = ToWatchGlass.cardBorder(),
+                border = ToWatchGlass.optionalCardBorder(),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
             ) {
@@ -1291,7 +1289,7 @@ fun RadarScanningReceiverView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = metrics.horizontalPadding, vertical = 10.dp)
+                        .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
                 ) {
                     ReceiverActionControls(
                         onScanQrClick = onScanQrClick,
@@ -1330,7 +1328,7 @@ private fun ShareNoticeBanner(
             )
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("OK")
             }
@@ -1362,10 +1360,10 @@ private fun ReceiverActionControls(
                     onScanQrClick()
                 },
                 interactionSource = scanInteraction,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .applePressScale(scanInteraction, pressedScale = 0.96f)
                     .testTag("share_scan_qr_btn")
             ) {
@@ -1384,10 +1382,10 @@ private fun ReceiverActionControls(
                     onManualIpClick()
                 },
                 interactionSource = manualInteraction,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .applePressScale(manualInteraction, pressedScale = 0.96f)
                     .testTag("share_manual_ip_btn")
             ) {
@@ -1407,10 +1405,10 @@ private fun ReceiverActionControls(
                 onCancel()
             },
             interactionSource = stopInteraction,
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 .applePressScale(stopInteraction, pressedScale = 0.97f)
                 .testTag("share_stop_receiving_btn")
         ) {

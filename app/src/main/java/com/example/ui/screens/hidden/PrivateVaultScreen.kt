@@ -341,15 +341,15 @@ fun PrivateVaultScreen(
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                    border = ToWatchGlass.cardBorder(),
-                                    modifier = Modifier.size(60.dp)
+                                    border = ToWatchGlass.optionalCardBorder(),
+                                    modifier = Modifier.size(66.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.Shield,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(30.dp)
+                                            modifier = Modifier.size(32.dp)
                                         )
                                     }
                                 }
@@ -397,7 +397,7 @@ fun PrivateVaultScreen(
                                     OutlinedButton(
                                         onClick = onBiometricClick,
                                         shape = RoundedCornerShape(24.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                        modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                     ) {
                                         Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -414,7 +414,7 @@ fun PrivateVaultScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 PinKeypadGrid(
-                                    buttonSize = 54.dp,
+                                    buttonSize = 58.dp,
                                     rowSpacing = 8.dp,
                                     colSpacing = 14.dp,
                                     onKeyPress = onKeypadClick
@@ -435,15 +435,15 @@ fun PrivateVaultScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                border = ToWatchGlass.cardBorder(),
-                                modifier = Modifier.size(62.dp)
+                                border = ToWatchGlass.optionalCardBorder(),
+                                modifier = Modifier.size(68.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Shield,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(34.dp)
                                     )
                                 }
                             }
@@ -494,7 +494,7 @@ fun PrivateVaultScreen(
                             Spacer(modifier = Modifier.height(if (metrics.isShortHeight) 14.dp else 24.dp))
 
                             PinKeypadGrid(
-                                buttonSize = if (metrics.isShortHeight) 54.dp else 68.dp,
+                                buttonSize = if (metrics.isShortHeight) 58.dp else 72.dp,
                                 rowSpacing = if (metrics.isShortHeight) 8.dp else 12.dp,
                                 colSpacing = if (metrics.isShortHeight) 14.dp else 20.dp,
                                 onKeyPress = onKeypadClick
@@ -505,7 +505,7 @@ fun PrivateVaultScreen(
                                 OutlinedButton(
                                     onClick = onBiometricClick,
                                     shape = RoundedCornerShape(24.dp),
-                                    modifier = Modifier.height(48.dp)
+                                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 ) {
                                     Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -551,8 +551,8 @@ fun PrivateVaultScreen(
                                 Spacer(modifier = Modifier.height(20.dp))
                                 Button(
                                     onClick = { showImportDialog = true },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    shape = CircleShape,
+                                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null)
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -573,8 +573,8 @@ fun PrivateVaultScreen(
                                 top = 10.dp,
                                 bottom = 80.dp + dockBottomPadding
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing),
+                            verticalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing)
                         ) {
                             item(
                                 key = "vault_summary_card",
@@ -587,27 +587,27 @@ fun PrivateVaultScreen(
                                 Card(
                                     shape = ToWatchGlass.CardShape,
                                     colors = ToWatchGlass.cardColors(emphasized = true),
-                                    border = ToWatchGlass.cardBorder(),
+                                    border = ToWatchGlass.optionalCardBorder(),
                                     elevation = ToWatchGlass.cardElevation(emphasized = true),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(12.dp),
+                                            .padding(ToWatchGlass.HeroCardPadding),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier.size(38.dp)
+                                            modifier = Modifier.size(ToWatchGlass.BadgeSize)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     Icons.Default.Security,
                                                     contentDescription = null,
                                                     tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp)
+                                                    modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                                                 )
                                             }
                                         }
@@ -685,8 +685,7 @@ fun PrivateVaultScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .padding(bottom = 12.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 28.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -694,7 +693,7 @@ fun PrivateVaultScreen(
                         .padding(bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(modifier = Modifier.size(width = 80.dp, height = 45.dp)) {
+                    Box(modifier = Modifier.size(width = 96.dp, height = 54.dp)) {
                         VideoThumbnail(
                             video = video,
                             modifier = Modifier.fillMaxSize(),
@@ -731,7 +730,7 @@ fun PrivateVaultScreen(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             selectedVideoForAction = null
@@ -746,7 +745,7 @@ fun PrivateVaultScreen(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             selectedVideoForAction = null
@@ -767,7 +766,7 @@ fun PrivateVaultScreen(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             selectedVideoForAction = null
@@ -807,7 +806,7 @@ fun PrivateVaultScreen(
                                 leadingContent = { Icon(Icons.Default.VideoFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
+                                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                     .clip(ToWatchGlass.RowShape)
                                     .clickable {
                                         showImportDialog = false
@@ -827,7 +826,7 @@ fun PrivateVaultScreen(
             confirmButton = {
                 TextButton(
                     onClick = { showImportDialog = false },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel")
                 }
@@ -931,8 +930,8 @@ fun PrivateVaultScreen(
             confirmButton = {
                 Button(
                     onClick = { showSecurityInfoDialog = false },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Understood")
                 }
@@ -1033,7 +1032,7 @@ private fun KeypadButton(
         interactionSource = interactionSource,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         modifier = Modifier
             .size(size)
             .applePressScale(interactionSource, pressedScale = 0.92f)

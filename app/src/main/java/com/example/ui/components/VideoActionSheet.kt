@@ -72,16 +72,17 @@ fun VideoOptionsBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp, start = 12.dp, end = 12.dp)
+                .padding(bottom = 28.dp, start = 16.dp, end = 16.dp)
         ) {
             // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(horizontal = 8.dp)
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.size(width = 80.dp, height = 45.dp)) {
+                Box(modifier = Modifier.size(width = 96.dp, height = 54.dp)) {
                     VideoThumbnail(
                         video = video,
                         modifier = Modifier.fillMaxSize(),
@@ -91,7 +92,7 @@ fun VideoOptionsBottomSheet(
                         cornerShape = ToWatchGlass.ThumbShape
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = video.title,
@@ -120,7 +121,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onPlay()
@@ -141,7 +142,7 @@ fun VideoOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         viewModel.toggleFavorite(video)
@@ -163,7 +164,7 @@ fun VideoOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         viewModel.toggleWatchLater(video)
@@ -187,7 +188,7 @@ fun VideoOptionsBottomSheet(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             viewModel.removeFromContinueWatching(video.id)
@@ -205,7 +206,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showRenameDialog = true
@@ -219,7 +220,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showMoveDialog = true
@@ -233,7 +234,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.FileCopy, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showCopyDialog = true
@@ -247,7 +248,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showPlaylistDialog = true
@@ -267,7 +268,7 @@ fun VideoOptionsBottomSheet(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             onRemoveFromPlaylist()
@@ -286,7 +287,7 @@ fun VideoOptionsBottomSheet(
                     leadingContent = { Icon(Icons.Default.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             viewModel.startShareHosting(listOf(video))
@@ -304,7 +305,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         com.example.share.SystemShareHelper.shareSingleVideo(context, video)
@@ -324,7 +325,7 @@ fun VideoOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         viewModel.toggleHideVideo(video)
@@ -341,7 +342,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showInfoDialog = true
@@ -355,7 +356,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showDeleteConfirmDialog = true
@@ -524,16 +525,17 @@ fun VideoOptionsBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp, start = 12.dp, end = 12.dp)
+                .padding(bottom = 28.dp, start = 16.dp, end = 16.dp)
         ) {
             // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(horizontal = 8.dp)
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.size(width = 80.dp, height = 45.dp)) {
+                Box(modifier = Modifier.size(width = 96.dp, height = 54.dp)) {
                     VideoThumbnail(
                         video = video,
                         modifier = Modifier.fillMaxSize(),
@@ -543,7 +545,7 @@ fun VideoOptionsBottomSheet(
                         cornerShape = ToWatchGlass.ThumbShape
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = video.title,
@@ -571,7 +573,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onPlay()
@@ -591,7 +593,7 @@ fun VideoOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onToggleFavorite()
@@ -610,7 +612,7 @@ fun VideoOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onToggleWatchLater()
@@ -628,7 +630,7 @@ fun VideoOptionsBottomSheet(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             onRemoveFromContinueWatching()
@@ -644,7 +646,7 @@ fun VideoOptionsBottomSheet(
                     leadingContent = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             showRenameDialog = true
@@ -659,7 +661,7 @@ fun VideoOptionsBottomSheet(
                     leadingContent = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             onDismiss()
@@ -675,7 +677,7 @@ fun VideoOptionsBottomSheet(
                     leadingContent = { Icon(Icons.Default.FileCopy, contentDescription = null) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             onDismiss()
@@ -690,7 +692,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onAddToPlaylist()
@@ -706,7 +708,7 @@ fun VideoOptionsBottomSheet(
                     leadingContent = { Icon(Icons.Default.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             onFastShare()
@@ -722,7 +724,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         com.example.share.SystemShareHelper.shareSingleVideo(context, video)
@@ -741,7 +743,7 @@ fun VideoOptionsBottomSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onToggleHide()
@@ -755,7 +757,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showInfoDialog = true
@@ -768,7 +770,7 @@ fun VideoOptionsBottomSheet(
                 leadingContent = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         showDeleteConfirmDialog = true
@@ -981,7 +983,7 @@ fun VideoDetailsDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) {
                 Text("Close")
             }
@@ -997,13 +999,13 @@ private fun DetailRow(label: String, value: String) {
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(0.4f)
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(0.6f)
         )

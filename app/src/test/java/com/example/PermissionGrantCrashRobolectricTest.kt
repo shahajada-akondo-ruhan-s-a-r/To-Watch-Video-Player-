@@ -7,10 +7,12 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -157,6 +159,8 @@ class PermissionGrantCrashRobolectricTest {
                 assertTrue(
                     composeRule.onAllNodesWithTag("home_permission_banner").fetchSemanticsNodes().isEmpty()
                 )
+                composeRule.onNodeWithTag("home_lazy_grid")
+                    .performScrollToNode(hasTestTag("continue_watching_ms_101"))
                 composeRule.onNodeWithTag("continue_watching_ms_101").assertIsDisplayed()
 
                 // Navigate to Videos tab so grid cards render immediately with the newly scanned videos

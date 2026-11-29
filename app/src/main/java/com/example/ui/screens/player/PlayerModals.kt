@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,7 +35,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
@@ -61,7 +61,7 @@ fun AudioTrackBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
         ) {
             Text(
                 text = "Audio Tracks (${audioTracks.size})",
@@ -82,7 +82,7 @@ fun AudioTrackBottomSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .clickable {
                                     onSelectTrack(track)
                                     onDismiss()
@@ -143,7 +143,7 @@ fun SubtitleBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
         ) {
             Text(
                 text = "Subtitle Configuration",
@@ -157,10 +157,10 @@ fun SubtitleBottomSheet(
                 onClick = {
                     subtitleFilePicker.launch(arrayOf("*/*"))
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .padding(vertical = 6.dp)
             ) {
                 Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -193,7 +193,7 @@ fun SubtitleBottomSheet(
                         label = {
                             Text(
                                 text = if (offset == 0L) "0" else if (offset > 0) "+$offset" else "$offset",
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -213,7 +213,7 @@ fun SubtitleBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
                         onSelectTrack(null)
@@ -235,7 +235,7 @@ fun SubtitleBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             onSelectTrack(track)
@@ -279,7 +279,7 @@ fun EqualizerBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 28.dp, start = 20.dp, end = 20.dp)
         ) {
             // Header with Master Switch
             Row(
@@ -339,7 +339,7 @@ fun EqualizerBottomSheet(
             // Volume Boost & Loudness Enhancer (100% to 200%)
             Card(
                 colors = ToWatchGlass.cardColors(),
-                border = ToWatchGlass.cardBorder(),
+                border = ToWatchGlass.optionalCardBorder(),
                 shape = ToWatchGlass.RowShape,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
             ) {
@@ -421,7 +421,7 @@ fun EqualizerBottomSheet(
                                 equalizerController.applyPreset(idx.toShort())
                             }
                         },
-                        label = { Text(name, fontSize = 11.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                        label = { Text(name, style = MaterialTheme.typography.labelMedium, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
                         enabled = state.isEnabled
                     )
                 }
@@ -435,7 +435,7 @@ fun EqualizerBottomSheet(
 
             Card(
                 colors = ToWatchGlass.cardColors(),
-                border = ToWatchGlass.cardBorder(),
+                border = ToWatchGlass.optionalCardBorder(),
                 shape = ToWatchGlass.RowShape,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -502,12 +502,12 @@ fun EqualizerBottomSheet(
                     modifier = Modifier.weight(1f),
                     shape = ToWatchGlass.RowShape,
                     colors = ToWatchGlass.cardColors(),
-                    border = ToWatchGlass.cardBorder()
+                    border = ToWatchGlass.optionalCardBorder()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Bass Boost", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                            Text("${(state.bassBoostStrength / 10).toInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text("${(state.bassBoostStrength / 10).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                         var lastBassBucket by remember {
                             mutableIntStateOf(PlayerGestureMath.computeSliderDetentBucket(state.bassBoostStrength.toFloat(), 0f, 1000f, 10))
@@ -533,12 +533,12 @@ fun EqualizerBottomSheet(
                     modifier = Modifier.weight(1f),
                     shape = ToWatchGlass.RowShape,
                     colors = ToWatchGlass.cardColors(),
-                    border = ToWatchGlass.cardBorder()
+                    border = ToWatchGlass.optionalCardBorder()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("3D Surround", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                            Text("${(state.virtualizerStrength / 10).toInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text("${(state.virtualizerStrength / 10).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                         var lastVirtBucket by remember {
                             mutableIntStateOf(PlayerGestureMath.computeSliderDetentBucket(state.virtualizerStrength.toFloat(), 0f, 1000f, 10))
@@ -572,12 +572,12 @@ fun EqualizerBottomSheet(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         equalizerController.resetToFlat()
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Reset to Flat", fontSize = 12.sp)
+                    Text("Reset to Flat", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -618,7 +618,7 @@ fun SleepTimerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .clip(ToWatchGlass.RowShape)
                             .clickable {
                                 onSetTimer(mins)
@@ -640,7 +640,7 @@ fun SleepTimerDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
             ) { Text("Close") }
         }
     )
@@ -665,8 +665,8 @@ fun NowPlayingQueueBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
                 .testTag("player_queue_sheet")
         ) {
             Row(
@@ -711,7 +711,7 @@ fun NowPlayingQueueBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     itemsIndexed(
                         items = queueItems,
@@ -733,11 +733,7 @@ fun NowPlayingQueueBottomSheet(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
-                            border = if (isPlaying) {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                            } else {
-                                ToWatchGlass.cardBorder()
-                            },
+                            border = ToWatchGlass.optionalCardBorder(selected = isPlaying),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .applePressScale(rowInteraction, pressedScale = 0.985f)
@@ -746,8 +742,8 @@ fun NowPlayingQueueBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 68.dp)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .defaultMinSize(minHeight = 74.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 VideoThumbnail(
@@ -755,8 +751,11 @@ fun NowPlayingQueueBottomSheet(
                                     showDuration = false,
                                     showBadges = false,
                                     showProgressBar = false,
-                                    cornerShape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.size(width = 100.dp, height = 56.dp)
+                                    cornerShape = ToWatchGlass.ThumbShape,
+                                    modifier = Modifier.size(
+                                        width = ToWatchGlass.FolderThumbnailWidth,
+                                        height = ToWatchGlass.FolderThumbnailHeight
+                                    )
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

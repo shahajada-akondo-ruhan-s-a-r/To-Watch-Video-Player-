@@ -3,6 +3,7 @@ package com.example.ui.screens.videos
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -33,6 +34,7 @@ import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.VideoSortOrder
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.components.*
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.AppWidthClass
@@ -40,8 +42,10 @@ import com.example.ui.theme.CenteredResponsiveWrapper
 import com.example.ui.theme.LocalDockBottomPadding
 import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchGlass
@@ -67,6 +71,7 @@ fun VideosScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val scope = rememberCoroutineScope()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
@@ -214,7 +219,7 @@ fun VideosScreen(
                                 expanded = showSelectionOverflow,
                                 onDismissRequest = { showSelectionOverflow = false },
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = ToWatchGlass.cardBorder()
+                                border = ToWatchGlass.optionalCardBorder()
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Add to Favorites") },
@@ -295,11 +300,12 @@ fun VideosScreen(
                             AnimatedContent(
                                 targetState = isGridView,
                                 transitionSpec = {
-                                    if (reducedMotion) {
+                                    if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                                         MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                                     } else {
-                                        (fadeIn(tween(150)) + scaleIn(initialScale = 0.78f)) togetherWith
-                                            (fadeOut(tween(110)) + scaleOut(targetScale = 0.78f))
+                                        (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150)) +
+                                            scaleIn(initialScale = 0.70f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))) togetherWith
+                                            (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 110)) + scaleOut(targetScale = 0.76f))
                                     }
                                 },
                                 label = "view_mode_icon"
@@ -372,41 +378,36 @@ fun VideosScreen(
         ) { metrics ->
             CenteredResponsiveWrapper(maxWidth = metrics.contentMaxWidth) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Compact Search Input (44dp visual capsule inside 48dp accessible row)
-                    val isDark = LocalIsDarkTheme.current
-                    val isAmoled = LocalIsAmoledTheme.current
-                    val searchContainerColor = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface
-                    val searchBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(
-                        alpha = if (isAmoled || !isDark) 0.95f else 0.55f
-                    )
+                    // Compact Tonal Search Capsule (50dp visual capsule inside 52dp accessible row)
+                    val searchContainerColor = MaterialTheme.colorScheme.surfaceContainer
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .padding(horizontal = metrics.horizontalPadding, vertical = 4.dp),
+                            .defaultMinSize(minHeight = 52.dp)
+                            .padding(horizontal = metrics.horizontalPadding, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
                             shape = ToWatchGlass.InputShape,
                             color = searchContainerColor,
-                            border = androidx.compose.foundation.BorderStroke(0.9.dp, searchBorderColor),
+                            border = ToWatchGlass.optionalCardBorder(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp)
+                                .height(ToWatchGlass.SearchCapsuleHeight)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(start = 12.dp, end = 2.dp),
+                                    .padding(start = 14.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Box(
                                     modifier = Modifier.weight(1f),
                                     contentAlignment = Alignment.CenterStart
@@ -457,10 +458,10 @@ fun VideosScreen(
                     LazyRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .padding(vertical = 4.dp)
                             .testTag("videos_category_chips_row"),
                         contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(
                             items = categories,
@@ -469,6 +470,16 @@ fun VideosScreen(
                         ) { category ->
                             val isSelected = selectedCategory.equals(category, ignoreCase = true)
                             val chipInteraction = remember { MutableInteractionSource() }
+                            val disableChipBounce = reducedMotion || motionStyle == MotionStyle.REDUCED
+                            val chipScale by animateFloatAsState(
+                                targetValue = when {
+                                    isSelected && !disableChipBounce && motionStyle == MotionStyle.FLUID -> 1.045f
+                                    isSelected && !disableChipBounce -> 1.02f
+                                    else -> 1f
+                                },
+                                animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
+                                label = "videos_chip_scale_$category"
+                            )
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
@@ -476,10 +487,21 @@ fun VideosScreen(
                                     viewModel.setSelectedCategory(category)
                                 },
                                 interactionSource = chipInteraction,
-                                label = { Text(category) },
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                label = {
+                                    Text(
+                                        text = category,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                },
                                 colors = ToWatchGlass.filterChipColors(),
                                 border = ToWatchGlass.filterChipBorder(isSelected),
-                                modifier = Modifier.applePressScale(chipInteraction, pressedScale = 0.94f)
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = chipScale
+                                        scaleY = chipScale
+                                    }
+                                    .applePressScale(chipInteraction, pressedScale = 0.94f)
                             )
                         }
                     }
@@ -526,11 +548,12 @@ fun VideosScreen(
                         AnimatedContent(
                             targetState = displayState,
                             transitionSpec = {
-                                if (reducedMotion) {
+                                if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                                     MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                                 } else {
-                                    (fadeIn(tween(210)) + scaleIn(initialScale = 0.985f, animationSpec = MotionSpecs.CupertinoFloatSpring)) togetherWith
-                                        fadeOut(tween(150))
+                                    (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 210)) +
+                                        scaleIn(initialScale = 0.982f, animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion))) togetherWith
+                                        fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150))
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -562,11 +585,11 @@ fun VideosScreen(
                                     contentPadding = PaddingValues(
                                         start = metrics.horizontalPadding,
                                         end = metrics.horizontalPadding,
-                                        top = 4.dp,
+                                        top = 6.dp,
                                         bottom = dockBottomPadding
                                     ),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     itemsIndexed(
                                         items = videos,
@@ -601,7 +624,7 @@ fun VideosScreen(
                                         end = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
                                         bottom = dockBottomPadding
                                     ),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     itemsIndexed(

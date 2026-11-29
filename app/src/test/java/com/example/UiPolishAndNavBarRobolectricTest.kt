@@ -69,11 +69,11 @@ class UiPolishAndNavBarRobolectricTest {
 
         composeRule.onNodeWithTag("compact_top_app_bar")
             .assertIsDisplayed()
-            .assertHeightIsEqualTo(60.dp)
+            .assertHeightIsEqualTo(64.dp)
 
         composeRule.onNodeWithTag("main_bottom_nav_bar")
             .assertIsDisplayed()
-            .assertHeightIsEqualTo(62.dp)
+            .assertHeightIsEqualTo(68.dp)
 
         listOf(
             "nav_item_home",

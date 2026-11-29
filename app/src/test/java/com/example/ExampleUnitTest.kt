@@ -276,7 +276,7 @@ class ExampleUnitTest {
         assertEquals(1, phonePortrait.listColumns)
         assertEquals(1, phonePortrait.folderColumns)
         assertEquals(2, phonePortrait.toolColumns)
-        assertEquals(176.4f, phonePortrait.carouselCardWidth.value, 0.05f)
+        assertEquals(201.6f, phonePortrait.carouselCardWidth.value, 0.05f)
 
         val phoneLandscape = com.example.ui.theme.computeAdaptiveMetrics(
             maxWidth = androidx.compose.ui.unit.Dp(780f),
@@ -532,10 +532,11 @@ class ExampleUnitTest {
         assertEquals(androidx.compose.ui.graphics.Color.Black, com.example.ui.theme.AmoledSurface)
         assertEquals(androidx.compose.ui.graphics.Color.Black, com.example.ui.theme.AmoledCard)
 
-        // Improved Light Mode: pure white cards/bars on cool slate canvas
+        // Soft Tonal Light Mode: crisp white elevated chrome & soft tonal cards on cool off-white canvas
         assertEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.theme.LightSurface)
-        assertEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.theme.LightCard)
+        assertNotEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.theme.LightCard)
         assertNotEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.theme.LightBg)
+        assertNotEquals(com.example.ui.theme.LightBg, com.example.ui.theme.LightCard)
     }
 
     @Test
@@ -945,10 +946,51 @@ class ExampleUnitTest {
         assertEquals(650_000_000L, group.reclaimableBytes)
         assertEquals("inception", MediaRepository.normalizeCopyTitle("Copy of Inception (2)", "Copy of Inception (2).mp4"))
     }
+
+    @Test
+    fun `test AccentColorOptions triads build distinct Light Dark and AMOLED Black schemes`() {
+        val defaults = com.example.data.datastore.PlayerPreferences()
+        assertFalse(defaults.useDynamicColor)
+        assertEquals("fluid", defaults.motionStyle)
+
+        assertEquals(7, com.example.ui.theme.AccentColorOptions.size)
+        com.example.ui.theme.AccentColorOptions.forEach { option ->
+            val light = com.example.ui.theme.buildAccentToWatchColorScheme(option.key, isDark = false, isAmoled = false)
+            val dark = com.example.ui.theme.buildAccentToWatchColorScheme(option.key, isDark = true, isAmoled = false)
+            val amoled = com.example.ui.theme.buildAccentToWatchColorScheme(option.key, isDark = true, isAmoled = true)
+
+            assertEquals(option.lightPrimary, light.primary)
+            assertEquals(option.lightSecondary, light.secondary)
+            assertEquals(option.lightTertiary, light.tertiary)
+
+            assertEquals(option.darkPrimary, dark.primary)
+            assertEquals(option.darkSecondary, dark.secondary)
+            assertEquals(option.darkTertiary, dark.tertiary)
+
+            assertEquals(androidx.compose.ui.graphics.Color.Black, amoled.background)
+            assertEquals(androidx.compose.ui.graphics.Color.Black, amoled.surfaceContainer)
+            assertEquals(option.darkPrimary, amoled.primary)
+        }
+
+        assertFalse(com.example.ui.theme.isDynamicColorSupported(sdkInt = 30))
+        assertTrue(com.example.ui.theme.isDynamicColorSupported(sdkInt = 31))
+        assertTrue(com.example.ui.theme.isDynamicColorSupported(sdkInt = 36))
+    }
+
+    @Test
+    fun `test MotionStyle resolution adaptive specs and dock squash Y math`() {
+        assertEquals(com.example.ui.theme.MotionStyle.FLUID, com.example.ui.theme.resolveMotionStyle(null))
+        assertEquals(com.example.ui.theme.MotionStyle.FLUID, com.example.ui.theme.resolveMotionStyle("fluid"))
+        assertEquals(com.example.ui.theme.MotionStyle.SNAPPY, com.example.ui.theme.resolveMotionStyle("snappy"))
+        assertEquals(com.example.ui.theme.MotionStyle.REDUCED, com.example.ui.theme.resolveMotionStyle("reduced"))
+
+        assertTrue(com.example.ui.theme.MotionSpecs.adaptiveBounceSpring<Float>(com.example.ui.theme.MotionStyle.REDUCED, false) is androidx.compose.animation.core.SnapSpec<*>)
+        assertTrue(com.example.ui.theme.MotionSpecs.adaptiveBounceSpring<Float>(com.example.ui.theme.MotionStyle.FLUID, true) is androidx.compose.animation.core.SnapSpec<*>)
+        assertTrue(com.example.ui.theme.MotionSpecs.adaptiveBounceSpring<Float>(com.example.ui.theme.MotionStyle.FLUID, false) is androidx.compose.animation.core.SpringSpec<*>)
+        assertTrue(com.example.ui.theme.MotionSpecs.adaptiveBounceSpring<Float>(com.example.ui.theme.MotionStyle.SNAPPY, false) is androidx.compose.animation.core.SpringSpec<*>)
+
+        assertEquals(1f, com.example.ui.theme.MotionSpecs.computeDockPillSquashY(1f, 1), 0.001f)
+        val midSquash = com.example.ui.theme.MotionSpecs.computeDockPillSquashY(0.5f, 1)
+        assertTrue(midSquash in 0.90f..0.99f)
+    }
 }
-
-
-
-
-
-

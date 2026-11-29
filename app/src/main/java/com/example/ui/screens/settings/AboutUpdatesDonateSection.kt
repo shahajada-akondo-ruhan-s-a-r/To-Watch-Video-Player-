@@ -173,7 +173,7 @@ internal fun LazyListScope.languageAboutItems(
             Card(
                 shape = ExpressiveCardShape,
                 colors = ToWatchGlass.cardColors(),
-                border = ToWatchGlass.cardBorder(),
+                border = ToWatchGlass.optionalCardBorder(),
                 elevation = ToWatchGlass.cardElevation(),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -182,7 +182,7 @@ internal fun LazyListScope.languageAboutItems(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 60.dp)
+                        .defaultMinSize(minHeight = 64.dp)
                         .applePressScale(interaction, pressedScale = 0.985f)
                         .clickable(
                             interactionSource = interaction,
@@ -191,20 +191,21 @@ internal fun LazyListScope.languageAboutItems(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenLanguageDialog()
                         }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(38.dp)
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = ToWatchGlass.optionalCardBorder(),
+                        modifier = Modifier.size(ToWatchGlass.BadgeSize)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Translate,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                             )
                         }
                     }
@@ -314,7 +315,7 @@ private fun UpdatesDistributionSection(
         Card(
             shape = ExpressiveCardShape,
             colors = ToWatchGlass.cardColors(),
-            border = ToWatchGlass.cardBorder(),
+            border = ToWatchGlass.optionalCardBorder(),
             elevation = ToWatchGlass.cardElevation(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -399,7 +400,7 @@ private fun UpdatesDistributionSection(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .applePressScale(checkInteraction, pressedScale = 0.975f)
                         .testTag("check_updates_btn")
                 ) {
@@ -480,10 +481,7 @@ private fun DonateSupportSection() {
         Card(
             shape = ExpressiveCardShape,
             colors = ToWatchGlass.cardColors(emphasized = true),
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            ),
+            border = ToWatchGlass.optionalCardBorder(),
             elevation = ToWatchGlass.cardElevation(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -506,16 +504,17 @@ private fun DonateSupportSection() {
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(42.dp)
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = ToWatchGlass.optionalCardBorder(),
+                            modifier = Modifier.size(ToWatchGlass.BadgeSize)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Favorite,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                                 )
                             }
                         }
@@ -550,12 +549,9 @@ private fun DonateSupportSection() {
 
                 // Number + Copy Action Container
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                    ),
+                    border = ToWatchGlass.optionalCardBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -599,7 +595,7 @@ private fun DonateSupportSection() {
                             shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
+                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                 .applePressScale(copyInteraction, pressedScale = 0.94f)
                                 .testTag("copy_nagad_btn")
                         ) {
@@ -640,7 +636,7 @@ private fun DonateSupportSection() {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .applePressScale(dialInteraction, pressedScale = 0.975f)
                         .testTag("dial_nagad_ussd_btn")
                 ) {
@@ -718,7 +714,7 @@ private fun UpcomingGatewaysCard(
     Card(
         shape = ExpressiveCardShape,
         colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.cardBorder(),
+        border = ToWatchGlass.optionalCardBorder(),
         elevation = ToWatchGlass.cardElevation(),
         modifier = Modifier
             .fillMaxWidth()
@@ -732,9 +728,9 @@ private fun UpcomingGatewaysCard(
         ) {
             Text(
                 text = groupTitle,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.onSurface
             )
 
             gateways.forEachIndexed { idx, gateway ->
@@ -757,16 +753,16 @@ private fun UpcomingGatewaysCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
+                            shape = CircleShape,
                             color = gateway.tintColor.copy(alpha = 0.13f),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(ToWatchGlass.BadgeSize)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = gateway.icon,
                                     contentDescription = null,
                                     tint = gateway.tintColor,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                                 )
                             }
                         }
@@ -790,10 +786,7 @@ private fun UpcomingGatewaysCard(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        border = BorderStroke(
-                            0.7.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        )
+                        border = ToWatchGlass.optionalCardBorder()
                     ) {
                         Text(
                             text = "Future Coming",
@@ -899,7 +892,7 @@ internal fun UpdateStatusResultDialog(
                         is AppUpdateState.Error -> MaterialTheme.colorScheme.errorContainer
                         else -> MaterialTheme.colorScheme.primaryContainer
                     },
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(ToWatchGlass.BadgeSize)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -909,7 +902,7 @@ internal fun UpdateStatusResultDialog(
                                 is AppUpdateState.Error -> MaterialTheme.colorScheme.error
                                 else -> MaterialTheme.colorScheme.primary
                             },
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                         )
                     }
                 }
@@ -1029,7 +1022,7 @@ internal fun UpdateStatusResultDialog(
                                 .testTag("update_release_notes_card")
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
@@ -1093,7 +1086,7 @@ internal fun UpdateStatusResultDialog(
                         shape = RoundedCornerShape(50),
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(primaryInteraction, pressedScale = 0.96f)
                             .testTag("update_dialog_download_btn")
                     ) {
@@ -1117,7 +1110,7 @@ internal fun UpdateStatusResultDialog(
                         shape = RoundedCornerShape(50),
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(primaryInteraction, pressedScale = 0.96f)
                             .testTag("update_dialog_retry_btn")
                     ) {
@@ -1141,7 +1134,7 @@ internal fun UpdateStatusResultDialog(
                         shape = RoundedCornerShape(50),
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .applePressScale(primaryInteraction, pressedScale = 0.96f)
                             .testTag("update_dialog_close_btn")
                     ) {
@@ -1154,7 +1147,7 @@ internal fun UpdateStatusResultDialog(
             if (updateState is AppUpdateState.UpdateAvailable || updateState is AppUpdateState.Error) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text(stringResource(R.string.close))
                 }

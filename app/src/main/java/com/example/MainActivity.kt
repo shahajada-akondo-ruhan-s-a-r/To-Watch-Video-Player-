@@ -87,8 +87,10 @@ import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.LocalDockBottomPadding
 import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.ToWatchTheme
 import com.example.ui.theme.applePressScale
@@ -168,7 +170,9 @@ class MainActivity : ComponentActivity() {
                 key(preferences.appLanguage) {
                     ToWatchTheme(
                         themeMode = preferences.themeMode,
-                        accentColor = preferences.accentColor
+                        accentColor = preferences.accentColor,
+                        useDynamicColor = preferences.useDynamicColor,
+                        motionStyle = preferences.motionStyle
                     ) {
                         MainAppContent(
                             viewModel = viewModel,
@@ -463,9 +467,10 @@ fun MainAppContent(
         val showMiniAudioBar = showChrome && playerState.isAudioOnly && playerState.currentVideo != null
         val useRail = showChrome && metrics.useNavigationRail
         val reducedMotion = LocalReducedMotion.current
+        val motionStyle = LocalMotionStyle.current
         val navBarInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val dockBottomClearance = if (showChrome && !useRail) {
-            val baseClearance = if (showMiniAudioBar) 172.dp else ToWatchGlass.DockBottomClearance
+            val baseClearance = if (showMiniAudioBar) 186.dp else ToWatchGlass.DockBottomClearance
             baseClearance + navBarInsetBottom
         } else {
             16.dp + navBarInsetBottom
@@ -552,47 +557,39 @@ fun MainAppContent(
                                     navController = navController,
                                     startDestination = Screen.Home.route,
                                     enterTransition = {
-                                        if (reducedMotion) {
-                                            MotionSpecs.reducedEnter
-                                        } else {
-                                            when {
-                                                targetState.destination.route?.startsWith("player/") == true -> MotionSpecs.playerEnter
-                                                initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> MotionSpecs.tabEnter
-                                                else -> MotionSpecs.pushEnter(this)
-                                            }
+                                        when {
+                                            targetState.destination.route?.startsWith("player/") == true ->
+                                                MotionSpecs.playerEnterTransition(motionStyle, reducedMotion)
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
+                                                MotionSpecs.tabEnterTransition(motionStyle, reducedMotion)
+                                            else -> MotionSpecs.pushEnterTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
                                     exitTransition = {
-                                        if (reducedMotion) {
-                                            MotionSpecs.reducedExit
-                                        } else {
-                                            when {
-                                                targetState.destination.route?.startsWith("player/") == true -> fadeOut(animationSpec = tween(200))
-                                                initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> MotionSpecs.tabExit
-                                                else -> MotionSpecs.pushExit(this)
-                                            }
+                                        when {
+                                            targetState.destination.route?.startsWith("player/") == true ->
+                                                fadeOut(animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 200))
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
+                                                MotionSpecs.tabExitTransition(motionStyle, reducedMotion)
+                                            else -> MotionSpecs.pushExitTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
                                     popEnterTransition = {
-                                        if (reducedMotion) {
-                                            MotionSpecs.reducedEnter
-                                        } else {
-                                            when {
-                                                initialState.destination.route?.startsWith("player/") == true -> fadeIn(animationSpec = tween(200))
-                                                initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> MotionSpecs.tabEnter
-                                                else -> MotionSpecs.popEnter(this)
-                                            }
+                                        when {
+                                            initialState.destination.route?.startsWith("player/") == true ->
+                                                fadeIn(animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 200))
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
+                                                MotionSpecs.tabEnterTransition(motionStyle, reducedMotion)
+                                            else -> MotionSpecs.popEnterTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
                                     popExitTransition = {
-                                        if (reducedMotion) {
-                                            MotionSpecs.reducedExit
-                                        } else {
-                                            when {
-                                                initialState.destination.route?.startsWith("player/") == true -> MotionSpecs.playerExit
-                                                initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> MotionSpecs.tabExit
-                                                else -> MotionSpecs.popExit(this)
-                                            }
+                                        when {
+                                            initialState.destination.route?.startsWith("player/") == true ->
+                                                MotionSpecs.playerExitTransition(motionStyle, reducedMotion)
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
+                                                MotionSpecs.tabExitTransition(motionStyle, reducedMotion)
+                                            else -> MotionSpecs.popExitTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
@@ -611,6 +608,20 @@ fun MainAppContent(
                                                 navController.navigate(Screen.ROUTE_SHARE)
                                             },
                                             onSettingsClick = openSettingsScreen,
+                                            onNavigateToWatchLater = {
+                                                viewModel.setLibrarySelectedTab(1)
+                                                selectTopTab(Screen.Library)
+                                            },
+                                            onNavigateToFavorites = {
+                                                viewModel.setLibrarySelectedTab(0)
+                                                selectTopTab(Screen.Library)
+                                            },
+                                            onNavigateToPlaylists = {
+                                                navController.navigate(Screen.ROUTE_PLAYLISTS)
+                                            },
+                                            onNavigateToVault = {
+                                                navController.navigate(Screen.ROUTE_PRIVATE_VAULT)
+                                            },
                                             mediaAccessLevel = permissionAudit.mediaAccessLevel,
                                             hasDeclinedMediaPermission = hasDeclinedMediaPermission,
                                             onRequestMediaPermission = { requestMediaPermission() },
@@ -818,15 +829,15 @@ fun MainAppContent(
 
                                 AnimatedVisibility(
                                     visible = showMiniAudioBar && useRail,
-                                    enter = if (reducedMotion) MotionSpecs.reducedEnter else {
+                                    enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
                                         expandVertically(expandFrom = Alignment.Bottom) +
-                                            slideInVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it } +
-                                            fadeIn(tween(180))
+                                            slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                            fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180))
                                     },
-                                    exit = if (reducedMotion) MotionSpecs.reducedExit else {
+                                    exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
                                         shrinkVertically(shrinkTowards = Alignment.Bottom) +
-                                            slideOutVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it } +
-                                            fadeOut(tween(150))
+                                            slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                            fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150))
                                     }
                                 ) {
                                     playerState.currentVideo?.let { activeVideo ->
@@ -851,13 +862,13 @@ fun MainAppContent(
                             // Floating Pill Dock + Contextual Action Button Overlay (Phone Portrait)
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = showChrome && !useRail,
-                                enter = if (reducedMotion) MotionSpecs.reducedEnter else {
-                                    slideInVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it } +
-                                        fadeIn(tween(180))
+                                enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+                                    slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                        fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180))
                                 },
-                                exit = if (reducedMotion) MotionSpecs.reducedExit else {
-                                    slideOutVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it } +
-                                        fadeOut(tween(140))
+                                exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+                                    slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                        fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140))
                                 },
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             ) {
@@ -881,15 +892,15 @@ fun MainAppContent(
                                 ) {
                                     AnimatedVisibility(
                                         visible = showMiniAudioBar,
-                                        enter = if (reducedMotion) MotionSpecs.reducedEnter else {
+                                        enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
                                             expandVertically(expandFrom = Alignment.Bottom) +
-                                                slideInVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it } +
-                                                fadeIn(tween(180))
+                                                slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                                fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180))
                                         },
-                                        exit = if (reducedMotion) MotionSpecs.reducedExit else {
+                                        exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
                                             shrinkVertically(shrinkTowards = Alignment.Bottom) +
-                                                slideOutVertically(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it } +
-                                                fadeOut(tween(150))
+                                                slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                                fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150))
                                         }
                                     ) {
                                         playerState.currentVideo?.let { activeVideo ->
@@ -954,6 +965,7 @@ private fun FloatingBottomDock(
     val isDark = LocalIsDarkTheme.current
     val isAmoled = LocalIsAmoledTheme.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     val haptic = LocalHapticFeedback.current
     val pillBackground = if (isDark) {
         MaterialTheme.colorScheme.surfaceContainerHigh
@@ -962,8 +974,8 @@ private fun FloatingBottomDock(
     }
     val dockElevation = when {
         isAmoled -> 0.dp
-        isDark -> 6.dp
-        else -> 10.dp
+        isDark -> 8.dp
+        else -> 12.dp
     }
     val selectedIndex = remember(items, currentRoute) {
         items.indexOfFirst { screen ->
@@ -974,7 +986,7 @@ private fun FloatingBottomDock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 460.dp),
+            .widthIn(max = 480.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -984,24 +996,24 @@ private fun FloatingBottomDock(
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 0.dp,
             shadowElevation = dockElevation,
-            border = ToWatchGlass.cardBorder(),
+            border = ToWatchGlass.optionalCardBorder(),
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 356.dp)
+                .widthIn(max = 380.dp)
                 .height(ToWatchGlass.FloatingDockHeight)
                 .testTag("main_bottom_nav_bar")
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 8.dp)
             ) {
                 val slotCount = items.size.coerceAtLeast(1)
                 val slotWidth = maxWidth / slotCount
-                val pillWidth = (slotWidth - 8.dp).coerceIn(44.dp, 58.dp)
+                val pillWidth = (slotWidth - 8.dp).coerceIn(48.dp, 64.dp)
                 val animatedSlotIndex by animateFloatAsState(
                     targetValue = selectedIndex.toFloat(),
-                    animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoGlideSpring,
+                    animationSpec = MotionSpecs.adaptiveGlideSpring(motionStyle, reducedMotion),
                     label = "dock_sliding_pill_index"
                 )
                 val slotWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { slotWidth.toPx() }
@@ -1012,17 +1024,23 @@ private fun FloatingBottomDock(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .width(pillWidth)
-                        .height(44.dp)
+                        .height(48.dp)
                         .graphicsLayer {
                             translationX = MotionSpecs.computeDockPillOffsetPx(
                                 animatedSlotIndex = animatedSlotIndex,
                                 slotWidthPx = slotWidthPx,
                                 pillWidthPx = pillWidthPx
                             )
-                            scaleX = if (reducedMotion) {
+                            val disableSquash = reducedMotion || motionStyle == MotionStyle.REDUCED
+                            scaleX = if (disableSquash) {
                                 1f
                             } else {
                                 MotionSpecs.computeDockPillGlideStretch(animatedSlotIndex, selectedIndex)
+                            }
+                            scaleY = if (disableSquash) {
+                                1f
+                            } else {
+                                MotionSpecs.computeDockPillSquashY(animatedSlotIndex, selectedIndex)
                             }
                         }
                         .clip(CircleShape)
@@ -1039,13 +1057,23 @@ private fun FloatingBottomDock(
                         val interactionSource = remember(screen.route) { MutableInteractionSource() }
                         val contentTint by animateColorAsState(
                             targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = MotionSpecs.motionTween(reducedMotion, durationMillis = 160),
+                            animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, fluidDurationMs = 170),
                             label = "dockContentTint"
                         )
+                        val disableIconBounce = reducedMotion || motionStyle == MotionStyle.REDUCED
                         val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected && !reducedMotion) 1.09f else 1f,
-                            animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoDetentSpring,
+                            targetValue = when {
+                                isSelected && !disableIconBounce && motionStyle == MotionStyle.FLUID -> 1.12f
+                                isSelected && !disableIconBounce -> 1.07f
+                                else -> 1f
+                            },
+                            animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
                             label = "dockIconScale"
+                        )
+                        val iconLiftPx by animateFloatAsState(
+                            targetValue = if (isSelected && !disableIconBounce && motionStyle == MotionStyle.FLUID) -3f else 0f,
+                            animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
+                            label = "dockIconLift"
                         )
 
                         Box(
@@ -1075,10 +1103,11 @@ private fun FloatingBottomDock(
                                 contentDescription = label,
                                 tint = contentTint,
                                 modifier = Modifier
-                                    .size(23.dp)
+                                    .size(25.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
+                                        translationY = iconLiftPx
                                     }
                             )
                         }
@@ -1113,11 +1142,12 @@ private fun FloatingBottomDock(
                 AnimatedContent(
                     targetState = actionIcon to actionDescription,
                     transitionSpec = {
-                        if (reducedMotion) {
+                        if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                             MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                         } else {
-                            (fadeIn(tween(170)) + scaleIn(initialScale = 0.68f, animationSpec = MotionSpecs.CupertinoDetentSpring)) togetherWith
-                                (fadeOut(tween(110)) + scaleOut(targetScale = 0.68f))
+                            (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 170)) +
+                                scaleIn(initialScale = 0.65f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))) togetherWith
+                                (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 110)) + scaleOut(targetScale = 0.68f))
                         }
                     },
                     label = "dock_action_icon_morph"
@@ -1125,7 +1155,7 @@ private fun FloatingBottomDock(
                     Icon(
                         imageVector = icon,
                         contentDescription = desc,
-                        modifier = Modifier.size(25.dp)
+                        modifier = Modifier.size(27.dp)
                     )
                 }
             }

@@ -43,10 +43,12 @@ import com.example.ui.theme.CenteredResponsiveWrapper
 import com.example.ui.theme.LocalDockBottomPadding
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import androidx.compose.foundation.shape.CircleShape
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.ToWatchTonalIconBadge
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
@@ -112,6 +114,7 @@ fun PlaylistsScreen(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
+                    .size(ToWatchGlass.FloatingActionButtonSize)
                     .navigationBarsPadding()
                     .applePressScale(fabInteraction, pressedScale = 0.92f)
             ) {
@@ -159,11 +162,11 @@ fun PlaylistsScreen(
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,
-                                top = 10.dp,
-                                bottom = 84.dp + navBottom
+                                top = 12.dp,
+                                bottom = 92.dp + navBottom
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             itemsIndexed(
                                 items = playlists,
@@ -191,31 +194,24 @@ fun PlaylistsScreen(
                                         },
                                 shape = ToWatchGlass.CardShape,
                                 colors = ToWatchGlass.cardColors(),
-                                border = ToWatchGlass.cardBorder(),
+                                border = ToWatchGlass.optionalCardBorder(),
                                 elevation = ToWatchGlass.cardElevation()
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
+                                        .padding(ToWatchGlass.CardPadding),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.PlaylistPlay,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
+                                    ToWatchTonalIconBadge(
+                                        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                        size = ToWatchGlass.BadgeSize,
+                                        iconSize = ToWatchGlass.BadgeIconSize,
+                                        shape = CircleShape,
+                                        onTonalCard = true
+                                    )
 
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -314,7 +310,7 @@ fun PlaylistsScreen(
                         }
                     },
                     enabled = playlistNameToCreate.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("Create")
@@ -420,15 +416,15 @@ fun PlaylistDetailScreen(
                                     viewModel.playQueue(playlistVideos, 0)
                                     onVideoClick(playlistVideos[0])
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .padding(end = 6.dp)
                                     .defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Play All", style = MaterialTheme.typography.labelMedium)
+                                Text("Play All", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

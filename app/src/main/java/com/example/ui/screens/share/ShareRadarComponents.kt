@@ -103,8 +103,10 @@ import com.example.share.ShareDevicePeer
 import com.example.share.ShareDiscoveryStatus
 import com.example.share.ShareRadarLayoutHelper
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import kotlin.math.cos
@@ -450,20 +452,22 @@ private fun RadarPeerAvatarNode(
 ) {
     val peer = slot.peer
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val disableAnim = reducedMotion || motionStyle == MotionStyle.REDUCED
     val interactionSource = remember { MutableInteractionSource() }
     val entranceScale = remember(peer.deviceId) {
-        Animatable(if (reducedMotion) 1f else 0.45f)
+        Animatable(if (disableAnim) 1f else 0.45f)
     }
-    LaunchedEffect(peer.deviceId, reducedMotion) {
-        if (reducedMotion) {
+    LaunchedEffect(peer.deviceId, disableAnim, motionStyle) {
+        if (disableAnim) {
             entranceScale.snapTo(1f)
         } else {
-            entranceScale.animateTo(1f, animationSpec = MotionSpecs.CupertinoDetentSpring)
+            entranceScale.animateTo(1f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
         }
     }
     val popScale by animateFloatAsState(
-        targetValue = if (reducedMotion) 1f else 1f + (pingIntensity * 0.08f),
-        animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoDetentSpring,
+        targetValue = if (disableAnim) 1f else 1f + (pingIntensity * 0.10f),
+        animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
         label = "PeerPopScale"
     )
 
@@ -520,7 +524,7 @@ private fun RadarPeerAvatarNode(
                     color = avatarColor.copy(alpha = (0.65f + pingIntensity * 0.35f).coerceIn(0f, 1f))
                 ),
                 shadowElevation = 4.dp,
-                modifier = Modifier.size(if (compact) 38.dp else 44.dp)
+                modifier = Modifier.size(if (compact) 42.dp else 48.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -617,16 +621,13 @@ private fun DiscoveryChannelChip(
 ) {
     val dotColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = if (active) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = dotColor.copy(alpha = if (active) 0.45f else 0.35f)
-        ),
+        border = ToWatchGlass.optionalCardBorder(),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .then(
@@ -672,7 +673,7 @@ fun NearbyWifiPermissionCard(
     OutlinedCard(
         shape = ToWatchGlass.CardShape,
         colors = ToWatchGlass.outlinedCardColors(emphasized = true),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+        border = ToWatchGlass.cardBorder(),
         modifier = modifier.fillMaxWidth()
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -681,7 +682,7 @@ fun NearbyWifiPermissionCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(ToWatchGlass.CardPadding),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -692,14 +693,14 @@ fun NearbyWifiPermissionCard(
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(ToWatchGlass.BadgeSize)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.WifiTethering,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                                 )
                             }
                         }
@@ -720,10 +721,10 @@ fun NearbyWifiPermissionCard(
 
                     FilledTonalButton(
                         onClick = onGrantClick,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .testTag("radar_grant_nearby_btn")
                     ) {
                         Text(
@@ -737,21 +738,21 @@ fun NearbyWifiPermissionCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(ToWatchGlass.CardPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(ToWatchGlass.BadgeSize)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.WifiTethering,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                             )
                         }
                     }
@@ -771,9 +772,9 @@ fun NearbyWifiPermissionCard(
 
                     FilledTonalButton(
                         onClick = onGrantClick,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                             .testTag("radar_grant_nearby_btn")
                     ) {
                         Text(
@@ -795,10 +796,16 @@ fun RealDiscoveredPeersListSection(
     onPeerActionClick: ((ShareDevicePeer) -> Unit)? = null
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
     AnimatedVisibility(
         visible = discoveredPeers.isNotEmpty(),
-        enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = MotionSpecs.CupertinoRevealSpring),
-        exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(150))
+        enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+            fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 220)) +
+                scaleIn(initialScale = 0.95f, animationSpec = MotionSpecs.adaptiveRevealSpring(motionStyle, reducedMotion))
+        },
+        exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+            fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150))
+        }
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -825,7 +832,7 @@ fun RealDiscoveredPeersListSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(ToWatchGlass.CardPadding),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -836,7 +843,7 @@ fun RealDiscoveredPeersListSection(
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(42.dp)
+                                modifier = Modifier.size(ToWatchGlass.BadgeSize)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -847,7 +854,7 @@ fun RealDiscoveredPeersListSection(
                                         },
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
                                     )
                                 }
                             }
@@ -887,9 +894,9 @@ fun RealDiscoveredPeersListSection(
                         if (!isSenderMode && onPeerActionClick != null) {
                             Button(
                                 onClick = { onPeerActionClick(peer) },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
+                                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                     .testTag("radar_connect_peer_${peer.deviceId}")
                             ) {
                                 Text("Request", maxLines = 1, softWrap = false)
@@ -978,10 +985,10 @@ fun AwaitingApprovalView(
 
                 OutlinedButton(
                     onClick = onCancel,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                         .testTag("radar_cancel_awaiting_btn")
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null)
@@ -1059,7 +1066,7 @@ fun IncomingTransferRequestDialog(
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("sender_accept_request_btn")
             ) {
                 Icon(
@@ -1080,7 +1087,7 @@ fun IncomingTransferRequestDialog(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("sender_decline_request_btn")
             ) {
                 Text(stringResource(R.string.radar_decline_transfer))

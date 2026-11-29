@@ -64,8 +64,10 @@ import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.subtleShimmerPlaceholder
@@ -448,6 +450,8 @@ fun VideoGridCard(
 ) {
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val disableMotion = reducedMotion || motionStyle == MotionStyle.REDUCED
     val interactionSource = remember { MutableInteractionSource() }
     val sizeText = remember(video.id, video.fileSize) { MediaRepository.formatBytes(video.fileSize) }
     val formatText = remember(video.id, video.format) { formatVideoFormatBadge(video.format) }
@@ -458,28 +462,15 @@ fun VideoGridCard(
         formatCompactResolutionTag(video)
     }
 
-    val isAmoled = LocalIsAmoledTheme.current
-    val isDark = LocalIsDarkTheme.current
     val baseCardColors = ToWatchGlass.cardColors(emphasized = isSelected)
     val animatedContainerColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f) else baseCardColors.containerColor,
-        animationSpec = MotionSpecs.motionTween(reducedMotion, 170),
+        targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else baseCardColors.containerColor,
+        animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
         label = "grid_card_container"
     )
-    val targetBorderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        isAmoled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f)
-        !isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.90f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-    }
-    val animatedBorderColor by animateColorAsState(
-        targetValue = targetBorderColor,
-        animationSpec = MotionSpecs.motionTween(reducedMotion, 170),
-        label = "grid_card_border"
-    )
     val thumbSelectScale by animateFloatAsState(
-        targetValue = if (isSelected && !reducedMotion) 0.955f else 1f,
-        animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoGlideSpring,
+        targetValue = if (isSelected && !disableMotion) 0.955f else 1f,
+        animationSpec = MotionSpecs.adaptiveGlideSpring(motionStyle, reducedMotion),
         label = "grid_thumb_select_scale"
     )
 
@@ -501,7 +492,7 @@ fun VideoGridCard(
             containerColor = animatedContainerColor,
             contentColor = baseCardColors.contentColor
         ),
-        border = BorderStroke(if (isSelected) 1.5.dp else 0.85.dp, animatedBorderColor),
+        border = ToWatchGlass.optionalCardBorder(selected = isSelected),
         elevation = ToWatchGlass.cardElevation(emphasized = isSelected)
     ) {
         Column {
@@ -516,7 +507,7 @@ fun VideoGridCard(
                         showDuration = displayConfig.showDuration,
                         showBadges = displayConfig.showResolution,
                         showProgressBar = displayConfig.showProgressBar,
-                        cornerShape = if (isSelected) RoundedCornerShape(14.dp) else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                        cornerShape = if (isSelected) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -527,8 +518,13 @@ fun VideoGridCard(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = isSelectionMode,
-                        enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.70f, animationSpec = MotionSpecs.CupertinoDetentSpring),
-                        exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(120)) + scaleOut(targetScale = 0.70f),
+                        enter = if (disableMotion) MotionSpecs.reducedEnter else {
+                            fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150)) +
+                                scaleIn(initialScale = 0.68f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                        },
+                        exit = if (disableMotion) MotionSpecs.reducedExit else {
+                            fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 120)) + scaleOut(targetScale = 0.70f)
+                        },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                     ) {
@@ -547,7 +543,7 @@ fun VideoGridCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 10.dp)
+                    .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -591,7 +587,7 @@ fun VideoGridCard(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "More Options",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -605,7 +601,7 @@ fun VideoGridCard(
                     if (displayConfig.showFolder && video.folderName.isNotBlank()) add(video.folderName)
                 }
                 if (metaParts.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = metaParts.joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
@@ -632,12 +628,14 @@ fun VideoListRow(
     onSelectToggle: () -> Unit = {},
     showContainer: Boolean = true,
     displayConfig: VideoDisplayConfig = VideoDisplayConfig(),
-    horizontalMargin: androidx.compose.ui.unit.Dp = 12.dp,
-    verticalMargin: androidx.compose.ui.unit.Dp = 4.dp,
+    horizontalMargin: androidx.compose.ui.unit.Dp = 16.dp,
+    verticalMargin: androidx.compose.ui.unit.Dp = 5.dp,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val disableMotion = reducedMotion || motionStyle == MotionStyle.REDUCED
     val interactionSource = remember { MutableInteractionSource() }
     val sizeLabel = remember(video.id, video.fileSize) { MediaRepository.formatBytes(video.fileSize) }
     val formatLabel = remember(video.id, video.format) { formatVideoFormatBadge(video.format) }
@@ -659,14 +657,22 @@ fun VideoListRow(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     if (isSelectionMode) onSelectToggle() else onClick()
                 }
-                .padding(horizontal = if (showContainer) 10.dp else 10.dp, vertical = 9.dp)
+                .padding(horizontal = if (showContainer) 14.dp else 12.dp, vertical = 12.dp)
                 .then(if (!showContainer) Modifier.testTag("video_list_row_${video.id}") else Modifier),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AnimatedVisibility(
                 visible = isSelectionMode,
-                enter = if (reducedMotion) MotionSpecs.reducedEnter else expandHorizontally(expandFrom = Alignment.Start) + fadeIn(tween(150)) + scaleIn(initialScale = 0.78f, animationSpec = MotionSpecs.CupertinoDetentSpring),
-                exit = if (reducedMotion) MotionSpecs.reducedExit else shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(tween(120)) + scaleOut(targetScale = 0.78f)
+                enter = if (disableMotion) MotionSpecs.reducedEnter else {
+                    expandHorizontally(expandFrom = Alignment.Start) +
+                        fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150)) +
+                        scaleIn(initialScale = 0.74f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                },
+                exit = if (disableMotion) MotionSpecs.reducedExit else {
+                    shrinkHorizontally(shrinkTowards = Alignment.Start) +
+                        fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 120)) +
+                        scaleOut(targetScale = 0.78f)
+                }
             ) {
                 SelectionCheckBadge(
                     selected = isSelected,
@@ -680,15 +686,15 @@ fun VideoListRow(
             }
 
             val rowThumbScale by animateFloatAsState(
-                targetValue = if (isSelected && !reducedMotion) 0.94f else 1f,
-                animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoGlideSpring,
+                targetValue = if (isSelected && !disableMotion) 0.94f else 1f,
+                animationSpec = MotionSpecs.adaptiveGlideSpring(motionStyle, reducedMotion),
                 label = "row_thumb_select_scale"
             )
             if (displayConfig.showThumbnails) {
                 Box(
                     modifier = Modifier
-                        .width(124.dp)
-                        .height(70.dp)
+                        .width(ToWatchGlass.ListThumbnailWidth)
+                        .height(ToWatchGlass.ListThumbnailHeight)
                         .graphicsLayer {
                             scaleX = rowThumbScale
                             scaleY = rowThumbScale
@@ -708,24 +714,24 @@ fun VideoListRow(
                 Surface(
                     shape = ToWatchGlass.ThumbShape,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(52.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.Movie,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = video.title,
@@ -746,7 +752,7 @@ fun VideoListRow(
 
                 if (pills.isNotEmpty()) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         pills.take(3).forEach { pillText ->
@@ -761,9 +767,9 @@ fun VideoListRow(
                             imageVector = Icons.Outlined.Folder,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = video.folderName,
                             style = MaterialTheme.typography.labelMedium,
@@ -810,23 +816,10 @@ fun VideoListRow(
     }
 
     if (showContainer) {
-        val isDark = LocalIsDarkTheme.current
-        val isAmoled = LocalIsAmoledTheme.current
         val animatedRowColor by animateColorAsState(
-            targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainer,
-            animationSpec = MotionSpecs.motionTween(reducedMotion, 170),
+            targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surfaceContainer,
+            animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
             label = "row_container_color"
-        )
-        val targetRowBorder = when {
-            isSelected -> MaterialTheme.colorScheme.primary
-            isAmoled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.95f)
-            !isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.90f)
-            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-        }
-        val animatedBorderColor by animateColorAsState(
-            targetValue = targetRowBorder,
-            animationSpec = MotionSpecs.motionTween(reducedMotion, 170),
-            label = "row_border_color"
         )
         Surface(
             modifier = modifier
@@ -837,8 +830,8 @@ fun VideoListRow(
                 .testTag("video_list_row_${video.id}"),
             shape = ToWatchGlass.RowShape,
             color = animatedRowColor,
-            shadowElevation = if (isDark) 0.dp else 1.dp,
-            border = BorderStroke(if (isSelected) 1.5.dp else 0.85.dp, animatedBorderColor)
+            shadowElevation = 0.dp,
+            border = ToWatchGlass.optionalCardBorder(selected = isSelected)
         ) {
             rowContent()
         }
@@ -855,10 +848,12 @@ fun SelectionCheckBadge(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val disableMotion = reducedMotion || motionStyle == MotionStyle.REDUCED
     val interactionSource = remember { MutableInteractionSource() }
     val popScale by animateFloatAsState(
-        targetValue = if (selected && !reducedMotion) 1.08f else 1f,
-        animationSpec = if (reducedMotion) snap() else MotionSpecs.CupertinoDetentSpring,
+        targetValue = if (selected && !disableMotion) 1.10f else 1f,
+        animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion),
         label = "selection_badge_pop"
     )
     val circleColor by animateColorAsState(
@@ -867,7 +862,7 @@ fun SelectionCheckBadge(
             onDarkBackdrop -> Color.Black.copy(alpha = 0.48f)
             else -> MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        animationSpec = MotionSpecs.motionTween(reducedMotion, 150),
+        animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
         label = "selection_badge_bg"
     )
     Box(
@@ -905,7 +900,16 @@ fun SelectionCheckBadge(
                 }
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (selected) {
+                AnimatedVisibility(
+                    visible = selected,
+                    enter = if (disableMotion) MotionSpecs.reducedEnter else {
+                        fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 120)) +
+                            scaleIn(initialScale = 0.45f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                    },
+                    exit = if (disableMotion) MotionSpecs.reducedExit else {
+                        fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 90)) + scaleOut(targetScale = 0.5f)
+                    }
+                ) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "Selected",
@@ -924,7 +928,7 @@ fun MetadataPillTag(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         modifier = modifier
     ) {
@@ -935,7 +939,7 @@ fun MetadataPillTag(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -982,25 +986,25 @@ fun EmptyVideosPlaceholder(
             modifier = modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             shape = ToWatchGlass.CardShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            shadowElevation = if (LocalIsDarkTheme.current) 0.dp else 1.dp,
-            border = ToWatchGlass.cardBorder()
+            shadowElevation = 0.dp,
+            border = ToWatchGlass.optionalCardBorder()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
-                    modifier = Modifier.size(60.dp),
+                    modifier = Modifier.size(66.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(60.dp)
                             .graphicsLayer {
                                 scaleX = haloScale
                                 scaleY = haloScale
@@ -1011,17 +1015,17 @@ fun EmptyVideosPlaceholder(
                     Icon(
                         imageVector = Icons.Default.VideoLibrary,
                         contentDescription = null,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(30.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = "No Local Videos Found",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Videos saved on your device will automatically appear here. You can also pick and play any video file directly from device storage or downloads.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1029,7 +1033,7 @@ fun EmptyVideosPlaceholder(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 Button(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1038,19 +1042,19 @@ fun EmptyVideosPlaceholder(
                     interactionSource = importInteraction,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(ToWatchGlass.ButtonMinHeight)
                         .applePressScale(importInteraction, pressedScale = 0.975f)
                         .testTag("empty_open_file_btn"),
-                    shape = RoundedCornerShape(11.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Open Video File", fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 TextButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1060,7 +1064,7 @@ fun EmptyVideosPlaceholder(
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("empty_rescan_btn")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Rescan Storage", style = MaterialTheme.typography.labelMedium)
                 }
@@ -1121,9 +1125,9 @@ fun MinimalEmptyState(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = ToWatchGlass.cardBorder(),
+                    border = ToWatchGlass.optionalCardBorder(),
                     modifier = Modifier
-                        .size(54.dp)
+                        .size(58.dp)
                         .graphicsLayer {
                             scaleX = haloScale
                             scaleY = haloScale
@@ -1138,11 +1142,11 @@ fun MinimalEmptyState(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1153,16 +1157,16 @@ fun MinimalEmptyState(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 if (!actionLabel.isNullOrBlank() && onActionClick != null) {
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                     FilledTonalButton(
                         onClick = onActionClick,
                         interactionSource = actionInteraction,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .applePressScale(actionInteraction, pressedScale = 0.965f)
                     ) {
-                        Text(actionLabel, maxLines = 1, softWrap = false)
+                        Text(actionLabel, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }
