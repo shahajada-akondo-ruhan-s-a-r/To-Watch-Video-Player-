@@ -145,3 +145,52 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+abstract class CopyApkToRootTask : DefaultTask() {
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val sourceApk: RegularFileProperty
+
+  @get:OutputFile
+  abstract val targetApk: RegularFileProperty
+
+  @TaskAction
+  fun copyApk() {
+    val src = sourceApk.get().asFile
+    val dst = targetApk.get().asFile
+    dst.parentFile?.mkdirs()
+    src.copyTo(dst, overwrite = true)
+  }
+}
+
+val rootProjectDir = rootProject.layout.projectDirectory
+
+val syncRootDebugApk =
+    tasks.register<CopyApkToRootTask>("syncRootDebugApk") {
+      sourceApk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+      targetApk.set(rootProjectDir.file("app-debug.apk"))
+      onlyIf { sourceApk.get().asFile.exists() }
+    }
+
+val syncBuildOutputsDebugApk =
+    tasks.register<CopyApkToRootTask>("syncBuildOutputsDebugApk") {
+      sourceApk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+      targetApk.set(rootProjectDir.file(".build-outputs/app-debug.apk"))
+      onlyIf { sourceApk.get().asFile.exists() }
+    }
+
+val syncRootReleaseApk =
+    tasks.register<CopyApkToRootTask>("syncRootReleaseApk") {
+      sourceApk.set(layout.buildDirectory.file("outputs/apk/release/app-release.apk"))
+      targetApk.set(rootProjectDir.file("app-release.apk"))
+      onlyIf { sourceApk.get().asFile.exists() }
+    }
+
+tasks.matching { it.name == "packageDebug" }.configureEach {
+  finalizedBy(syncRootDebugApk, syncBuildOutputsDebugApk)
+}
+
+tasks.matching { it.name == "packageRelease" }.configureEach {
+  finalizedBy(syncRootReleaseApk)
+}
+
