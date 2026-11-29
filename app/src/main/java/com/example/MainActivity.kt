@@ -20,6 +20,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,6 +29,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -47,9 +50,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -67,6 +74,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.example.player.PipParamsHelper
+import com.example.player.PlayerGestureMath
 import com.example.ui.components.MiniAudioPlayerBar
 import com.example.ui.navigation.Screen
 import com.example.ui.screens.folders.FolderDetailScreen
@@ -89,6 +97,7 @@ import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.LocalScrollToTopFlow
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
@@ -98,6 +107,9 @@ import com.example.utils.LocaleHelper
 import com.example.utils.PermissionCoordinator
 import com.example.viewmodel.ToWatchViewModel
 import com.example.widget.ToWatchMiniPlayerWidgetProvider
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
 
@@ -316,7 +328,9 @@ fun MainAppContent(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val topLevelRoutes = remember { Screen.bottomNavItems.map { it.route }.toSet() }
+    val orderedTopRoutes = remember { Screen.bottomNavItems.map { it.route } }
+    val topLevelRoutes = remember(orderedTopRoutes) { orderedTopRoutes.toSet() }
+    val scrollToTopFlow = remember { MutableSharedFlow<String>(extraBufferCapacity = 1) }
 
     var permissionAudit by remember { mutableStateOf(PermissionCoordinator.inspect(context)) }
     var hasDeclinedMediaPermission by remember { mutableStateOf(false) }
@@ -458,6 +472,9 @@ fun MainAppContent(
                 launchSingleTop = true
                 restoreState = true
             }
+        } else {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            scrollToTopFlow.tryEmit(screen.route)
         }
     }
 
@@ -476,7 +493,10 @@ fun MainAppContent(
             16.dp + navBarInsetBottom
         }
 
-        CompositionLocalProvider(LocalDockBottomPadding provides dockBottomClearance) {
+        CompositionLocalProvider(
+            LocalDockBottomPadding provides dockBottomClearance,
+            LocalScrollToTopFlow provides scrollToTopFlow
+        ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
@@ -560,8 +580,14 @@ fun MainAppContent(
                                         when {
                                             targetState.destination.route?.startsWith("player/") == true ->
                                                 MotionSpecs.playerEnterTransition(motionStyle, reducedMotion)
-                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
-                                                MotionSpecs.tabEnterTransition(motionStyle, reducedMotion)
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> {
+                                                val dir = PlayerGestureMath.resolveTopTabTravelDirection(
+                                                    fromRoute = initialState.destination.route,
+                                                    toRoute = targetState.destination.route,
+                                                    orderedRoutes = orderedTopRoutes
+                                                )
+                                                MotionSpecs.directionalTabEnterTransition(dir, motionStyle, reducedMotion)
+                                            }
                                             else -> MotionSpecs.pushEnterTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
@@ -569,8 +595,14 @@ fun MainAppContent(
                                         when {
                                             targetState.destination.route?.startsWith("player/") == true ->
                                                 fadeOut(animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 200))
-                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
-                                                MotionSpecs.tabExitTransition(motionStyle, reducedMotion)
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> {
+                                                val dir = PlayerGestureMath.resolveTopTabTravelDirection(
+                                                    fromRoute = initialState.destination.route,
+                                                    toRoute = targetState.destination.route,
+                                                    orderedRoutes = orderedTopRoutes
+                                                )
+                                                MotionSpecs.directionalTabExitTransition(dir, motionStyle, reducedMotion)
+                                            }
                                             else -> MotionSpecs.pushExitTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
@@ -578,8 +610,14 @@ fun MainAppContent(
                                         when {
                                             initialState.destination.route?.startsWith("player/") == true ->
                                                 fadeIn(animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 200))
-                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
-                                                MotionSpecs.tabEnterTransition(motionStyle, reducedMotion)
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> {
+                                                val dir = PlayerGestureMath.resolveTopTabTravelDirection(
+                                                    fromRoute = initialState.destination.route,
+                                                    toRoute = targetState.destination.route,
+                                                    orderedRoutes = orderedTopRoutes
+                                                )
+                                                MotionSpecs.directionalTabEnterTransition(dir, motionStyle, reducedMotion)
+                                            }
                                             else -> MotionSpecs.popEnterTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
@@ -587,8 +625,14 @@ fun MainAppContent(
                                         when {
                                             initialState.destination.route?.startsWith("player/") == true ->
                                                 MotionSpecs.playerExitTransition(motionStyle, reducedMotion)
-                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes ->
-                                                MotionSpecs.tabExitTransition(motionStyle, reducedMotion)
+                                            initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes -> {
+                                                val dir = PlayerGestureMath.resolveTopTabTravelDirection(
+                                                    fromRoute = initialState.destination.route,
+                                                    toRoute = targetState.destination.route,
+                                                    orderedRoutes = orderedTopRoutes
+                                                )
+                                                MotionSpecs.directionalTabExitTransition(dir, motionStyle, reducedMotion)
+                                            }
                                             else -> MotionSpecs.popExitTransition(this, motionStyle, reducedMotion)
                                         }
                                     },
@@ -982,6 +1026,20 @@ private fun FloatingBottomDock(
             currentRoute == screen.route || (currentRoute == null && screen == Screen.Home)
         }.coerceAtLeast(0)
     }
+    val density = LocalDensity.current
+    val viewConfig = LocalViewConfiguration.current
+    val scope = rememberCoroutineScope()
+    val dockSwipeNudge = remember { Animatable(0f) }
+    var reTapBounceNonce by remember { mutableIntStateOf(0) }
+    val reTapPulse = remember { Animatable(1f) }
+    LaunchedEffect(reTapBounceNonce, reducedMotion, motionStyle) {
+        if (reTapBounceNonce > 0 && !reducedMotion && motionStyle != MotionStyle.REDUCED) {
+            reTapPulse.snapTo(0.84f)
+            reTapPulse.animateTo(1f, MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+        } else {
+            reTapPulse.snapTo(1f)
+        }
+    }
 
     Row(
         modifier = modifier
@@ -990,6 +1048,9 @@ private fun FloatingBottomDock(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val swipeThresholdPx = with(density) { 42.dp.toPx() }
+        val maxNudgePx = with(density) { 12.dp.toPx() }
+        val touchSlop = viewConfig.touchSlop
         Surface(
             shape = CircleShape,
             color = pillBackground,
@@ -1001,6 +1062,51 @@ private fun FloatingBottomDock(
                 .weight(1f)
                 .widthIn(max = 380.dp)
                 .height(ToWatchGlass.FloatingDockHeight)
+                .graphicsLayer {
+                    translationX = dockSwipeNudge.value
+                }
+                .pointerInput(selectedIndex, items, reducedMotion, motionStyle) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPos = down.position
+                        var totalDx = 0f
+                        var isHorizontalSwipe = false
+                        do {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.pressed } ?: break
+                            val delta = active.positionChange()
+                            val fromStart = active.position - startPos
+                            if (!isHorizontalSwipe && abs(fromStart.x) > touchSlop && abs(fromStart.x) > abs(fromStart.y) * 1.25f) {
+                                isHorizontalSwipe = true
+                            }
+                            if (isHorizontalSwipe) {
+                                totalDx += delta.x
+                                if (!reducedMotion && motionStyle != MotionStyle.REDUCED) {
+                                    val damped = (totalDx * 0.16f).coerceIn(-maxNudgePx, maxNudgePx)
+                                    scope.launch { dockSwipeNudge.snapTo(damped) }
+                                }
+                                active.consume()
+                            }
+                        } while (event.changes.any { it.pressed })
+
+                        if (isHorizontalSwipe) {
+                            when {
+                                totalDx < -swipeThresholdPx && selectedIndex < items.lastIndex -> {
+                                    onSelectTab(items[selectedIndex + 1])
+                                }
+                                totalDx > swipeThresholdPx && selectedIndex > 0 -> {
+                                    onSelectTab(items[selectedIndex - 1])
+                                }
+                            }
+                            scope.launch {
+                                dockSwipeNudge.animateTo(
+                                    0f,
+                                    MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion)
+                                )
+                            }
+                        }
+                    }
+                }
                 .testTag("main_bottom_nav_bar")
         ) {
             BoxWithConstraints(
@@ -1016,8 +1122,8 @@ private fun FloatingBottomDock(
                     animationSpec = MotionSpecs.adaptiveGlideSpring(motionStyle, reducedMotion),
                     label = "dock_sliding_pill_index"
                 )
-                val slotWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { slotWidth.toPx() }
-                val pillWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { pillWidth.toPx() }
+                val slotWidthPx = with(density) { slotWidth.toPx() }
+                val pillWidthPx = with(density) { pillWidth.toPx() }
 
                 // GPU-only sliding capsule pill (zero per-frame measurement/relayout)
                 Box(
@@ -1088,8 +1194,8 @@ private fun FloatingBottomDock(
                                     indication = ripple(bounded = true),
                                     role = Role.Tab,
                                     onClick = {
-                                        if (!isSelected) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (isSelected) {
+                                            reTapBounceNonce++
                                         }
                                         onSelectTab(screen)
                                     }
@@ -1098,6 +1204,7 @@ private fun FloatingBottomDock(
                                 .testTag("nav_item_${screen.route}"),
                             contentAlignment = Alignment.Center
                         ) {
+                            val activeBounceMultiplier = if (isSelected) reTapPulse.value else 1f
                             Icon(
                                 imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
                                 contentDescription = label,
@@ -1105,8 +1212,8 @@ private fun FloatingBottomDock(
                                 modifier = Modifier
                                     .size(25.dp)
                                     .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
+                                        scaleX = iconScale * activeBounceMultiplier
+                                        scaleY = iconScale * activeBounceMultiplier
                                         translationY = iconLiftPx
                                     }
                             )

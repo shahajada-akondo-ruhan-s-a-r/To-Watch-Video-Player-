@@ -18,10 +18,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -437,6 +439,7 @@ fun VideoThumbnail(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoGridCard(
     video: VideoEntity,
@@ -445,6 +448,7 @@ fun VideoGridCard(
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
     onSelectToggle: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     displayConfig: VideoDisplayConfig = VideoDisplayConfig(),
     modifier: Modifier = Modifier
 ) {
@@ -479,13 +483,20 @@ fun VideoGridCard(
             .fillMaxWidth()
             .applePressScale(interactionSource)
             .clip(ToWatchGlass.CardShape)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
-                indication = ripple()
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                if (isSelectionMode) onSelectToggle() else onClick()
-            }
+                indication = ripple(),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (isSelectionMode) onSelectToggle() else onClick()
+                },
+                onLongClick = onLongClick?.let { longAction ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longAction()
+                    }
+                }
+            )
             .testTag("video_grid_card_${video.id}"),
         shape = ToWatchGlass.CardShape,
         colors = CardDefaults.cardColors(
@@ -618,6 +629,7 @@ fun VideoGridCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoListRow(
     video: VideoEntity,
@@ -626,6 +638,7 @@ fun VideoListRow(
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
     onSelectToggle: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     showContainer: Boolean = true,
     displayConfig: VideoDisplayConfig = VideoDisplayConfig(),
     horizontalMargin: androidx.compose.ui.unit.Dp = 16.dp,
@@ -650,13 +663,20 @@ fun VideoListRow(
         Row(
             modifier = (if (showContainer) Modifier else modifier.applePressScale(interactionSource, pressedScale = 0.982f))
                 .fillMaxWidth()
-                .clickable(
+                .combinedClickable(
                     interactionSource = interactionSource,
-                    indication = ripple()
-                ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (isSelectionMode) onSelectToggle() else onClick()
-                }
+                    indication = ripple(),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (isSelectionMode) onSelectToggle() else onClick()
+                    },
+                    onLongClick = onLongClick?.let { longAction ->
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            longAction()
+                        }
+                    }
+                )
                 .padding(horizontal = if (showContainer) 14.dp else 12.dp, vertical = 12.dp)
                 .then(if (!showContainer) Modifier.testTag("video_list_row_${video.id}") else Modifier),
             verticalAlignment = Alignment.CenterVertically

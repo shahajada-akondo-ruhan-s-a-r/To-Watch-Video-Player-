@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -20,6 +21,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
+import com.example.ui.navigation.Screen
 import com.example.utils.AppUpdateState
 import com.example.ui.components.*
 import com.example.ui.theme.AdaptiveContainer
@@ -56,6 +61,7 @@ import com.example.ui.theme.CenteredResponsiveWrapper
 import com.example.ui.theme.LocalDockBottomPadding
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.LocalScrollToTopFlow
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.PastelBlueBgDark
 import com.example.ui.theme.PastelBlueBgLight
@@ -78,6 +84,8 @@ import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.ToWatchPastelQuickTile
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.elasticOverscrollContainer
+import com.example.ui.theme.horizontalRevealItem
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.viewmodel.ToWatchViewModel
@@ -130,6 +138,14 @@ fun HomeScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val revealedKeys = rememberRevealedKeyRegistry()
+    val scrollToTopFlow = LocalScrollToTopFlow.current
+    LaunchedEffect(scrollToTopFlow, reducedMotion) {
+        scrollToTopFlow?.collect { route ->
+            if (route == Screen.Home.route) {
+                if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
+            }
+        }
+    }
     val isScrolled by remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 12
@@ -314,11 +330,20 @@ fun HomeScreen(
         ) { metrics ->
             CenteredResponsiveWrapper(maxWidth = metrics.contentMaxWidth) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.refreshLibrary(force = true)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(metrics.listColumns),
                     modifier = Modifier
                         .fillMaxSize()
+                        .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false)
                         .testTag("home_lazy_grid"),
                     contentPadding = PaddingValues(bottom = dockBottomPadding),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -486,15 +511,19 @@ fun HomeScreen(
                                         }
                                     }
                                 )
+                                val cwRowState = rememberLazyListState()
                                 LazyRow(
+                                    state = cwRowState,
+                                    flingBehavior = rememberSnapFlingBehavior(lazyListState = cwRowState),
                                     contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.elasticOverscrollContainer(isVertical = false)
                                 ) {
-                                    items(
+                                    itemsIndexed(
                                         items = continueWatching,
-                                        key = { it.id },
-                                        contentType = { "continue_watching" }
-                                    ) { video ->
+                                        key = { _, video -> video.id },
+                                        contentType = { _, _ -> "continue_watching" }
+                                    ) { index, video ->
                                         ContinueWatchingCard(
                                             video = video,
                                             onClick = { onVideoClick(video) },
@@ -509,6 +538,11 @@ fun HomeScreen(
                                             onMoreClick = { selectedVideoForAction = video },
                                             modifier = Modifier
                                                 .width(metrics.carouselCardWidth)
+                                                .horizontalRevealItem(
+                                                    key = "cw_${video.id}",
+                                                    index = index,
+                                                    registry = revealedKeys
+                                                )
                                                 .then(if (reducedMotion) Modifier else Modifier.animateItem())
                                         )
                                     }
@@ -531,21 +565,30 @@ fun HomeScreen(
                                     subtitle = "Based on your watch history & favorites",
                                     horizontalPadding = metrics.horizontalPadding
                                 )
+                                val recRowState = rememberLazyListState()
                                 LazyRow(
+                                    state = recRowState,
+                                    flingBehavior = rememberSnapFlingBehavior(lazyListState = recRowState),
                                     contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.elasticOverscrollContainer(isVertical = false)
                                 ) {
-                                    items(
+                                    itemsIndexed(
                                         items = recommendations,
-                                        key = { it.id },
-                                        contentType = { "recommended_card" }
-                                    ) { video ->
+                                        key = { _, video -> video.id },
+                                        contentType = { _, _ -> "recommended_card" }
+                                    ) { index, video ->
                                         RecommendationCard(
                                             video = video,
                                             onClick = { onVideoClick(video) },
                                             onMoreClick = { selectedVideoForAction = video },
                                             modifier = Modifier
                                                 .width(metrics.carouselCardWidth)
+                                                .horizontalRevealItem(
+                                                    key = "rec_${video.id}",
+                                                    index = index,
+                                                    registry = revealedKeys
+                                                )
                                                 .then(if (reducedMotion) Modifier else Modifier.animateItem())
                                         )
                                     }
@@ -601,6 +644,7 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
                 }
 
                 ScrollToTopPill(

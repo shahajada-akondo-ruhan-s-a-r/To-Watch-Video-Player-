@@ -50,6 +50,7 @@ import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.viewmodel.ToWatchViewModel
@@ -239,7 +240,9 @@ fun SearchScreen(
                             LazyVerticalGrid(
                                 state = gridState,
                                 columns = GridCells.Fixed(cols),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = if (cols > 1) metrics.horizontalPadding else 0.dp,
                                     end = if (cols > 1) metrics.horizontalPadding else 0.dp,

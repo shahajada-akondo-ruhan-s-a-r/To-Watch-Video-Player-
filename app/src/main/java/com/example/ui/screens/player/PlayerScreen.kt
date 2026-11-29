@@ -345,8 +345,14 @@ fun PlayerScreen(
     var showSeekHud by remember { mutableStateOf(false) }
     var is2xBoosting by remember { mutableStateOf(false) }
     var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
+    var activeBoostSpeed by remember(preferences.longPressSpeed) {
+        mutableFloatStateOf(preferences.longPressSpeed.coerceIn(1.25f, 3.5f))
+    }
+    var boostDragStartX by remember { mutableFloatStateOf(0f) }
+    var queuePeekDragY by remember { mutableFloatStateOf(0f) }
     var doubleTapSide by remember { mutableStateOf<DoubleTapSide?>(null) }
     var doubleTapAccumulatedSec by remember { mutableIntStateOf(10) }
+    var centerDoubleTapPlaying by remember { mutableStateOf(true) }
 
     LaunchedEffect(preferences.rememberBrightness, activity) {
         if (preferences.rememberBrightness) {
@@ -753,15 +759,26 @@ fun PlayerScreen(
                 .pointerInput(
                     playerState.isLocked,
                     preferences.gesturesEnabled,
+                    preferences.brightnessGestureEnabled,
+                    preferences.volumeGestureEnabled,
+                    preferences.seekGestureEnabled,
+                    preferences.pinchZoomEnabled,
+                    preferences.swipeDismissEnabled,
+                    preferences.gestureSensitivity,
                     preferences.longPressSpeed,
                     preferences.rememberBrightness,
                     isInPipMode
                 ) {
                     if (playerState.isLocked || isInPipMode) return@pointerInput
 
+                    val sensitivityMult = PlayerGestureMath.resolveGestureSensitivityMultiplier(preferences.gestureSensitivity)
+                    val boostStepThresholdPx = with(density) { 44.dp.toPx() }
+                    val queuePeekTriggerPx = with(density) { 72.dp.toPx() }
+
                     awaitEachGesture {
                         val firstDown = awaitFirstDown(requireUnconsumed = false)
                         val startPos = firstDown.position
+                        var lastKnownPosX = startPos.x
                         val startsInEdgeZone = PlayerGestureMath.isWithinEdgeExclusionZone(
                             x = startPos.x,
                             y = startPos.y,
@@ -784,14 +801,16 @@ fun PlayerScreen(
                         var dismissDragY = 0f
                         val velocityTracker = VelocityTracker()
 
-                        val longPressJob = if (!startsInEdgeZone) {
+                        val longPressJob = if (!startsInEdgeZone && preferences.gesturesEnabled) {
                             gestureScope.launch {
                                 delay(400L)
-                                if (!isDragging && !isMultiTouch && !isZoomPanning && !playerState.isLocked) {
+                                if (!isDragging && !isMultiTouch && !isZoomPanning && !playerState.isLocked && zoomScale.value <= 1.05f) {
                                     isLongPressActive = true
                                     preBoostSpeed = playerState.playbackSpeed
-                                    val boostSpeed = preferences.longPressSpeed.coerceIn(1.25f, 3.5f)
-                                    playerManager.setPlaybackSpeed(boostSpeed)
+                                    val baseBoost = preferences.longPressSpeed.coerceIn(1.25f, 3.5f)
+                                    activeBoostSpeed = baseBoost
+                                    boostDragStartX = lastKnownPosX
+                                    playerManager.setPlaybackSpeed(baseBoost)
                                     is2xBoosting = true
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
@@ -817,193 +836,231 @@ fun PlayerScreen(
                                     isZoomPanning = false
                                     isMultiTouch = true
 
-                                    val p1 = pressedPointers[0].position
-                                    val p2 = pressedPointers[1].position
-                                    val currentDist = hypot(p1.x - p2.x, p1.y - p2.y)
-                                    val currentCentroid = Offset((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f)
+                                    if (preferences.gesturesEnabled && preferences.pinchZoomEnabled) {
+                                        val p1 = pressedPointers[0].position
+                                        val p2 = pressedPointers[1].position
+                                        val currentDist = hypot(p1.x - p2.x, p1.y - p2.y)
+                                        val currentCentroid = Offset((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f)
 
-                                    if (previousPinchDistance > 0f && currentDist > 0f) {
-                                        val factor = currentDist / previousPinchDistance
-                                        val pan = currentCentroid - previousCentroid
-                                        val newScale = (zoomScale.value * factor).coerceIn(1.0f, 4.0f)
-                                        val nextOffset = if (newScale > 1.0f) {
-                                            val (cx, cy) = PlayerGestureMath.clampZoomPanOffset(
-                                                offsetX = zoomOffset.value.x + pan.x,
-                                                offsetY = zoomOffset.value.y + pan.y,
-                                                scale = newScale,
-                                                viewportWidth = size.width.toFloat(),
-                                                viewportHeight = size.height.toFloat()
-                                            )
-                                            Offset(cx, cy)
-                                        } else {
-                                            Offset.Zero
+                                        if (previousPinchDistance > 0f && currentDist > 0f) {
+                                            val factor = currentDist / previousPinchDistance
+                                            val pan = currentCentroid - previousCentroid
+                                            val newScale = (zoomScale.value * factor).coerceIn(1.0f, 4.0f)
+                                            val nextOffset = if (newScale > 1.0f) {
+                                                val (cx, cy) = PlayerGestureMath.clampZoomPanOffset(
+                                                    offsetX = zoomOffset.value.x + pan.x,
+                                                    offsetY = zoomOffset.value.y + pan.y,
+                                                    scale = newScale,
+                                                    viewportWidth = size.width.toFloat(),
+                                                    viewportHeight = size.height.toFloat()
+                                                )
+                                                Offset(cx, cy)
+                                            } else {
+                                                Offset.Zero
+                                            }
+                                            gestureScope.launch {
+                                                zoomScale.snapTo(newScale)
+                                                zoomOffset.snapTo(nextOffset)
+                                            }
                                         }
-                                        gestureScope.launch {
-                                            zoomScale.snapTo(newScale)
-                                            zoomOffset.snapTo(nextOffset)
-                                        }
+                                        previousPinchDistance = currentDist
+                                        previousCentroid = currentCentroid
                                     }
-                                    previousPinchDistance = currentDist
-                                    previousCentroid = currentCentroid
                                     event.changes.forEach { it.consume() }
                                 } else if (pressedPointers.size == 1 && !isMultiTouch && !startsInEdgeZone) {
                                     val currentChange = pressedPointers[0]
+                                    lastKnownPosX = currentChange.position.x
                                     val deltaFromStart = currentChange.position - startPos
                                     val distance = hypot(deltaFromStart.x, deltaFromStart.y)
 
-                                    if (!isDragging && !isZoomPanning && distance > touchSlop) {
-                                        longPressJob?.cancel()
-                                        if (isLongPressActive) {
-                                            playerManager.setPlaybackSpeed(preBoostSpeed)
-                                            is2xBoosting = false
-                                            isLongPressActive = false
+                                    if (isLongPressActive) {
+                                        val nextBoost = PlayerGestureMath.computeHorizontalSpeedStep(
+                                            baseBoostSpeed = preferences.longPressSpeed.coerceIn(1.25f, 3.5f),
+                                            dragDeltaX = currentChange.position.x - boostDragStartX,
+                                            stepThresholdPx = boostStepThresholdPx
+                                        )
+                                        if (nextBoost != activeBoostSpeed) {
+                                            activeBoostSpeed = nextBoost
+                                            playerManager.setPlaybackSpeed(nextBoost)
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
+                                        currentChange.consume()
+                                    } else {
+                                        if (!isDragging && !isZoomPanning && distance > touchSlop) {
+                                            longPressJob?.cancel()
 
-                                        if (zoomScale.value > 1.05f) {
-                                            // Single-finger pan when already zoomed in
-                                            isZoomPanning = true
-                                        } else if (preferences.gesturesEnabled) {
-                                            isDragging = true
-                                            dragStartOffset = startPos
-                                            accumulatedDragX = 0f
-                                            accumulatedDragY = 0f
-                                            seekStartPositionMs = playerManager.exoPlayer.currentPosition
-                                            seekPreviewPositionMs = seekStartPositionMs
+                                            if (zoomScale.value > 1.05f && preferences.gesturesEnabled && preferences.pinchZoomEnabled) {
+                                                // Single-finger pan when already zoomed in
+                                                isZoomPanning = true
+                                            } else if (preferences.gesturesEnabled) {
+                                                isDragging = true
+                                                dragStartOffset = startPos
+                                                accumulatedDragX = 0f
+                                                accumulatedDragY = 0f
+                                                seekStartPositionMs = playerManager.exoPlayer.currentPosition
+                                                seekPreviewPositionMs = seekStartPositionMs
 
-                                            val totalDx = abs(deltaFromStart.x)
-                                            val totalDy = abs(deltaFromStart.y)
-                                            if (totalDx > totalDy) {
-                                                dragGestureMode = DragGestureMode.SEEK
-                                                showSeekHud = true
-                                            } else {
-                                                when {
-                                                    startPos.x < size.width * 0.35f -> {
-                                                        dragGestureMode = DragGestureMode.BRIGHTNESS
-                                                        showBrightnessHud = true
-                                                        val lpBrightness = resolveActivity()?.window?.attributes?.screenBrightness ?: -1f
-                                                        brightnessDragBase = if (lpBrightness >= 0f) {
-                                                            lpBrightness.coerceIn(0.01f, 1.0f)
-                                                        } else {
-                                                            try {
-                                                                (android.provider.Settings.System.getInt(
-                                                                    context.contentResolver,
-                                                                    android.provider.Settings.System.SCREEN_BRIGHTNESS
-                                                                ) / 255f).coerceIn(0.01f, 1.0f)
-                                                            } catch (_: Exception) {
-                                                                0.5f
-                                                            }
-                                                        }
-                                                        brightnessDragDeltaY = 0f
-                                                        currentBrightnessLevel = brightnessDragBase
-                                                        lastBrightnessDetent = (brightnessDragBase * 100f).toInt() / 50
-                                                    }
-                                                    startPos.x > size.width * 0.65f -> {
-                                                        dragGestureMode = DragGestureMode.VOLUME
-                                                        showVolumeHud = true
-                                                        try {
-                                                            volumeDragMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                                            volumeDragBase = curVol.toFloat()
-                                                            volumeLastApplied = curVol
-                                                            currentVolumePercent = ((curVol.toFloat() / volumeDragMax) * 100).toInt()
-                                                        } catch (_: Exception) {
-                                                            volumeDragBase = 7f
-                                                        }
-                                                    }
-                                                    deltaFromStart.y > 0f -> {
-                                                        dragGestureMode = DragGestureMode.DISMISS
-                                                        dismissDragY = 0f
-                                                        velocityTracker.resetTracking()
-                                                    }
-                                                    else -> {
-                                                        // Center upward swipe defaults cleanly to Volume or no-op
+                                                val totalDx = abs(deltaFromStart.x)
+                                                val totalDy = abs(deltaFromStart.y)
+                                                if (totalDx > totalDy) {
+                                                    if (preferences.seekGestureEnabled) {
+                                                        dragGestureMode = DragGestureMode.SEEK
+                                                        showSeekHud = true
+                                                    } else {
                                                         dragGestureMode = DragGestureMode.NONE
                                                     }
+                                                } else {
+                                                    when {
+                                                        startPos.x < size.width * 0.35f -> {
+                                                            if (preferences.brightnessGestureEnabled) {
+                                                                dragGestureMode = DragGestureMode.BRIGHTNESS
+                                                                showBrightnessHud = true
+                                                                val lpBrightness = resolveActivity()?.window?.attributes?.screenBrightness ?: -1f
+                                                                brightnessDragBase = if (lpBrightness >= 0f) {
+                                                                    lpBrightness.coerceIn(0.01f, 1.0f)
+                                                                } else {
+                                                                    try {
+                                                                        (android.provider.Settings.System.getInt(
+                                                                            context.contentResolver,
+                                                                            android.provider.Settings.System.SCREEN_BRIGHTNESS
+                                                                        ) / 255f).coerceIn(0.01f, 1.0f)
+                                                                    } catch (_: Exception) {
+                                                                        0.5f
+                                                                    }
+                                                                }
+                                                                brightnessDragDeltaY = 0f
+                                                                currentBrightnessLevel = brightnessDragBase
+                                                                lastBrightnessDetent = (brightnessDragBase * 100f).toInt() / 50
+                                                            } else {
+                                                                dragGestureMode = DragGestureMode.NONE
+                                                            }
+                                                        }
+                                                        startPos.x > size.width * 0.65f -> {
+                                                            if (preferences.volumeGestureEnabled) {
+                                                                dragGestureMode = DragGestureMode.VOLUME
+                                                                showVolumeHud = true
+                                                                try {
+                                                                    volumeDragMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                                                    volumeDragBase = curVol.toFloat()
+                                                                    volumeLastApplied = curVol
+                                                                    currentVolumePercent = ((curVol.toFloat() / volumeDragMax) * 100).toInt()
+                                                                } catch (_: Exception) {
+                                                                    volumeDragBase = 7f
+                                                                }
+                                                            } else {
+                                                                dragGestureMode = DragGestureMode.NONE
+                                                            }
+                                                        }
+                                                        deltaFromStart.y > 0f -> {
+                                                            if (preferences.swipeDismissEnabled) {
+                                                                dragGestureMode = DragGestureMode.DISMISS
+                                                                dismissDragY = 0f
+                                                                velocityTracker.resetTracking()
+                                                            } else {
+                                                                dragGestureMode = DragGestureMode.NONE
+                                                            }
+                                                        }
+                                                        deltaFromStart.y < 0f -> {
+                                                            if (preferences.swipeDismissEnabled) {
+                                                                dragGestureMode = DragGestureMode.QUEUE_PEEK
+                                                                queuePeekDragY = 0f
+                                                            } else {
+                                                                dragGestureMode = DragGestureMode.NONE
+                                                            }
+                                                        }
+                                                        else -> {
+                                                            dragGestureMode = DragGestureMode.NONE
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    if (isZoomPanning) {
-                                        val changeDelta = currentChange.positionChange()
-                                        val (cx, cy) = PlayerGestureMath.clampZoomPanOffset(
-                                            offsetX = zoomOffset.value.x + changeDelta.x,
-                                            offsetY = zoomOffset.value.y + changeDelta.y,
-                                            scale = zoomScale.value,
-                                            viewportWidth = size.width.toFloat(),
-                                            viewportHeight = size.height.toFloat()
-                                        )
-                                        gestureScope.launch {
-                                            zoomOffset.snapTo(Offset(cx, cy))
-                                        }
-                                        currentChange.consume()
-                                    } else if (isDragging && dragGestureMode != DragGestureMode.NONE) {
-                                        val changeDelta = currentChange.positionChange()
-                                        val screenWidth = size.width.coerceAtLeast(1)
-                                        val screenHeight = size.height.coerceAtLeast(1)
+                                        if (isZoomPanning) {
+                                            val changeDelta = currentChange.positionChange()
+                                            val (cx, cy) = PlayerGestureMath.clampZoomPanOffset(
+                                                offsetX = zoomOffset.value.x + changeDelta.x,
+                                                offsetY = zoomOffset.value.y + changeDelta.y,
+                                                scale = zoomScale.value,
+                                                viewportWidth = size.width.toFloat(),
+                                                viewportHeight = size.height.toFloat()
+                                            )
+                                            gestureScope.launch {
+                                                zoomOffset.snapTo(Offset(cx, cy))
+                                            }
+                                            currentChange.consume()
+                                        } else if (isDragging && dragGestureMode != DragGestureMode.NONE) {
+                                            val changeDelta = currentChange.positionChange()
+                                            val screenWidth = size.width.coerceAtLeast(1)
+                                            val screenHeight = size.height.coerceAtLeast(1)
 
-                                        when (dragGestureMode) {
-                                            DragGestureMode.SEEK -> {
-                                                showSeekHud = true
-                                                accumulatedDragX += changeDelta.x
-                                                val duration = playerManager.exoPlayer.duration.coerceAtLeast(1L)
-                                                val scrubRangeMs = (duration * 0.25f).toLong().coerceIn(60_000L, 600_000L)
-                                                val msPerPixel = scrubRangeMs.toFloat() / screenWidth
-                                                val deltaMs = (accumulatedDragX * msPerPixel).toLong()
-                                                seekPreviewPositionMs = (seekStartPositionMs + deltaMs).coerceIn(0L, duration)
-                                            }
-                                            DragGestureMode.BRIGHTNESS -> {
-                                                showBrightnessHud = true
-                                                brightnessDragDeltaY -= changeDelta.y
-                                                val nextBrightness = (brightnessDragBase + (brightnessDragDeltaY / (screenHeight * 0.65f))).coerceIn(0.01f, 1.0f)
-                                                currentBrightnessLevel = nextBrightness
-                                                resolveActivity()?.window?.let { win ->
-                                                    val lp = win.attributes
-                                                    lp.screenBrightness = nextBrightness
-                                                    win.attributes = lp
+                                            when (dragGestureMode) {
+                                                DragGestureMode.SEEK -> {
+                                                    showSeekHud = true
+                                                    accumulatedDragX += changeDelta.x * sensitivityMult
+                                                    val duration = playerManager.exoPlayer.duration.coerceAtLeast(1L)
+                                                    val scrubRangeMs = (duration * 0.25f).toLong().coerceIn(60_000L, 600_000L)
+                                                    val msPerPixel = scrubRangeMs.toFloat() / screenWidth
+                                                    val deltaMs = (accumulatedDragX * msPerPixel).toLong()
+                                                    seekPreviewPositionMs = (seekStartPositionMs + deltaMs).coerceIn(0L, duration)
                                                 }
-                                                if (preferences.rememberBrightness) {
-                                                    playerManager.rememberedBrightnessLevel = nextBrightness
-                                                }
-                                                val pct = (nextBrightness * 100f).toInt()
-                                                val detent = when {
-                                                    pct <= 1 -> 0
-                                                    pct >= 99 -> 2
-                                                    pct in 48..52 -> 1
-                                                    else -> -1
-                                                }
-                                                if (detent != -1 && detent != lastBrightnessDetent) {
-                                                    lastBrightnessDetent = detent
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                } else if (detent == -1 && lastBrightnessDetent != -1) {
-                                                    lastBrightnessDetent = -1
-                                                }
-                                            }
-                                            DragGestureMode.VOLUME -> {
-                                                showVolumeHud = true
-                                                accumulatedDragY -= changeDelta.y
-                                                val deltaLevels = (accumulatedDragY / (screenHeight * 0.65f)) * volumeDragMax
-                                                val targetVolFloat = (volumeDragBase + deltaLevels).coerceIn(0f, volumeDragMax.toFloat())
-                                                val targetVolInt = targetVolFloat.toInt()
-                                                currentVolumePercent = ((targetVolFloat / volumeDragMax) * 100).toInt().coerceIn(0, 100)
-                                                if (targetVolInt != volumeLastApplied) {
-                                                    try {
-                                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolInt, 0)
-                                                        volumeLastApplied = targetVolInt
+                                                DragGestureMode.BRIGHTNESS -> {
+                                                    showBrightnessHud = true
+                                                    brightnessDragDeltaY -= changeDelta.y * sensitivityMult
+                                                    val nextBrightness = (brightnessDragBase + (brightnessDragDeltaY / (screenHeight * 0.65f))).coerceIn(0.01f, 1.0f)
+                                                    currentBrightnessLevel = nextBrightness
+                                                    resolveActivity()?.window?.let { win ->
+                                                        val lp = win.attributes
+                                                        lp.screenBrightness = nextBrightness
+                                                        win.attributes = lp
+                                                    }
+                                                    if (preferences.rememberBrightness) {
+                                                        playerManager.rememberedBrightnessLevel = nextBrightness
+                                                    }
+                                                    val pct = (nextBrightness * 100f).toInt()
+                                                    val detent = when {
+                                                        pct <= 1 -> 0
+                                                        pct >= 99 -> 2
+                                                        pct in 48..52 -> 1
+                                                        else -> -1
+                                                    }
+                                                    if (detent != -1 && detent != lastBrightnessDetent) {
+                                                        lastBrightnessDetent = detent
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    } catch (_: Exception) {}
+                                                    } else if (detent == -1 && lastBrightnessDetent != -1) {
+                                                        lastBrightnessDetent = -1
+                                                    }
                                                 }
-                                            }
-                                            DragGestureMode.DISMISS -> {
-                                                dismissDragY = (dismissDragY + changeDelta.y).coerceAtLeast(0f)
-                                                velocityTracker.addPosition(currentChange.uptimeMillis, currentChange.position)
-                                                gestureScope.launch {
-                                                    dismissTranslationY.snapTo(dismissDragY)
+                                                DragGestureMode.VOLUME -> {
+                                                    showVolumeHud = true
+                                                    accumulatedDragY -= changeDelta.y * sensitivityMult
+                                                    val deltaLevels = (accumulatedDragY / (screenHeight * 0.65f)) * volumeDragMax
+                                                    val targetVolFloat = (volumeDragBase + deltaLevels).coerceIn(0f, volumeDragMax.toFloat())
+                                                    val targetVolInt = targetVolFloat.toInt()
+                                                    currentVolumePercent = ((targetVolFloat / volumeDragMax) * 100).toInt().coerceIn(0, 100)
+                                                    if (targetVolInt != volumeLastApplied) {
+                                                        try {
+                                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolInt, 0)
+                                                            volumeLastApplied = targetVolInt
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        } catch (_: Exception) {}
+                                                    }
                                                 }
+                                                DragGestureMode.DISMISS -> {
+                                                    dismissDragY = (dismissDragY + changeDelta.y).coerceAtLeast(0f)
+                                                    velocityTracker.addPosition(currentChange.uptimeMillis, currentChange.position)
+                                                    gestureScope.launch {
+                                                        dismissTranslationY.snapTo(dismissDragY)
+                                                    }
+                                                }
+                                                DragGestureMode.QUEUE_PEEK -> {
+                                                    queuePeekDragY = (queuePeekDragY + changeDelta.y).coerceAtMost(0f)
+                                                }
+                                                DragGestureMode.NONE -> {}
                                             }
-                                            DragGestureMode.NONE -> {}
+                                            currentChange.consume()
                                         }
-                                        currentChange.consume()
                                     }
                                 }
                             } while (event.changes.any { it.pressed })
@@ -1034,6 +1091,7 @@ fun PlayerScreen(
                             }
                         } else if (isLongPressActive) {
                             playerManager.setPlaybackSpeed(preBoostSpeed)
+                            activeBoostSpeed = preferences.longPressSpeed.coerceIn(1.25f, 3.5f)
                             is2xBoosting = false
                         } else if (isDragging) {
                             when (dragGestureMode) {
@@ -1062,6 +1120,13 @@ fun PlayerScreen(
                                             dismissTranslationY.animateTo(0f, MotionSpecs.CupertinoBounceSpring)
                                         }
                                     }
+                                }
+                                DragGestureMode.QUEUE_PEEK -> {
+                                    if (queuePeekDragY < -queuePeekTriggerPx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showQueueSheet = true
+                                    }
+                                    queuePeekDragY = 0f
                                 }
                                 else -> {}
                             }
@@ -1094,7 +1159,10 @@ fun PlayerScreen(
                                     doubleTapSide = DoubleTapSide.RIGHT
                                 } else {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val willPlay = !playerState.isPlaying
+                                    centerDoubleTapPlaying = willPlay
                                     playerManager.togglePlayPause()
+                                    doubleTapSide = DoubleTapSide.CENTER
                                 }
                             } else {
                                 // Fast 210ms single-tap window for crisp iOS-like HUD response
@@ -1157,19 +1225,29 @@ fun PlayerScreen(
             }
         }
 
-        // 4. Double-Tap Animated Wave Overlay
+        // 4. Double-Tap Animated Wave Overlay (Left Rewind, Right Forward, Center Play/Pause Ripple)
         AnimatedVisibility(
             visible = !isInPipMode && doubleTapSide != null,
             enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(140)),
             exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(200)),
-            modifier = Modifier.align(if (doubleTapSide == DoubleTapSide.LEFT) Alignment.CenterStart else Alignment.CenterEnd)
+            modifier = Modifier.align(
+                when (doubleTapSide) {
+                    DoubleTapSide.LEFT -> Alignment.CenterStart
+                    DoubleTapSide.RIGHT -> Alignment.CenterEnd
+                    else -> Alignment.Center
+                }
+            )
         ) {
             doubleTapSide?.let { side ->
-                DoubleTapWaveOverlay(side = side, seconds = doubleTapAccumulatedSec)
+                DoubleTapWaveOverlay(
+                    side = side,
+                    seconds = doubleTapAccumulatedSec,
+                    isPlayingAfterTap = centerDoubleTapPlaying
+                )
             }
         }
 
-        // 5. Long-Press 2X Speed Boost Indicator (Top Center)
+        // 5. Long-Press Speed Boost Indicator (Top Center — supports horizontal 1.25x..3.5x stepping)
         AnimatedVisibility(
             visible = !isInPipMode && is2xBoosting,
             enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoBounceSpring),
@@ -1179,7 +1257,101 @@ fun PlayerScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 .padding(top = 20.dp)
         ) {
-            SpeedBoostBadge(boostSpeed = preferences.longPressSpeed)
+            SpeedBoostBadge(boostSpeed = activeBoostSpeed)
+        }
+
+        // 5b. Live Zoom Magnification Reset Pill
+        val zoomResetInteraction = remember { MutableInteractionSource() }
+        AnimatedVisibility(
+            visible = !isInPipMode && zoomScale.value > 1.04f && !playerState.isLocked,
+            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
+            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + scaleOut(targetScale = 0.88f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(top = 66.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF0B0D13).copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .applePressScale(zoomResetInteraction, pressedScale = 0.94f)
+                    .clip(CircleShape)
+                    .clickable(interactionSource = zoomResetInteraction, indication = ripple()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        gestureScope.launch {
+                            launch { zoomScale.animateTo(1f, MotionSpecs.CupertinoFloatSpring) }
+                            launch { zoomOffset.animateTo(Offset.Zero, spring(dampingRatio = 0.86f, stiffness = 420f)) }
+                        }
+                    }
+                    .testTag("player_zoom_reset_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ZoomOutMap,
+                        contentDescription = "Reset zoom",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${String.format(java.util.Locale.US, "%.1f", zoomScale.value)}x",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Reset",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        // 5c. Queue Peek Hint Pill (Center Swipe Up)
+        val queuePeekReady = queuePeekDragY < -with(density) { 72.dp.toPx() }
+        AnimatedVisibility(
+            visible = !isInPipMode && dragGestureMode == DragGestureMode.QUEUE_PEEK,
+            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(120)) + slideInVertically { it / 2 },
+            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(120)) + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 32.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (queuePeekReady) MaterialTheme.colorScheme.primary else Color(0xFF0B0D13).copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                shadowElevation = 8.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = null,
+                        tint = if (queuePeekReady) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (queuePeekReady) "Release for Queue ▲" else "Swipe Up for Queue ▲",
+                        color = if (queuePeekReady) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
         }
 
         // 6. Left Vertical Pill HUD (Screen Brightness)
@@ -2370,12 +2542,14 @@ enum class DragGestureMode {
     SEEK,
     BRIGHTNESS,
     VOLUME,
-    DISMISS
+    DISMISS,
+    QUEUE_PEEK
 }
 
 enum class DoubleTapSide {
     LEFT,
-    RIGHT
+    RIGHT,
+    CENTER
 }
 
 @Composable
@@ -2586,9 +2760,9 @@ private fun SpeedBoostBadge(
         badgeScale = animatedScale
     }
     val speedLabel = if (boostSpeed % 1f == 0f) {
-        "${boostSpeed.toInt()}X SPEED"
+        "${boostSpeed.toInt()}X SPEED • SLIDE ◄ ►"
     } else {
-        "${boostSpeed}X SPEED"
+        "${boostSpeed}X SPEED • SLIDE ◄ ►"
     }
 
     Surface(
@@ -2618,7 +2792,7 @@ private fun SpeedBoostBadge(
                 text = speedLabel,
                 color = Color(0xFFFFB703),
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
+                fontSize = 13.sp
             )
         }
     }
@@ -2628,15 +2802,15 @@ private fun SpeedBoostBadge(
 private fun DoubleTapWaveOverlay(
     side: DoubleTapSide,
     seconds: Int,
+    isPlayingAfterTap: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
     val motionStyle = LocalMotionStyle.current
     val disableAnim = reducedMotion || motionStyle == MotionStyle.REDUCED
-    val isLeft = side == DoubleTapSide.LEFT
     val popScale = remember { Animatable(1f) }
     val rippleExpand = remember { Animatable(0.35f) }
-    LaunchedEffect(seconds, side, disableAnim, motionStyle) {
+    LaunchedEffect(seconds, side, isPlayingAfterTap, disableAnim, motionStyle) {
         if (!disableAnim) {
             launch {
                 popScale.snapTo(1.22f)
@@ -2651,6 +2825,63 @@ private fun DoubleTapWaveOverlay(
             rippleExpand.snapTo(1f)
         }
     }
+
+    if (side == DoubleTapSide.CENTER) {
+        Box(
+            modifier = modifier.size(140.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!disableAnim) {
+                val rippleAlpha = (1.15f - rippleExpand.value).coerceIn(0f, 0.48f)
+                Box(
+                    modifier = Modifier
+                        .size(120.dp)
+                        .graphicsLayer {
+                            val s = rippleExpand.value
+                            scaleX = s
+                            scaleY = s
+                            alpha = rippleAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF0B0D13).copy(alpha = 0.88f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .size(86.dp)
+                    .graphicsLayer {
+                        scaleX = popScale.value
+                        scaleY = popScale.value
+                    }
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingAfterTap) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Text(
+                        text = if (isPlayingAfterTap) "Playing" else "Paused",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val isLeft = side == DoubleTapSide.LEFT
     val waveShape = remember(isLeft) {
         if (isLeft) {
             RoundedCornerShape(topEnd = 180.dp, bottomEnd = 180.dp)

@@ -26,6 +26,12 @@ data class PlayerPreferences(
     val autoResume: Boolean = true,
     val backgroundPlayback: Boolean = false,
     val gesturesEnabled: Boolean = true,
+    val brightnessGestureEnabled: Boolean = true,
+    val volumeGestureEnabled: Boolean = true,
+    val seekGestureEnabled: Boolean = true,
+    val pinchZoomEnabled: Boolean = true,
+    val swipeDismissEnabled: Boolean = true,
+    val gestureSensitivity: String = "balanced", // low, balanced, high
     val volumeBoostEnabled: Boolean = false,
     val subtitleFontSizeSp: Float = 18f,
     val subtitleFontColor: String = "#FFFFFF",
@@ -61,6 +67,12 @@ class PreferencesManager(private val context: Context) {
         val AUTO_RESUME = booleanPreferencesKey("auto_resume")
         val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         val GESTURES_ENABLED = booleanPreferencesKey("gestures_enabled")
+        val BRIGHTNESS_GESTURE_ENABLED = booleanPreferencesKey("brightness_gesture_enabled")
+        val VOLUME_GESTURE_ENABLED = booleanPreferencesKey("volume_gesture_enabled")
+        val SEEK_GESTURE_ENABLED = booleanPreferencesKey("seek_gesture_enabled")
+        val PINCH_ZOOM_ENABLED = booleanPreferencesKey("pinch_zoom_enabled")
+        val SWIPE_DISMISS_ENABLED = booleanPreferencesKey("swipe_dismiss_enabled")
+        val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val VOLUME_BOOST_ENABLED = booleanPreferencesKey("volume_boost_enabled")
         val SUBTITLE_FONT_SIZE_SP = floatPreferencesKey("subtitle_font_size_sp")
         val SUBTITLE_FONT_COLOR = stringPreferencesKey("subtitle_font_color")
@@ -103,6 +115,12 @@ class PreferencesManager(private val context: Context) {
                 autoResume = preferences[PreferenceKeys.AUTO_RESUME] ?: true,
                 backgroundPlayback = preferences[PreferenceKeys.BACKGROUND_PLAYBACK] ?: false,
                 gesturesEnabled = preferences[PreferenceKeys.GESTURES_ENABLED] ?: true,
+                brightnessGestureEnabled = preferences[PreferenceKeys.BRIGHTNESS_GESTURE_ENABLED] ?: true,
+                volumeGestureEnabled = preferences[PreferenceKeys.VOLUME_GESTURE_ENABLED] ?: true,
+                seekGestureEnabled = preferences[PreferenceKeys.SEEK_GESTURE_ENABLED] ?: true,
+                pinchZoomEnabled = preferences[PreferenceKeys.PINCH_ZOOM_ENABLED] ?: true,
+                swipeDismissEnabled = preferences[PreferenceKeys.SWIPE_DISMISS_ENABLED] ?: true,
+                gestureSensitivity = preferences[PreferenceKeys.GESTURE_SENSITIVITY] ?: "balanced",
                 volumeBoostEnabled = preferences[PreferenceKeys.VOLUME_BOOST_ENABLED] ?: false,
                 subtitleFontSizeSp = preferences[PreferenceKeys.SUBTITLE_FONT_SIZE_SP] ?: 18f,
                 subtitleFontColor = preferences[PreferenceKeys.SUBTITLE_FONT_COLOR] ?: "#FFFFFF",
@@ -178,6 +196,35 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setGesturesEnabled(enabled: Boolean) {
         context.dataStore.edit { it[PreferenceKeys.GESTURES_ENABLED] = enabled }
+    }
+
+    suspend fun setBrightnessGestureEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferenceKeys.BRIGHTNESS_GESTURE_ENABLED] = enabled }
+    }
+
+    suspend fun setVolumeGestureEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferenceKeys.VOLUME_GESTURE_ENABLED] = enabled }
+    }
+
+    suspend fun setSeekGestureEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferenceKeys.SEEK_GESTURE_ENABLED] = enabled }
+    }
+
+    suspend fun setPinchZoomEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferenceKeys.PINCH_ZOOM_ENABLED] = enabled }
+    }
+
+    suspend fun setSwipeDismissEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferenceKeys.SWIPE_DISMISS_ENABLED] = enabled }
+    }
+
+    suspend fun setGestureSensitivity(sensitivity: String) {
+        val normalized = when (sensitivity.lowercase()) {
+            "low" -> "low"
+            "high" -> "high"
+            else -> "balanced"
+        }
+        context.dataStore.edit { it[PreferenceKeys.GESTURE_SENSITIVITY] = normalized }
     }
 
     suspend fun setVolumeBoostEnabled(enabled: Boolean) {

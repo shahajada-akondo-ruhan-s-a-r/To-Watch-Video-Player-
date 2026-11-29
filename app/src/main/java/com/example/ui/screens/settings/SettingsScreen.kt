@@ -82,8 +82,12 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomOutMap
 import com.example.BuildConfig
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -158,6 +162,7 @@ import com.example.ui.theme.ToWatchEditorialHeader
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.ToWatchTonalIconBadge
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.isDynamicColorSupported
 import com.example.ui.theme.resolveAccentColorLabel
@@ -426,7 +431,16 @@ fun SettingsScreen(
                                     SettingsHubEntry(
                                         category = SettingsCategory.GESTURES,
                                         title = "Gestures",
-                                        subtitle = "${preferences.doubleTapSeekSeconds}s double-tap • ${preferences.longPressSpeed}x hold • Brightness",
+                                        subtitle = if (preferences.gesturesEnabled) {
+                                            val sensLabel = when (preferences.gestureSensitivity.lowercase()) {
+                                                "low" -> "Low"
+                                                "high" -> "High"
+                                                else -> "Balanced"
+                                            }
+                                            "$sensLabel sensitivity • ${preferences.doubleTapSeekSeconds}s tap • ${preferences.longPressSpeed}x hold"
+                                        } else {
+                                            "Player touch gestures paused"
+                                        },
                                         icon = Icons.Default.TouchApp,
                                         testTag = "settings_cat_gestures"
                                     ),
@@ -468,6 +482,7 @@ fun SettingsScreen(
                                 state = categoryState,
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true)
                                     .testTag("settings_lazy_column"),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
@@ -615,6 +630,7 @@ fun SettingsScreen(
                                 state = categoryState,
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true)
                                     .testTag("settings_appearance_column"),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
@@ -1182,7 +1198,9 @@ fun SettingsScreen(
                         SettingsCategory.MEDIA_LIBRARY -> {
                             LazyColumn(
                                 state = categoryState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -1242,7 +1260,9 @@ fun SettingsScreen(
                         SettingsCategory.PLAYER -> {
                             LazyColumn(
                                 state = categoryState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -1305,7 +1325,10 @@ fun SettingsScreen(
                         SettingsCategory.GESTURES -> {
                             LazyColumn(
                                 state = categoryState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true)
+                                    .testTag("settings_gestures_column"),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -1314,6 +1337,102 @@ fun SettingsScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                item(key = "gestures_zone_map") {
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(emphasized = true),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        elevation = ToWatchGlass.cardElevation(emphasized = true),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_gesture_guide_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(ToWatchGlass.heroBrush())
+                                                .padding(ToWatchGlass.HeroCardPadding),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Player Gesture Studio",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Surface(
+                                                    shape = ToWatchGlass.PillShape,
+                                                    color = if (preferences.gesturesEnabled) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (preferences.gesturesEnabled) "Active" else "Paused",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (preferences.gesturesEnabled) {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                GestureZonePreviewTile(
+                                                    title = "Left 35%",
+                                                    action = "Brightness ↑↓\nTap -${preferences.doubleTapSeekSeconds}s",
+                                                    enabled = preferences.gesturesEnabled && preferences.brightnessGestureEnabled,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                GestureZonePreviewTile(
+                                                    title = "Center",
+                                                    action = "Hold ${preferences.longPressSpeed}x ◄►\n↑ Queue • ↓ Close",
+                                                    enabled = preferences.gesturesEnabled,
+                                                    modifier = Modifier.weight(1.25f)
+                                                )
+                                                GestureZonePreviewTile(
+                                                    title = "Right 35%",
+                                                    action = "Volume ↑↓\nTap +${preferences.doubleTapSeekSeconds}s",
+                                                    enabled = preferences.gesturesEnabled && preferences.volumeGestureEnabled,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                GestureGuideTagChip(
+                                                    label = "Seek Scrubbing ←→",
+                                                    active = preferences.gesturesEnabled && preferences.seekGestureEnabled
+                                                )
+                                                GestureGuideTagChip(
+                                                    label = "Pinch Zoom & Pan",
+                                                    active = preferences.gesturesEnabled && preferences.pinchZoomEnabled
+                                                )
+                                                GestureGuideTagChip(
+                                                    label = "Mini Player & Dock Swipes",
+                                                    active = true
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 item(key = "gestures_section") {
                                     SettingsSectionHeader("Touch & Hold Controls")
                                     Card(
@@ -1328,7 +1447,8 @@ fun SettingsScreen(
                                                 subtitle = stringResource(R.string.player_gestures_subtitle),
                                                 icon = Icons.Default.TouchApp,
                                                 checked = preferences.gesturesEnabled,
-                                                onCheckedChange = { scope.launch { viewModel.preferencesManager.setGesturesEnabled(it) } }
+                                                onCheckedChange = { viewModel.setGesturesEnabled(it) },
+                                                modifier = Modifier.testTag("settings_gestures_master_switch")
                                             )
                                             ToWatchGlass.subtleDivider()
                                             SettingsItem(
@@ -1340,7 +1460,7 @@ fun SettingsScreen(
                                             ToWatchGlass.subtleDivider()
                                             SettingsItem(
                                                 title = "Long-Press Boost Speed",
-                                                subtitle = "${preferences.longPressSpeed}x while holding player",
+                                                subtitle = "${preferences.longPressSpeed}x base • slide left/right while holding to step",
                                                 icon = Icons.Default.Speed,
                                                 onClick = { showLongPressSpeedDialog = true }
                                             )
@@ -1355,13 +1475,213 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+
+                                item(key = "gestures_granular_controls") {
+                                    SettingsSectionHeader("Per-Gesture Controls")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Column {
+                                            SettingsSwitchItem(
+                                                title = "Left-Edge Brightness Swipe",
+                                                subtitle = "Slide vertically on the left side to adjust screen brightness",
+                                                icon = Icons.Default.BrightnessMedium,
+                                                checked = preferences.brightnessGestureEnabled,
+                                                enabled = preferences.gesturesEnabled,
+                                                onCheckedChange = { viewModel.setBrightnessGestureEnabled(it) },
+                                                modifier = Modifier.testTag("settings_gesture_brightness_switch")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Right-Edge Volume Swipe",
+                                                subtitle = "Slide vertically on the right side to control media volume",
+                                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                                checked = preferences.volumeGestureEnabled,
+                                                enabled = preferences.gesturesEnabled,
+                                                onCheckedChange = { viewModel.setVolumeGestureEnabled(it) },
+                                                modifier = Modifier.testTag("settings_gesture_volume_switch")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Horizontal Seek Scrubbing",
+                                                subtitle = "Swipe left or right anywhere across the video to scrub frames",
+                                                icon = Icons.Default.SwapHoriz,
+                                                checked = preferences.seekGestureEnabled,
+                                                enabled = preferences.gesturesEnabled,
+                                                onCheckedChange = { viewModel.setSeekGestureEnabled(it) },
+                                                modifier = Modifier.testTag("settings_gesture_seek_switch")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Pinch-to-Zoom & 1-Finger Pan",
+                                                subtitle = "Pinch with two fingers up to 4x and drag to pan around",
+                                                icon = Icons.Default.ZoomOutMap,
+                                                checked = preferences.pinchZoomEnabled,
+                                                enabled = preferences.gesturesEnabled,
+                                                onCheckedChange = { viewModel.setPinchZoomEnabled(it) },
+                                                modifier = Modifier.testTag("settings_gesture_pinch_switch")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = "Swipe Down Dismiss & Up Queue",
+                                                subtitle = "Swipe center down to exit player or swipe up to open queue",
+                                                icon = Icons.Default.SwipeVertical,
+                                                checked = preferences.swipeDismissEnabled,
+                                                enabled = preferences.gesturesEnabled,
+                                                onCheckedChange = { viewModel.setSwipeDismissEnabled(it) },
+                                                modifier = Modifier.testTag("settings_gesture_dismiss_switch")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                item(key = "gestures_sensitivity") {
+                                    SettingsSectionHeader("Drag Sensitivity")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        elevation = ToWatchGlass.cardElevation(),
+                                        modifier = Modifier.testTag("settings_gesture_sensitivity_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(ToWatchGlass.CardPadding),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                ToWatchTonalIconBadge(
+                                                    icon = Icons.Default.Tune,
+                                                    size = 38.dp,
+                                                    iconSize = 20.dp,
+                                                    shape = CircleShape,
+                                                    onTonalCard = true
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Swipe & Scrub Response",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = "Tunes seek, brightness, and volume travel speed",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+
+                                            val sensitivityOptions = listOf(
+                                                Triple("low", "Low (Precision)", "0.72x travel for fine frame & brightness control"),
+                                                Triple("balanced", "Balanced (Default)", "1.0x calibrated travel for everyday playback"),
+                                                Triple("high", "High (Quick Sweep)", "1.40x travel for fast single-thumb sweeps")
+                                            )
+                                            sensitivityOptions.forEach { (key, label, subtitle) ->
+                                                val isSelected = preferences.gestureSensitivity.equals(key, ignoreCase = true) ||
+                                                    (key == "balanced" && preferences.gestureSensitivity !in listOf("low", "high"))
+                                                val optionInteraction = remember { MutableInteractionSource() }
+                                                val rowBg by animateColorAsState(
+                                                    targetValue = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f)
+                                                    },
+                                                    animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
+                                                    label = "sensitivity_bg_$key"
+                                                )
+                                                val rowBorder by animateColorAsState(
+                                                    targetValue = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                    },
+                                                    animationSpec = MotionSpecs.colorMorphSpec(motionStyle, reducedMotion),
+                                                    label = "sensitivity_border_$key"
+                                                )
+                                                Surface(
+                                                    shape = ToWatchGlass.RowShape,
+                                                    color = rowBg,
+                                                    border = BorderStroke(if (isSelected) 1.5.dp else 0.75.dp, rowBorder),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 52.dp)
+                                                        .applePressScale(optionInteraction, pressedScale = 0.975f)
+                                                        .clip(ToWatchGlass.RowShape)
+                                                        .clickable(
+                                                            interactionSource = optionInteraction,
+                                                            indication = LocalIndication.current
+                                                        ) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            viewModel.setGestureSensitivity(key)
+                                                        }
+                                                        .testTag("gesture_sensitivity_$key")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = label,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = subtitle,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.width(10.dp))
+                                                        AnimatedVisibility(
+                                                            visible = isSelected,
+                                                            enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+                                                                fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140)) +
+                                                                    scaleIn(initialScale = 0.5f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                                                            },
+                                                            exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+                                                                fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 100)) + scaleOut(targetScale = 0.5f)
+                                                            }
+                                                        ) {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(24.dp)
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Check,
+                                                                        contentDescription = "$label selected",
+                                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                                        modifier = Modifier.size(15.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
                         SettingsCategory.AUDIO -> {
                             LazyColumn(
                                 state = categoryState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -1421,7 +1741,9 @@ fun SettingsScreen(
                         SettingsCategory.SUBTITLES -> {
                             LazyColumn(
                                 state = categoryState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -1601,7 +1923,9 @@ fun SettingsScreen(
                             val isBiometricSupported = remember { viewModel.vaultManager.isBiometricSupported() }
                             LazyColumn(
                                 state = categoryState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -1791,6 +2115,7 @@ fun SettingsScreen(
                                 state = categoryState,
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true)
                                     .testTag("language_about_lazy_column"),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
@@ -2488,6 +2813,88 @@ private fun SettingsSwitchItem(
             checked = checked,
             onCheckedChange = if (enabled) onCheckedChange else null,
             enabled = enabled
+        )
+    }
+}
+
+@Composable
+private fun GestureZonePreviewTile(
+    title: String,
+    action: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = ToWatchGlass.RowShape,
+        color = if (enabled) {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.38f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+            }
+        ),
+        modifier = modifier
+            .heightIn(min = 78.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.55f }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = action,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                lineHeight = 14.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun GestureGuideTagChip(
+    label: String,
+    active: Boolean
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+        },
+        border = ToWatchGlass.optionalCardBorder()
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }

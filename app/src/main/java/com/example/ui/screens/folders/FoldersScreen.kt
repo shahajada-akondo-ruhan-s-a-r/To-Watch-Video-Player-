@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,10 +39,12 @@ import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.FolderSummary
 import com.example.data.repository.MediaRepository
 import com.example.ui.components.*
+import com.example.ui.navigation.Screen
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.CenteredResponsiveWrapper
 import com.example.ui.theme.LocalDockBottomPadding
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.LocalScrollToTopFlow
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
@@ -49,6 +52,7 @@ import com.example.ui.theme.ToWatchEditorialHeader
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.viewmodel.ToWatchViewModel
@@ -66,8 +70,17 @@ fun FoldersScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val folderSummaries by viewModel.folderSummaries.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val revealedKeys = rememberRevealedKeyRegistry()
+    val scrollToTopFlow = LocalScrollToTopFlow.current
+    LaunchedEffect(scrollToTopFlow, reducedMotion) {
+        scrollToTopFlow?.collect { route ->
+            if (route == Screen.Folders.route) {
+                if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
+            }
+        }
+    }
     val isScrolled by remember {
         derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 12 }
     }
@@ -135,6 +148,14 @@ fun FoldersScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.refreshLibrary(force = true)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
                     AnimatedContent(
                         targetState = folderSummaries.isEmpty(),
                         transitionSpec = {
@@ -159,7 +180,9 @@ fun FoldersScreen(
                             LazyVerticalGrid(
                                 state = gridState,
                                 columns = GridCells.Fixed(metrics.folderColumns),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -201,6 +224,7 @@ fun FoldersScreen(
                                 }
                             }
                         }
+                    }
                     }
 
                     ScrollToTopPill(
@@ -425,7 +449,9 @@ fun FolderDetailScreen(
                             LazyVerticalGrid(
                                 state = gridState,
                                 columns = GridCells.Fixed(metrics.listColumns),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
                                     end = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.components.*
+import com.example.ui.navigation.Screen
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.AppWidthClass
 import com.example.ui.theme.CenteredResponsiveWrapper
@@ -44,12 +46,14 @@ import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.LocalScrollToTopFlow
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.viewmodel.ToWatchViewModel
@@ -81,12 +85,22 @@ fun VideosScreen(
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val isGridView by viewModel.isGridView.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val selectedVideoIds by viewModel.selectedVideoIds.collectAsStateWithLifecycle()
     val folderSummaries by viewModel.folderSummaries.collectAsStateWithLifecycle()
 
     val gridState = rememberLazyGridState()
     val listState = rememberLazyGridState()
     val revealedKeys = rememberRevealedKeyRegistry()
+    val scrollToTopFlow = LocalScrollToTopFlow.current
+    LaunchedEffect(scrollToTopFlow, isGridView, reducedMotion) {
+        scrollToTopFlow?.collect { route ->
+            if (route == Screen.Videos.route) {
+                val activeState = if (isGridView) gridState else listState
+                if (reducedMotion) activeState.scrollToItem(0) else activeState.animateScrollToItem(0)
+            }
+        }
+    }
     val isScrolled by remember(isGridView) {
         derivedStateOf {
             val activeState = if (isGridView) gridState else listState
@@ -458,6 +472,7 @@ fun VideosScreen(
                     LazyRow(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .elasticOverscrollContainer(isVertical = false)
                             .padding(vertical = 4.dp)
                             .testTag("videos_category_chips_row"),
                         contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
@@ -545,15 +560,27 @@ fun VideosScreen(
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
+                        PullToRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.refreshLibrary(force = true)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                         AnimatedContent(
                             targetState = displayState,
                             transitionSpec = {
                                 if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                                     MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
                                 } else {
-                                    (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 210)) +
-                                        scaleIn(initialScale = 0.982f, animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion))) togetherWith
-                                        fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 150))
+                                    val dir = if (targetState.third != initialState.third) {
+                                        if (targetState.third) -1 else 1
+                                    } else {
+                                        0
+                                    }
+                                    MotionSpecs.directionalTabEnterTransition(dir, motionStyle, reducedMotion) togetherWith
+                                        MotionSpecs.directionalTabExitTransition(dir, motionStyle, reducedMotion)
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -581,7 +608,9 @@ fun VideosScreen(
                                 LazyVerticalGrid(
                                     state = gridState,
                                     columns = GridCells.Fixed(metrics.gridColumns),
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false),
                                     contentPadding = PaddingValues(
                                         start = metrics.horizontalPadding,
                                         end = metrics.horizontalPadding,
@@ -600,6 +629,13 @@ fun VideosScreen(
                                             video = video,
                                             onClick = { onVideoClick(video) },
                                             onMoreClick = { selectedVideoForAction = video },
+                                            onLongClick = {
+                                                if (!isSelectionMode) {
+                                                    isSelectionMode = true
+                                                    viewModel.clearSelection()
+                                                }
+                                                viewModel.toggleVideoSelection(video.id)
+                                            },
                                             isSelected = selectedVideoIds.contains(video.id),
                                             isSelectionMode = isSelectionMode,
                                             onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
@@ -618,7 +654,9 @@ fun VideosScreen(
                                 LazyVerticalGrid(
                                     state = listState,
                                     columns = GridCells.Fixed(metrics.listColumns),
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false),
                                     contentPadding = PaddingValues(
                                         start = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
                                         end = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
@@ -636,6 +674,13 @@ fun VideosScreen(
                                             video = video,
                                             onClick = { onVideoClick(video) },
                                             onMoreClick = { selectedVideoForAction = video },
+                                            onLongClick = {
+                                                if (!isSelectionMode) {
+                                                    isSelectionMode = true
+                                                    viewModel.clearSelection()
+                                                }
+                                                viewModel.toggleVideoSelection(video.id)
+                                            },
                                             isSelected = selectedVideoIds.contains(video.id),
                                             isSelectionMode = isSelectionMode,
                                             onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
@@ -652,6 +697,7 @@ fun VideosScreen(
                                     }
                                 }
                             }
+                        }
                         }
 
                         ScrollToTopPill(

@@ -20,7 +20,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
@@ -28,15 +30,28 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
+import com.example.player.PlayerGestureMath
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 enum class MotionStyle(
     val key: String,
@@ -309,6 +324,43 @@ object MotionSpecs {
             scaleOut(targetScale = 0.99f, animationSpec = adaptiveTween(style, reducedMotion, 140))
     }
 
+    /**
+     * Directional top-level tab enter transition: slides in horizontally matching
+     * the tab travel direction (+1 = moving right, -1 = moving left) with subtle depth scale.
+     */
+    fun directionalTabEnterTransition(
+        direction: Int,
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): EnterTransition {
+        if (reducedMotion || style == MotionStyle.REDUCED) return reducedEnter
+        if (direction == 0) return tabEnterTransition(style, reducedMotion)
+        val sign = if (direction > 0) 1 else -1
+        return slideInHorizontally(
+            animationSpec = adaptiveOffsetSpring(style, reducedMotion),
+            initialOffsetX = { fullWidth -> sign * (fullWidth * 0.16f).toInt() }
+        ) + fadeIn(animationSpec = adaptiveTween(style, reducedMotion, 210)) +
+            scaleIn(initialScale = 0.972f, animationSpec = adaptiveFloatSpring(style, reducedMotion))
+    }
+
+    /**
+     * Directional top-level tab exit transition: slides opposite to [direction] with subtle depth recede.
+     */
+    fun directionalTabExitTransition(
+        direction: Int,
+        style: MotionStyle,
+        reducedMotion: Boolean
+    ): ExitTransition {
+        if (reducedMotion || style == MotionStyle.REDUCED) return reducedExit
+        if (direction == 0) return tabExitTransition(style, reducedMotion)
+        val sign = if (direction > 0) -1 else 1
+        return slideOutHorizontally(
+            animationSpec = adaptiveOffsetSpring(style, reducedMotion),
+            targetOffsetX = { fullWidth -> sign * (fullWidth * 0.12f).toInt() }
+        ) + fadeOut(animationSpec = adaptiveTween(style, reducedMotion, 160)) +
+            scaleOut(targetScale = 0.968f, animationSpec = adaptiveTween(style, reducedMotion, 160))
+    }
+
     fun playerEnterTransition(style: MotionStyle, reducedMotion: Boolean): EnterTransition {
         if (reducedMotion || style == MotionStyle.REDUCED) return reducedEnter
         return slideInVertically(
@@ -449,6 +501,159 @@ fun Modifier.scrollRevealItem(
         scaleX = s
         scaleY = s
     }
+}
+
+/**
+ * Signal emitted when the user taps an already-active tab in the bottom dock or rail
+ * so that screen smoothly scrolls back to top.
+ */
+val LocalScrollToTopFlow = staticCompositionLocalOf<SharedFlow<String>?> { null }
+
+/**
+ * Single-pass GPU-only horizontal reveal for carousel items (Left/Right LazyRow cards).
+ */
+fun Modifier.horizontalRevealItem(
+    key: Any,
+    index: Int = 0,
+    registry: MutableSet<Any>? = null,
+    slideDistanceDp: Dp = 18.dp
+): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val alreadyRevealed = registry?.contains(key) == true
+    if (reducedMotion || motionStyle == MotionStyle.REDUCED || alreadyRevealed) {
+        return@composed this
+    }
+    val progress = androidx.compose.runtime.remember(key) {
+        androidx.compose.animation.core.Animatable(0f)
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val effectiveSlideDp = if (motionStyle == MotionStyle.SNAPPY) slideDistanceDp * 0.65f else slideDistanceDp
+    val slidePx = with(density) { effectiveSlideDp.toPx() }
+    androidx.compose.runtime.LaunchedEffect(key, motionStyle) {
+        if (registry?.contains(key) == true) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val perItemMs = if (motionStyle == MotionStyle.SNAPPY) 10L else 20L
+        val staggerMs = (index.coerceIn(0, 5) * perItemMs)
+        if (staggerMs > 0L) {
+            kotlinx.coroutines.delay(staggerMs)
+        }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = MotionSpecs.adaptiveRevealSpring(motionStyle, reducedMotion = false)
+        )
+        registry?.add(key)
+    }
+    graphicsLayer {
+        val p = progress.value
+        val inv = (1f - p).coerceAtLeast(0f)
+        alpha = (0.30f + 0.70f * p).coerceIn(0f, 1f)
+        translationX = inv * slidePx
+        val s = 0.965f + 0.035f * p
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/**
+ * 4-way GPU-only elastic overscroll rubber-band modifier (Up, Down, Left, Right).
+ * Captures unconsumed nested scroll edge deltas and rebounds smoothly with spring physics.
+ * Set [allowStartOverscroll] = false when wrapping a vertical [PullToRefreshBox] so top pulls
+ * drive the pull-to-refresh indicator cleanly while bottom overscroll still stretches elastically.
+ */
+fun Modifier.elasticOverscrollContainer(
+    isVertical: Boolean = true,
+    maxStretchDp: Dp = 26.dp,
+    allowStartOverscroll: Boolean = true
+): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
+        return@composed this
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val maxStretchPx = with(density) { maxStretchDp.toPx() }
+    val scope = rememberCoroutineScope()
+    val stretchAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    var rawAccumulated by remember { mutableFloatStateOf(0f) }
+
+    val connection = remember(isVertical, maxStretchPx, allowStartOverscroll, motionStyle) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val delta = if (isVertical) available.y else available.x
+                if (abs(rawAccumulated) > 0.5f && ((rawAccumulated > 0f && delta < 0f) || (rawAccumulated < 0f && delta > 0f))) {
+                    val prev = rawAccumulated
+                    val next = if (prev > 0f) (prev + delta).coerceAtLeast(0f) else (prev + delta).coerceAtMost(0f)
+                    val consumedAxis = next - prev
+                    rawAccumulated = next
+                    val eased = PlayerGestureMath.computeOverscrollStretch(next, maxStretchPx)
+                    scope.launch { stretchAnim.snapTo(eased) }
+                    return if (isVertical) Offset(0f, -consumedAxis) else Offset(-consumedAxis, 0f)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val delta = if (isVertical) available.y else available.x
+                if (abs(delta) < 0.1f) return Offset.Zero
+                if (!allowStartOverscroll && delta > 0f && rawAccumulated <= 0f) {
+                    return Offset.Zero
+                }
+                rawAccumulated = (rawAccumulated + delta * 0.55f).coerceIn(-maxStretchPx * 2.5f, maxStretchPx * 2.5f)
+                val eased = PlayerGestureMath.computeOverscrollStretch(rawAccumulated, maxStretchPx)
+                scope.launch { stretchAnim.snapTo(eased) }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (abs(stretchAnim.value) > 0.5f) {
+                    rawAccumulated = 0f
+                    stretchAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion = false)
+                    )
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (abs(stretchAnim.value) > 0.5f || abs(rawAccumulated) > 0.5f) {
+                    rawAccumulated = 0f
+                    stretchAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion = false)
+                    )
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    this
+        .nestedScroll(connection)
+        .graphicsLayer {
+            val offset = stretchAnim.value
+            if (abs(offset) > 0.1f) {
+                val stretchRatio = (abs(offset) / maxStretchPx).coerceIn(0f, 1f)
+                if (isVertical) {
+                    translationY = offset
+                    scaleY = 1f + stretchRatio * 0.016f
+                    scaleX = 1f - stretchRatio * 0.006f
+                } else {
+                    translationX = offset
+                    scaleX = 1f + stretchRatio * 0.016f
+                    scaleY = 1f - stretchRatio * 0.006f
+                }
+            }
+        }
 }
 
 /**

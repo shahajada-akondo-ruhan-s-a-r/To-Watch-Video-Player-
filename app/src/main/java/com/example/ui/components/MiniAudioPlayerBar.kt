@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,6 +19,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -28,12 +31,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +61,8 @@ import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun MiniAudioPlayerBar(
@@ -70,6 +81,11 @@ fun MiniAudioPlayerBar(
     val motionStyle = LocalMotionStyle.current
     val isDark = LocalIsDarkTheme.current
     val isAmoled = LocalIsAmoledTheme.current
+    val density = LocalDensity.current
+    val viewConfig = LocalViewConfiguration.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
     val barInteraction = remember { MutableInteractionSource() }
     val prevInteraction = remember { MutableInteractionSource() }
     val playInteraction = remember { MutableInteractionSource() }
@@ -81,11 +97,87 @@ fun MiniAudioPlayerBar(
         isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.surface
     }
+    val expandThresholdPx = with(density) { 36.dp.toPx() }
+    val trackSwipeThresholdPx = with(density) { 52.dp.toPx() }
+    val maxDragPx = with(density) { 78.dp.toPx() }
+    val touchSlop = viewConfig.touchSlop
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .graphicsLayer {
+                translationX = offsetX.value
+                translationY = offsetY.value
+                val downProgress = (offsetY.value / maxDragPx).coerceIn(0f, 1f)
+                alpha = 1f - (downProgress * 0.28f)
+                val dismissScale = 1f - (downProgress * 0.04f)
+                scaleX = dismissScale
+                scaleY = dismissScale
+            }
+            .pointerInput(playerState.hasNext, playerState.hasPrevious, reducedMotion, motionStyle) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startPos = down.position
+                    var axisLocked = 0 // 0 = none, 1 = horizontal, 2 = vertical
+                    var dragX = 0f
+                    var dragY = 0f
+                    do {
+                        val event = awaitPointerEvent()
+                        val active = event.changes.firstOrNull { it.pressed } ?: break
+                        val delta = active.positionChange()
+                        val fromStart = active.position - startPos
+                        if (axisLocked == 0) {
+                            val absX = abs(fromStart.x)
+                            val absY = abs(fromStart.y)
+                            if (absX > touchSlop || absY > touchSlop) {
+                                axisLocked = if (absX > absY) 1 else 2
+                            }
+                        }
+                        if (axisLocked == 1) {
+                            dragX += delta.x
+                            val dampedX = (dragX * 0.65f).coerceIn(-maxDragPx, maxDragPx)
+                            scope.launch { offsetX.snapTo(dampedX) }
+                            active.consume()
+                        } else if (axisLocked == 2) {
+                            dragY += delta.y
+                            val dampedY = (dragY * 0.72f).coerceIn(-maxDragPx, maxDragPx)
+                            scope.launch { offsetY.snapTo(dampedY) }
+                            active.consume()
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    if (axisLocked == 2) {
+                        when {
+                            dragY < -expandThresholdPx -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenPlayer()
+                            }
+                            dragY > expandThresholdPx -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCloseClick()
+                            }
+                        }
+                        scope.launch {
+                            offsetY.animateTo(0f, MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                        }
+                    } else if (axisLocked == 1) {
+                        when {
+                            dragX < -trackSwipeThresholdPx && playerState.hasNext -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNextClick()
+                            }
+                            dragX > trackSwipeThresholdPx && playerState.hasPrevious -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPreviousClick()
+                            }
+                        }
+                        scope.launch {
+                            offsetX.animateTo(0f, MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))
+                        }
+                    }
+                }
+            }
             .applePressScale(barInteraction, pressedScale = 0.985f)
             .clip(ToWatchGlass.CardShape)
             .clickable(

@@ -52,6 +52,7 @@ import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.viewmodel.ToWatchViewModel
 import kotlinx.coroutines.launch
 
@@ -272,7 +273,9 @@ fun DuplicatesScreen(
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(cols),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .elasticOverscrollContainer(isVertical = true),
                         contentPadding = PaddingValues(
                             start = metrics.horizontalPadding,
                             end = metrics.horizontalPadding,
@@ -837,7 +840,9 @@ fun StorageAnalyzerScreen(
                 LazyVerticalGrid(
                     state = storageGridState,
                     columns = GridCells.Fixed(cols),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .elasticOverscrollContainer(isVertical = true),
                     contentPadding = PaddingValues(
                         start = metrics.horizontalPadding,
                         end = metrics.horizontalPadding,

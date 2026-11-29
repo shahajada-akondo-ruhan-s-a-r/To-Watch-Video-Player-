@@ -329,6 +329,34 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { preferencesManager.setMotionStyle(style) }
     }
 
+    fun setGesturesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setGesturesEnabled(enabled) }
+    }
+
+    fun setBrightnessGestureEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setBrightnessGestureEnabled(enabled) }
+    }
+
+    fun setVolumeGestureEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setVolumeGestureEnabled(enabled) }
+    }
+
+    fun setSeekGestureEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setSeekGestureEnabled(enabled) }
+    }
+
+    fun setPinchZoomEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setPinchZoomEnabled(enabled) }
+    }
+
+    fun setSwipeDismissEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setSwipeDismissEnabled(enabled) }
+    }
+
+    fun setGestureSensitivity(sensitivity: String) {
+        viewModelScope.launch { preferencesManager.setGestureSensitivity(sensitivity) }
+    }
+
     fun resetSettingsToDefaults() {
         viewModelScope.launch { preferencesManager.resetNonSecuritySettings() }
     }

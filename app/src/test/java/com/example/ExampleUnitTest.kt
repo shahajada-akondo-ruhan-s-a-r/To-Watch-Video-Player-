@@ -993,4 +993,30 @@ class ExampleUnitTest {
         val midSquash = com.example.ui.theme.MotionSpecs.computeDockPillSquashY(0.5f, 1)
         assertTrue(midSquash in 0.90f..0.99f)
     }
+
+    @Test
+    fun `test PlayerGestureMath sensitivity scaling horizontal boost stepping tab travel direction and overscroll stretch`() {
+        assertEquals(0.72f, com.example.player.PlayerGestureMath.resolveGestureSensitivityMultiplier("low"), 0.001f)
+        assertEquals(1.0f, com.example.player.PlayerGestureMath.resolveGestureSensitivityMultiplier("balanced"), 0.001f)
+        assertEquals(1.40f, com.example.player.PlayerGestureMath.resolveGestureSensitivityMultiplier("high"), 0.001f)
+        assertEquals(1.0f, com.example.player.PlayerGestureMath.resolveGestureSensitivityMultiplier(null), 0.001f)
+
+        assertEquals(2.0f, com.example.player.PlayerGestureMath.computeHorizontalSpeedStep(2.0f, 0f, 90f), 0.001f)
+        assertEquals(2.5f, com.example.player.PlayerGestureMath.computeHorizontalSpeedStep(2.0f, 95f, 90f), 0.001f)
+        assertEquals(3.5f, com.example.player.PlayerGestureMath.computeHorizontalSpeedStep(2.0f, 800f, 90f), 0.001f)
+        assertEquals(1.5f, com.example.player.PlayerGestureMath.computeHorizontalSpeedStep(2.0f, -95f, 90f), 0.001f)
+        assertEquals(1.25f, com.example.player.PlayerGestureMath.computeHorizontalSpeedStep(2.0f, -800f, 90f), 0.001f)
+
+        val tabs = listOf("home", "videos", "folders", "library")
+        assertEquals(1, com.example.player.PlayerGestureMath.resolveTopTabTravelDirection("home", "folders", tabs))
+        assertEquals(-1, com.example.player.PlayerGestureMath.resolveTopTabTravelDirection("library", "videos", tabs))
+        assertEquals(0, com.example.player.PlayerGestureMath.resolveTopTabTravelDirection("home", "home", tabs))
+        assertEquals(0, com.example.player.PlayerGestureMath.resolveTopTabTravelDirection("home", "settings", tabs))
+
+        assertEquals(0f, com.example.player.PlayerGestureMath.computeOverscrollStretch(0f, 40f), 0.001f)
+        val positiveStretch = com.example.player.PlayerGestureMath.computeOverscrollStretch(120f, 40f)
+        val negativeStretch = com.example.player.PlayerGestureMath.computeOverscrollStretch(-120f, 40f)
+        assertTrue(positiveStretch in 35f..40f)
+        assertTrue(negativeStretch in -40f..-35f)
+    }
 }

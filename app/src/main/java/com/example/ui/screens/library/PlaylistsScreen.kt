@@ -50,6 +50,7 @@ import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.ToWatchTonalIconBadge
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.viewmodel.ToWatchViewModel
@@ -158,7 +159,9 @@ fun PlaylistsScreen(
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(metrics.folderColumns),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .elasticOverscrollContainer(isVertical = true),
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,
@@ -467,7 +470,9 @@ fun PlaylistDetailScreen(
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(cols),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .elasticOverscrollContainer(isVertical = true),
                             contentPadding = PaddingValues(
                                 start = if (cols > 1) metrics.horizontalPadding else 0.dp,
                                 end = if (cols > 1) metrics.horizontalPadding else 0.dp,

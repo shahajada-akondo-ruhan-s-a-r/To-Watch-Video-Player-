@@ -65,6 +65,7 @@ import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchExpressiveBackButton
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.utils.findActivity
@@ -566,7 +567,9 @@ fun PrivateVaultScreen(
                         LazyVerticalGrid(
                             state = vaultGridState,
                             columns = GridCells.Fixed(cols),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .elasticOverscrollContainer(isVertical = true),
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,

@@ -1,10 +1,15 @@
 package com.example.ui.screens.library
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,7 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,21 +52,27 @@ import com.example.ui.components.MinimalEmptyState
 import com.example.ui.components.VideoDisplayConfig
 import com.example.ui.components.VideoListRow
 import com.example.ui.components.VideoOptionsBottomSheet
+import com.example.ui.navigation.Screen
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.CenteredResponsiveWrapper
 import com.example.ui.theme.LocalDockBottomPadding
+import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.LocalScrollToTopFlow
 import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ScrollToTopPill
 import com.example.ui.theme.ToWatchCompactTopBar
 import com.example.ui.theme.ToWatchEditorialHeader
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.ToWatchTonalIconBadge
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
 import com.example.viewmodel.ToWatchViewModel
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +90,9 @@ fun LibraryScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
+    val motionStyle = LocalMotionStyle.current
+    val density = LocalDensity.current
+    val viewConfig = LocalViewConfiguration.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
@@ -90,6 +108,14 @@ fun LibraryScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val revealedKeys = rememberRevealedKeyRegistry()
+    val scrollToTopFlow = LocalScrollToTopFlow.current
+    LaunchedEffect(scrollToTopFlow, reducedMotion) {
+        scrollToTopFlow?.collect { route ->
+            if (route == Screen.Library.route) {
+                if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
+            }
+        }
+    }
     val isScrolled by remember {
         derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 12 }
     }
@@ -166,13 +192,63 @@ fun LibraryScreen(
             ) {
                 val cols = metrics.listColumns
                 val currentList = if (selectedTab == 0) favorites else watchLater
+                val tabSwipeNudge = remember { Animatable(0f) }
+                val swipeThresholdPx = with(density) { 52.dp.toPx() }
+                val maxNudgePx = with(density) { 18.dp.toPx() }
+                val touchSlop = viewConfig.touchSlop
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(selectedTab, reducedMotion, motionStyle) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val startPos = down.position
+                                var totalDx = 0f
+                                var isHorizontalSwipe = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val active = event.changes.firstOrNull { it.pressed } ?: break
+                                    val delta = active.positionChange()
+                                    val fromStart = active.position - startPos
+                                    if (!isHorizontalSwipe && abs(fromStart.x) > touchSlop && abs(fromStart.x) > abs(fromStart.y) * 1.35f) {
+                                        isHorizontalSwipe = true
+                                    }
+                                    if (isHorizontalSwipe) {
+                                        totalDx += delta.x
+                                        if (!reducedMotion && motionStyle != MotionStyle.REDUCED) {
+                                            val damped = (totalDx * 0.20f).coerceIn(-maxNudgePx, maxNudgePx)
+                                            scope.launch { tabSwipeNudge.snapTo(damped) }
+                                        }
+                                        active.consume()
+                                    }
+                                } while (event.changes.any { it.pressed })
+
+                                if (isHorizontalSwipe) {
+                                    if (totalDx < -swipeThresholdPx && selectedTab == 0) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setLibrarySelectedTab(1)
+                                    } else if (totalDx > swipeThresholdPx && selectedTab == 1) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setLibrarySelectedTab(0)
+                                    }
+                                    scope.launch {
+                                        tabSwipeNudge.animateTo(
+                                            0f,
+                                            MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                ) {
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(cols),
                     modifier = Modifier
                         .fillMaxSize()
+                        .elasticOverscrollContainer(isVertical = true)
+                        .graphicsLayer { translationX = tabSwipeNudge.value }
                         .testTag("library_lazy_grid"),
                     contentPadding = PaddingValues(
                         start = if (cols > 1) metrics.horizontalPadding else 0.dp,
@@ -441,20 +517,30 @@ fun LibraryScreen(
 
                     if (currentList.isEmpty()) {
                         item(
-                            key = "library_empty_state_$selectedTab",
+                            key = "library_empty_state",
                             contentType = "empty_state",
                             span = { GridItemSpan(cols) }
                         ) {
-                            MinimalEmptyState(
-                                icon = if (selectedTab == 0) Icons.Outlined.FavoriteBorder else Icons.Outlined.BookmarkBorder,
-                                title = if (selectedTab == 0) "No Favorites Yet" else "Watch Later Is Empty",
-                                subtitle = if (selectedTab == 0) {
-                                    "Tap the heart icon on any video to keep your favorites handy."
-                                } else {
-                                    "Save videos from the options menu to watch them later."
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    val dir = if (targetState > initialState) 1 else -1
+                                    MotionSpecs.directionalTabEnterTransition(dir, motionStyle, reducedMotion) togetherWith
+                                        MotionSpecs.directionalTabExitTransition(dir, motionStyle, reducedMotion)
                                 },
-                                modifier = Modifier.padding(vertical = 14.dp)
-                            )
+                                label = "library_empty_tab_slide"
+                            ) { tab ->
+                                MinimalEmptyState(
+                                    icon = if (tab == 0) Icons.Outlined.FavoriteBorder else Icons.Outlined.BookmarkBorder,
+                                    title = if (tab == 0) "No Favorites Yet" else "Watch Later Is Empty",
+                                    subtitle = if (tab == 0) {
+                                        "Tap the heart icon on any video to keep your favorites handy."
+                                    } else {
+                                        "Save videos from the options menu to watch them later."
+                                    },
+                                    modifier = Modifier.padding(vertical = 14.dp)
+                                )
+                            }
                         }
                     } else {
                         itemsIndexed(

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.database.ToWatchDatabase
@@ -74,6 +76,13 @@ class MotionAndAnimationsRobolectricTest {
             prefs.setAccentColor("purple")
             prefs.setUseDynamicColor(false)
             prefs.setMotionStyle("fluid")
+            prefs.setGesturesEnabled(true)
+            prefs.setBrightnessGestureEnabled(true)
+            prefs.setVolumeGestureEnabled(true)
+            prefs.setSeekGestureEnabled(true)
+            prefs.setPinchZoomEnabled(true)
+            prefs.setSwipeDismissEnabled(true)
+            prefs.setGestureSensitivity("balanced")
             prefs.setGridView(true)
             prefs.setPrivateVaultPin("")
         }
@@ -426,6 +435,111 @@ class MotionAndAnimationsRobolectricTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 runBlocking { prefs.preferencesFlow.first().motionStyle == "snappy" }
             }
+        }
+    }
+
+    @Test
+    fun `Gesture Studio persists granular gesture switches and sensitivity selector`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = PreferencesManager(app)
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("top_settings_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_lazy_column")
+                .performScrollToNode(hasTestTag("settings_cat_gestures"))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_cat_gestures").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("settings_gesture_guide_card").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("settings_gestures_column")
+                .performScrollToNode(hasTestTag("settings_gesture_pinch_switch"))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_gesture_pinch_switch").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                runBlocking { !prefs.preferencesFlow.first().pinchZoomEnabled }
+            }
+
+            composeRule.onNodeWithTag("settings_gestures_column")
+                .performScrollToNode(hasTestTag("gesture_sensitivity_high"))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("gesture_sensitivity_high").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                runBlocking { prefs.preferencesFlow.first().gestureSensitivity == "high" }
+            }
+        }
+    }
+
+    @Test
+    fun `Long pressing a video card in VideosScreen enters multi-select mode`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        runBlocking {
+            PreferencesManager(app).setGridView(true)
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+            Thread.sleep(150L)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            runBlocking {
+                val db = ToWatchDatabase.getInstance(app)
+                val sample = VideoEntity(
+                    id = "longpress_vid_1",
+                    uri = "content://media/external/video/media/9911",
+                    title = "Long Press Select Clip",
+                    filename = "longpress_clip.mp4",
+                    folderPath = "/storage/emulated/0/Movies",
+                    folderName = "Movies",
+                    fileSize = 32_000_000L,
+                    duration = 28_000L,
+                    width = 1920,
+                    height = 1080,
+                    resolution = "1080p",
+                    format = "MP4",
+                    mimeType = "video/mp4",
+                    dateAdded = 1700001600L,
+                    playbackPosition = 0L,
+                    category = "Movies"
+                )
+                insertedIds.add(sample.id)
+                db.videoDao().insertVideos(listOf(sample))
+            }
+
+            Thread.sleep(100L)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("nav_item_videos").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.onAllNodesWithTag("video_grid_card_longpress_vid_1").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithTag("video_grid_card_longpress_vid_1")
+                .performTouchInput { longClick() }
+            composeRule.waitForIdle()
+
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                Thread.sleep(25L)
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.onAllNodesWithText("1 Selected").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("1 Selected").assertIsDisplayed()
         }
     }
 }
