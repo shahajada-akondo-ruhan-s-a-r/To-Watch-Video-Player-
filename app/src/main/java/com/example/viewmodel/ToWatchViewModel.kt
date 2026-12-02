@@ -3,6 +3,8 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.IntentSender
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -11,10 +13,13 @@ import com.example.data.datastore.PlayerPreferences
 import com.example.data.datastore.PreferencesManager
 import com.example.data.repository.*
 import com.example.player.ToWatchPlayerManager
+import com.example.security.RestoreStatus
 import com.example.security.SecureVaultManager
 import com.example.share.*
+import com.example.utils.ApkUpdateInstaller
 import com.example.utils.AppUpdateChecker
 import com.example.utils.AppUpdateState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -47,6 +52,9 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         playerManager.onVideoPlaybackStarted = { videoId ->
             clearContinueWatchingSuppression(videoId)
         }
+        playerManager.onPrepareVaultVideo = { video ->
+            prepareVaultVideoForPlayback(video)
+        }
     }
 
     data class PendingMediaConsentRequest(
@@ -62,12 +70,79 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         _pendingMediaConsent.value = null
     }
 
+    data class VaultOperationUiState(
+        val title: String,
+        val subtitle: String,
+        val progress: Float,
+        val currentIndex: Int = 1,
+        val totalCount: Int = 1,
+        val isCancellable: Boolean = true,
+        val isRestore: Boolean = true
+    )
+
     private val _vaultOperationProgress = MutableStateFlow<Float?>(null)
     val vaultOperationProgress: StateFlow<Float?> = _vaultOperationProgress.asStateFlow()
+
+    private val _vaultOperationLabel = MutableStateFlow<String?>(null)
+    val vaultOperationLabel: StateFlow<String?> = _vaultOperationLabel.asStateFlow()
+
+    private val _vaultOperationState = MutableStateFlow<VaultOperationUiState?>(null)
+    val vaultOperationState: StateFlow<VaultOperationUiState?> = _vaultOperationState.asStateFlow()
+
+    private val _vaultNoticeMessage = MutableStateFlow<String?>(null)
+    val vaultNoticeMessage: StateFlow<String?> = _vaultNoticeMessage.asStateFlow()
+
+    private var activeVaultOperationJob: Job? = null
+
+    fun consumeVaultNotice() {
+        _vaultNoticeMessage.value = null
+    }
+
+    fun cancelVaultOperation() {
+        val job = activeVaultOperationJob ?: return
+        job.cancel()
+        activeVaultOperationJob = null
+        clearVaultProgressState()
+    }
+
+    private fun updateVaultProgressState(state: VaultOperationUiState) {
+        _vaultOperationState.value = state
+        _vaultOperationProgress.value = state.progress
+        _vaultOperationLabel.value = "${state.title}: ${state.subtitle}"
+    }
+
+    private fun clearVaultProgressState() {
+        _vaultOperationState.value = null
+        _vaultOperationProgress.value = null
+        _vaultOperationLabel.value = null
+    }
+
+    @Volatile
+    private var suppressVaultAutoLockUntilMs: Long = 0L
+
+    fun suppressVaultAutoLockForExternalFlow(durationMs: Long = 120_000L) {
+        suppressVaultAutoLockUntilMs = System.currentTimeMillis() + durationMs
+    }
+
+    fun clearVaultAutoLockSuppression() {
+        suppressVaultAutoLockUntilMs = 0L
+    }
+
+    fun shouldLockVaultOnStop(isInPipMode: Boolean, isCurrentVideoPrivate: Boolean): Boolean {
+        if (System.currentTimeMillis() < suppressVaultAutoLockUntilMs) {
+            return false
+        }
+        return !isInPipMode || isCurrentVideoPrivate
+    }
 
     private val _inactivityRemainingSeconds = MutableStateFlow(60)
     val inactivityRemainingSeconds: StateFlow<Int> = _inactivityRemainingSeconds.asStateFlow()
     private var inactivityTimerJob: Job? = null
+
+    private var failedPinAttempts = 0
+    private val _pinLockoutRemainingSeconds = MutableStateFlow(0)
+    val pinLockoutRemainingSeconds: StateFlow<Int> = _pinLockoutRemainingSeconds.asStateFlow()
+    private var pinLockoutJob: Job? = null
 
     val shareSessionState: StateFlow<TransferSessionState> = shareManager.sessionState
     val discoveredSharePeers: StateFlow<List<ShareDevicePeer>> = shareManager.discoveredPeers
@@ -78,6 +153,11 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
 
     private val _shareSelectedVideoIds = MutableStateFlow<Set<String>>(emptySet())
     val shareSelectedVideoIds: StateFlow<Set<String>> = _shareSelectedVideoIds.asStateFlow()
+
+    val isPreferencesLoaded: StateFlow<Boolean> = preferencesManager.preferencesFlow
+        .map { true }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val preferences: StateFlow<PlayerPreferences> = preferencesManager.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerPreferences())
@@ -120,7 +200,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     val librarySelectedTab: StateFlow<Int> = _librarySelectedTab.asStateFlow()
 
     fun setLibrarySelectedTab(tab: Int) {
-        _librarySelectedTab.value = tab.coerceIn(0, 1)
+        _librarySelectedTab.value = tab.coerceIn(0, 2)
     }
 
     // Base flows from repository
@@ -140,7 +220,22 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     val watchLater: StateFlow<List<VideoEntity>> = repository.watchLaterVideos
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val groupedWatchHistory: StateFlow<List<HistoryDayGroup>> = repository.getGroupedWatchHistory()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val watchHistoryCount: StateFlow<Int> = groupedWatchHistory
+        .map { groups -> groups.sumOf { it.items.size } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    private val _selectedVaultVideoIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedVaultVideoIds: StateFlow<Set<String>> = _selectedVaultVideoIds.asStateFlow()
+
     val hiddenVideos: StateFlow<List<VideoEntity>> = repository.hiddenVideos
+        .onEach { items ->
+            val validIds = items.map { it.id }.toSet()
+            _selectedVaultVideoIds.update { current -> current.intersect(validIds) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folderSummaries: StateFlow<List<FolderSummary>> = repository.getFolderSummaries()
@@ -162,7 +257,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val recommendations: StateFlow<List<VideoEntity>> = repository.getSmartRecommendations()
+    val recommendations: StateFlow<List<SmartRecommendation>> = repository.getSmartRecommendations()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playlists: StateFlow<List<com.example.data.database.entities.PlaylistEntity>> = repository.allPlaylists
@@ -391,15 +486,27 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleHideVideo(video: VideoEntity) {
-        if (video.isHidden) {
-            restoreVideoFromVault(video)
-        } else {
-            moveVideoToVault(video)
+    fun removeHistoryItem(videoId: String) {
+        viewModelScope.launch {
+            repository.removeHistoryItem(videoId)
         }
     }
 
-    fun deleteVideo(video: VideoEntity) {
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            repository.clearHistory()
+        }
+    }
+
+    fun toggleHideVideo(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
+        if (video.isHidden) {
+            restoreVideoFromVault(video, onComplete)
+        } else {
+            moveVideoToVault(video, onComplete)
+        }
+    }
+
+    fun deleteVideo(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val result = repository.deleteVideosWithConsent(listOf(video))
             if (result.pendingIntentSender != null && result.pendingVideos.isNotEmpty()) {
@@ -408,9 +515,15 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                     onApproved = {
                         viewModelScope.launch {
                             result.pendingVideos.forEach { repository.finalizeVideoRecordDeletion(it) }
+                            onComplete(true)
                         }
+                    },
+                    onDenied = {
+                        onComplete(false)
                     }
                 )
+            } else {
+                onComplete(result.deletedImmediatelyIds.isNotEmpty())
             }
         }
     }
@@ -533,10 +646,34 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleVaultVideoSelection(videoId: String) {
+        _selectedVaultVideoIds.update { current ->
+            if (current.contains(videoId)) current - videoId else current + videoId
+        }
+    }
+
+    fun selectAllVaultVideos(videos: List<VideoEntity>) {
+        _selectedVaultVideoIds.value = videos.map { it.id }.toSet()
+    }
+
+    fun clearVaultSelection() {
+        _selectedVaultVideoIds.value = emptySet()
+    }
+
+    fun setPrivateVaultAutoLockSeconds(seconds: Int) {
+        viewModelScope.launch {
+            preferencesManager.setPrivateVaultAutoLockSeconds(seconds)
+            if (_isPrivateVaultUnlocked.value) {
+                resetInactivityTimer()
+            }
+        }
+    }
+
     fun resetInactivityTimer() {
         inactivityTimerJob?.cancel()
+        val timeoutSeconds = preferences.value.privateVaultAutoLockSeconds.coerceIn(30, 300)
         if (_isPrivateVaultUnlocked.value) {
-            _inactivityRemainingSeconds.value = 60
+            _inactivityRemainingSeconds.value = timeoutSeconds
             inactivityTimerJob = viewModelScope.launch {
                 while (_inactivityRemainingSeconds.value > 0) {
                     delay(1000L)
@@ -544,17 +681,32 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                 }
                 lockPrivateVault()
             }
+        } else {
+            _inactivityRemainingSeconds.value = timeoutSeconds
+        }
+    }
+
+    private fun startPinLockoutCountdown() {
+        pinLockoutJob?.cancel()
+        _pinLockoutRemainingSeconds.value = 30
+        pinLockoutJob = viewModelScope.launch {
+            while (_pinLockoutRemainingSeconds.value > 0) {
+                delay(1000L)
+                _pinLockoutRemainingSeconds.value -= 1
+            }
         }
     }
 
     fun unlockPrivateVault(pin: String): Boolean {
+        if (!isPreferencesLoaded.value) return false
+        if (_pinLockoutRemainingSeconds.value > 0) return false
+        if (pin.length != 4 || !pin.all { it.isDigit() }) return false
+
         val savedPin = preferences.value.privateVaultPin
         val savedSalt = preferences.value.privateVaultSalt
+        if (savedPin.isEmpty()) return false
 
-        val verified = if (savedPin.isEmpty()) {
-            viewModelScope.launch { vaultManager.savePin(pin) }
-            true
-        } else if (savedSalt.isEmpty()) {
+        val verified = if (savedSalt.isEmpty()) {
             if (savedPin == pin) {
                 viewModelScope.launch { vaultManager.savePin(pin) }
                 true
@@ -566,48 +718,428 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (verified) {
+            failedPinAttempts = 0
+            pinLockoutJob?.cancel()
+            _pinLockoutRemainingSeconds.value = 0
+            vaultManager.setSessionUnlocked(true)
             _isPrivateVaultUnlocked.value = true
             resetInactivityTimer()
+        } else {
+            failedPinAttempts += 1
+            if (failedPinAttempts >= 5) {
+                failedPinAttempts = 0
+                startPinLockoutCountdown()
+            }
         }
         return verified
     }
 
+    fun setupPrivateVaultPin(pin: String, unlockAfterSave: Boolean = true, onComplete: () -> Unit = {}) {
+        if (pin.length != 4 || !pin.all { it.isDigit() }) return
+        viewModelScope.launch {
+            vaultManager.savePin(pin)
+            failedPinAttempts = 0
+            pinLockoutJob?.cancel()
+            _pinLockoutRemainingSeconds.value = 0
+            if (unlockAfterSave) {
+                vaultManager.setSessionUnlocked(true)
+                _isPrivateVaultUnlocked.value = true
+                resetInactivityTimer()
+            }
+            onComplete()
+        }
+    }
+
+    fun changePrivateVaultPin(currentPin: String, newPin: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val changed = vaultManager.changePin(currentPin, newPin)
+            onResult(changed)
+        }
+    }
+
     fun unlockPrivateVaultWithBiometrics() {
+        if (!isPreferencesLoaded.value) return
+        val prefs = preferences.value
+        if (!prefs.privateVaultBiometric || prefs.privateVaultPin.isEmpty()) return
+        failedPinAttempts = 0
+        pinLockoutJob?.cancel()
+        _pinLockoutRemainingSeconds.value = 0
+        vaultManager.setSessionUnlocked(true)
         _isPrivateVaultUnlocked.value = true
         resetInactivityTimer()
     }
 
     fun lockPrivateVault() {
+        vaultManager.setSessionUnlocked(false)
         _isPrivateVaultUnlocked.value = false
+        _selectedVaultVideoIds.value = emptySet()
         inactivityTimerJob?.cancel()
-        _inactivityRemainingSeconds.value = 60
+        _inactivityRemainingSeconds.value = preferences.value.privateVaultAutoLockSeconds.coerceIn(30, 300)
+        playerManager.stopAndClearHiddenPlayback()
         vaultManager.clearPlaybackCache()
     }
 
     fun moveVideoToVault(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            _vaultOperationProgress.value = 0.05f
-            val result = vaultManager.moveVideoToVault(video) { progress ->
-                _vaultOperationProgress.value = progress
+        if (activeVaultOperationJob?.isActive == true) {
+            _vaultNoticeMessage.value = "Another vault operation is already in progress"
+            onComplete(false)
+            return
+        }
+        activeVaultOperationJob = viewModelScope.launch {
+            updateVaultProgressState(
+                VaultOperationUiState(
+                    title = "Encrypting to Vault",
+                    subtitle = video.title,
+                    progress = 0.05f,
+                    isCancellable = true,
+                    isRestore = false
+                )
+            )
+            val result = try {
+                vaultManager.moveVideoToVault(video) { progress ->
+                    updateVaultProgressState(
+                        VaultOperationUiState(
+                            title = "Encrypting to Vault",
+                            subtitle = video.title,
+                            progress = progress,
+                            isCancellable = true,
+                            isRestore = false
+                        )
+                    )
+                }
+            } catch (_: CancellationException) {
+                _vaultNoticeMessage.value = "Encryption cancelled"
+                onComplete(false)
+                return@launch
+            } finally {
+                clearVaultProgressState()
+                activeVaultOperationJob = null
             }
-            _vaultOperationProgress.value = null
             if (result.success && result.pendingDeleteIntentSender != null) {
                 _pendingMediaConsent.value = PendingMediaConsentRequest(
-                    intentSender = result.pendingDeleteIntentSender
+                    intentSender = result.pendingDeleteIntentSender,
+                    onApproved = {
+                        viewModelScope.launch {
+                            repository.finalizeVideoRecordDeletion(video)
+                            onComplete(true)
+                        }
+                    },
+                    onDenied = {
+                        viewModelScope.launch {
+                            result.vaultVideo?.let { vaultManager.deleteVaultVideo(it) }
+                            onComplete(false)
+                        }
+                    }
                 )
+            } else {
+                onComplete(result.success)
             }
-            onComplete(result.success)
+        }
+    }
+
+    fun moveVideosToVault(videos: List<VideoEntity>, onComplete: (movedCount: Int, pendingConsentCount: Int) -> Unit = { _, _ -> }) {
+        if (videos.isEmpty()) {
+            onComplete(0, 0)
+            return
+        }
+        if (activeVaultOperationJob?.isActive == true) {
+            _vaultNoticeMessage.value = "Another vault operation is already in progress"
+            onComplete(0, 0)
+            return
+        }
+        activeVaultOperationJob = viewModelScope.launch {
+            var completedCount = 0
+            val pendingPairs = mutableListOf<Pair<VideoEntity, VideoEntity>>()
+            val total = videos.size.coerceAtLeast(1)
+            try {
+                videos.forEachIndexed { idx, video ->
+                    updateVaultProgressState(
+                        VaultOperationUiState(
+                            title = "Encrypting to Vault",
+                            subtitle = video.title,
+                            progress = ((idx.toFloat() / total) + 0.03f).coerceIn(0f, 0.99f),
+                            currentIndex = idx + 1,
+                            totalCount = total,
+                            isCancellable = true,
+                            isRestore = false
+                        )
+                    )
+                    val res = vaultManager.moveVideoToVault(video) { singleProgress ->
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Encrypting to Vault",
+                                subtitle = video.title,
+                                progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
+                                currentIndex = idx + 1,
+                                totalCount = total,
+                                isCancellable = true,
+                                isRestore = false
+                            )
+                        )
+                    }
+                    if (res.success) {
+                        if (res.pendingDeleteIntentSender != null && res.vaultVideo != null) {
+                            pendingPairs.add(video to res.vaultVideo)
+                        } else {
+                            completedCount++
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                _vaultNoticeMessage.value = if (completedCount > 0) {
+                    "Encryption cancelled after $completedCount video(s)"
+                } else {
+                    "Encryption cancelled"
+                }
+                onComplete(completedCount, 0)
+                return@launch
+            } finally {
+                clearVaultProgressState()
+                activeVaultOperationJob = null
+            }
+
+            if (pendingPairs.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val uris = pendingPairs.map { Uri.parse(it.first.uri) }
+                val sender = runCatching {
+                    MediaStore.createDeleteRequest(getApplication<Application>().contentResolver, uris).intentSender
+                }.getOrNull()
+                if (sender != null) {
+                    _pendingMediaConsent.value = PendingMediaConsentRequest(
+                        intentSender = sender,
+                        onApproved = {
+                            viewModelScope.launch {
+                                pendingPairs.forEach { (orig, _) ->
+                                    repository.finalizeVideoRecordDeletion(orig)
+                                }
+                                onComplete(completedCount + pendingPairs.size, 0)
+                            }
+                        },
+                        onDenied = {
+                            viewModelScope.launch {
+                                pendingPairs.forEach { (_, vaultVid) ->
+                                    vaultManager.deleteVaultVideo(vaultVid)
+                                }
+                                onComplete(completedCount, 0)
+                            }
+                        }
+                    )
+                    onComplete(completedCount, pendingPairs.size)
+                    return@launch
+                }
+            }
+            onComplete(completedCount, 0)
+        }
+    }
+
+    fun importExternalUrisToVault(uris: List<Uri>, onComplete: (Int) -> Unit = {}) {
+        if (uris.isEmpty()) {
+            onComplete(0)
+            return
+        }
+        if (activeVaultOperationJob?.isActive == true) {
+            _vaultNoticeMessage.value = "Another vault operation is already in progress"
+            onComplete(0)
+            return
+        }
+        activeVaultOperationJob = viewModelScope.launch {
+            var imported = 0
+            val total = uris.size.coerceAtLeast(1)
+            try {
+                uris.forEachIndexed { idx, uri ->
+                    updateVaultProgressState(
+                        VaultOperationUiState(
+                            title = "Importing to Vault",
+                            subtitle = "Video ${idx + 1} of $total",
+                            progress = ((idx.toFloat() / total) + 0.03f).coerceIn(0f, 0.99f),
+                            currentIndex = idx + 1,
+                            totalCount = total,
+                            isCancellable = true,
+                            isRestore = false
+                        )
+                    )
+                    val entity = vaultManager.importExternalUriToVault(uri) { singleProgress ->
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Importing to Vault",
+                                subtitle = "Video ${idx + 1} of $total",
+                                progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
+                                currentIndex = idx + 1,
+                                totalCount = total,
+                                isCancellable = true,
+                                isRestore = false
+                            )
+                        )
+                    }
+                    if (entity != null) {
+                        imported++
+                    }
+                }
+            } catch (_: CancellationException) {
+                _vaultNoticeMessage.value = if (imported > 0) {
+                    "Import cancelled after $imported video(s)"
+                } else {
+                    "Import cancelled"
+                }
+                onComplete(imported)
+                return@launch
+            } finally {
+                clearVaultProgressState()
+                activeVaultOperationJob = null
+            }
+            onComplete(imported)
         }
     }
 
     fun restoreVideoFromVault(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            _vaultOperationProgress.value = 0.05f
-            val success = vaultManager.restoreVideoToGallery(video) { progress ->
-                _vaultOperationProgress.value = progress
+        if (activeVaultOperationJob?.isActive == true) {
+            _vaultNoticeMessage.value = "Another vault operation is already in progress"
+            onComplete(false)
+            return
+        }
+        activeVaultOperationJob = viewModelScope.launch {
+            updateVaultProgressState(
+                VaultOperationUiState(
+                    title = "Restoring Video",
+                    subtitle = video.title,
+                    progress = 0.04f,
+                    currentIndex = 1,
+                    totalCount = 1,
+                    isCancellable = true,
+                    isRestore = true
+                )
+            )
+            var wasCancelled = false
+            val outcome = try {
+                vaultManager.restoreVideoToGalleryDetailed(video) { progress ->
+                    updateVaultProgressState(
+                        VaultOperationUiState(
+                            title = "Restoring Video",
+                            subtitle = video.title,
+                            progress = progress,
+                            currentIndex = 1,
+                            totalCount = 1,
+                            isCancellable = true,
+                            isRestore = true
+                        )
+                    )
+                }
+            } catch (_: CancellationException) {
+                wasCancelled = true
+                _vaultNoticeMessage.value = "Unhide cancelled — encrypted video kept safe"
+                onComplete(false)
+                return@launch
+            } finally {
+                clearVaultProgressState()
+                activeVaultOperationJob = null
             }
-            _vaultOperationProgress.value = null
-            onComplete(success)
+            if (!wasCancelled) {
+                if (outcome.success) {
+                    if (outcome.restoredVideo?.id?.startsWith("restored_") == true) {
+                        viewModelScope.launch { runCatching { repository.refreshMediaLibrary() } }
+                    }
+                    _vaultNoticeMessage.value = "Restored to ${outcome.destinationLabel}"
+                } else {
+                    _vaultNoticeMessage.value = when (outcome.status) {
+                        RestoreStatus.INSUFFICIENT_STORAGE -> "Not enough free storage space to unhide"
+                        RestoreStatus.SOURCE_MISSING -> "Encrypted vault file not found"
+                        else -> outcome.errorDetail ?: "Failed to restore video"
+                    }
+                }
+                onComplete(outcome.success)
+            }
+        }
+    }
+
+    fun restoreVaultVideos(videos: List<VideoEntity>, onComplete: (restored: Int, total: Int) -> Unit = { _, _ -> }) {
+        if (videos.isEmpty()) {
+            onComplete(0, 0)
+            return
+        }
+        if (activeVaultOperationJob?.isActive == true) {
+            _vaultNoticeMessage.value = "Another vault operation is already in progress"
+            onComplete(0, videos.size)
+            return
+        }
+        activeVaultOperationJob = viewModelScope.launch {
+            var restored = 0
+            var needsBackgroundSync = false
+            var storageError = false
+            var lastDest = "Movies"
+            val total = videos.size
+            var wasCancelled = false
+            val batchBuffers = SecureVaultManager.CipherIoBuffers()
+            try {
+                videos.forEachIndexed { idx, vid ->
+                    updateVaultProgressState(
+                        VaultOperationUiState(
+                            title = "Restoring Videos",
+                            subtitle = vid.title,
+                            progress = ((idx.toFloat() / total) + 0.02f).coerceIn(0f, 0.99f),
+                            currentIndex = idx + 1,
+                            totalCount = total,
+                            isCancellable = true,
+                            isRestore = true
+                        )
+                    )
+                    val outcome = vaultManager.restoreVideoToGalleryDetailed(
+                        vaultVideo = vid,
+                        ioBuffers = batchBuffers
+                    ) { singleProgress ->
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Restoring Videos",
+                                subtitle = vid.title,
+                                progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
+                                currentIndex = idx + 1,
+                                totalCount = total,
+                                isCancellable = true,
+                                isRestore = true
+                            )
+                        )
+                    }
+                    if (outcome.success) {
+                        restored++
+                        lastDest = outcome.destinationLabel
+                        if (outcome.restoredVideo?.id?.startsWith("restored_") == true) {
+                            needsBackgroundSync = true
+                        }
+                    } else if (outcome.status == RestoreStatus.INSUFFICIENT_STORAGE) {
+                        storageError = true
+                    }
+                }
+            } catch (_: CancellationException) {
+                wasCancelled = true
+                if (restored > 0 && needsBackgroundSync) {
+                    viewModelScope.launch {
+                        runCatching { repository.refreshMediaLibrary() }
+                    }
+                }
+                _vaultNoticeMessage.value = if (restored > 0) {
+                    "Unhide cancelled — $restored restored, remaining kept encrypted"
+                } else {
+                    "Unhide cancelled — encrypted videos kept safe"
+                }
+                onComplete(restored, total)
+                return@launch
+            } finally {
+                clearVaultProgressState()
+                activeVaultOperationJob = null
+                _selectedVaultVideoIds.value = emptySet()
+            }
+            if (!wasCancelled) {
+                if (restored > 0 && needsBackgroundSync) {
+                    viewModelScope.launch {
+                        runCatching { repository.refreshMediaLibrary() }
+                    }
+                }
+                _vaultNoticeMessage.value = when {
+                    storageError && restored == 0 -> "Not enough free storage space to unhide"
+                    restored == 1 && total == 1 -> "Restored to $lastDest"
+                    restored > 0 -> "Restored $restored of $total videos to Gallery"
+                    else -> "Failed to restore selected videos"
+                }
+                onComplete(restored, total)
+            }
         }
     }
 
@@ -617,7 +1149,25 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteVaultVideos(videos: List<VideoEntity>, onComplete: (Int) -> Unit = {}) {
+        if (videos.isEmpty()) {
+            onComplete(0)
+            return
+        }
+        viewModelScope.launch {
+            var deleted = 0
+            videos.forEach { vid ->
+                if (vaultManager.deleteVaultVideo(vid)) deleted++
+            }
+            _selectedVaultVideoIds.value = emptySet()
+            onComplete(deleted)
+        }
+    }
+
     suspend fun prepareVaultVideoForPlayback(video: VideoEntity): VideoEntity? {
+        if (!video.uri.endsWith(".enc", ignoreCase = true) && !vaultManager.hasEncryptedVaultFile(video)) {
+            return video
+        }
         val tempFile = vaultManager.prepareVideoForPlayback(video) ?: return null
         return video.copy(
             uri = Uri.fromFile(tempFile).toString()
@@ -974,10 +1524,15 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     fun checkForAppUpdates(silent: Boolean = false) {
+        val current = _updateState.value
+        if (current is AppUpdateState.Downloading || current is AppUpdateState.ReadyToInstall) {
+            return
+        }
         if (silent) {
-            if (_updateState.value !is AppUpdateState.Idle || updateCheckJob?.isActive == true) return
+            if (current !is AppUpdateState.Idle || updateCheckJob?.isActive == true) return
             updateCheckJob = viewModelScope.launch {
                 val result = AppUpdateChecker.checkGitHubRelease(
                     installedVersion = BuildConfig.VERSION_NAME,
@@ -992,7 +1547,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        if (_updateState.value is AppUpdateState.Checking) return
+        if (current is AppUpdateState.Checking) return
         updateCheckJob?.cancel()
         _updateState.value = AppUpdateState.Checking
         updateCheckJob = viewModelScope.launch {
@@ -1002,6 +1557,66 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             )
             _updateState.value = result
             _lastUpdateCheckedAtMs.value = System.currentTimeMillis()
+        }
+    }
+
+    fun startApkDownload(update: AppUpdateState.UpdateAvailable) {
+        if (_updateState.value is AppUpdateState.Downloading) return
+        updateCheckJob?.cancel()
+        updateDownloadJob?.cancel()
+        _updateState.value = AppUpdateState.Downloading(
+            update = update,
+            bytesDownloaded = 0L,
+            totalBytes = update.apkSizeBytes
+        )
+        updateDownloadJob = viewModelScope.launch {
+            val outcome = ApkUpdateInstaller.downloadAndVerifyApk(
+                context = getApplication(),
+                update = update
+            ) { downloaded, total ->
+                if (_updateState.value is AppUpdateState.Downloading) {
+                    _updateState.value = AppUpdateState.Downloading(
+                        update = update,
+                        bytesDownloaded = downloaded,
+                        totalBytes = total
+                    )
+                }
+            }
+            when (outcome) {
+                is ApkUpdateInstaller.DownloadOutcome.Success -> {
+                    _updateState.value = AppUpdateState.ReadyToInstall(
+                        update = update,
+                        apkFilePath = outcome.apkFile.absolutePath,
+                        fileSizeBytes = outcome.apkFile.length()
+                    )
+                }
+                is ApkUpdateInstaller.DownloadOutcome.Failure -> {
+                    _updateState.value = AppUpdateState.Error(
+                        message = outcome.message,
+                        failedUpdate = update
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelApkDownload() {
+        val current = _updateState.value
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        ApkUpdateInstaller.clearPendingPartFiles(getApplication())
+        if (current is AppUpdateState.Downloading) {
+            _updateState.value = current.update
+        }
+    }
+
+    fun retryUpdateAction() {
+        val current = _updateState.value
+        val failedUpdate = (current as? AppUpdateState.Error)?.failedUpdate
+        if (failedUpdate != null) {
+            startApkDownload(failedUpdate)
+        } else {
+            checkForAppUpdates(silent = false)
         }
     }
 

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,7 +133,37 @@ fun VideosScreen(
         selectedVideos.sumOf { it.fileSize }
     }
 
-    val categories = listOf("All", "Movies", "TV Series", "Anime", "Music Videos", "Camera Videos", "Screen Recordings", "Shorts", "Downloads")
+    val categoryCounts = remember(rawVideos) {
+        val counts = LinkedHashMap<String, Int>()
+        rawVideos.forEach { video ->
+            val key = video.category.trim().ifBlank { "Other" }
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        counts
+    }
+    val categories = remember(rawVideos, categoryCounts) {
+        val coreOrder = listOf(
+            "Movies", "TV Series", "Anime", "Music Videos",
+            "Camera Videos", "Screen Recordings", "Shorts", "Downloads",
+            "Received", "Other"
+        )
+        if (rawVideos.isEmpty()) {
+            listOf("All", "Movies", "TV Series", "Anime", "Music Videos", "Camera Videos", "Screen Recordings", "Shorts", "Downloads")
+        } else {
+            val orderedPopulated = coreOrder.filter { (categoryCounts[it] ?: 0) > 0 }
+            val extraCategories = categoryCounts.keys.filter { key ->
+                coreOrder.none { it.equals(key, ignoreCase = true) }
+            }
+            listOf("All") + orderedPopulated + extraCategories
+        }
+    }
+    LaunchedEffect(categories, selectedCategory, rawVideos.size) {
+        if (rawVideos.isNotEmpty() && selectedCategory != "All" &&
+            categories.none { it.equals(selectedCategory, ignoreCase = true) }
+        ) {
+            viewModel.setSelectedCategory("All")
+        }
+    }
 
     val videoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -484,6 +513,7 @@ fun VideosScreen(
                             contentType = { "category_chip" }
                         ) { category ->
                             val isSelected = selectedCategory.equals(category, ignoreCase = true)
+                            val count = if (category == "All") rawVideos.size else categoryCounts[category] ?: 0
                             val chipInteraction = remember { MutableInteractionSource() }
                             val disableChipBounce = reducedMotion || motionStyle == MotionStyle.REDUCED
                             val chipScale by animateFloatAsState(
@@ -504,10 +534,37 @@ fun VideosScreen(
                                 interactionSource = chipInteraction,
                                 shape = androidx.compose.foundation.shape.CircleShape,
                                 label = {
-                                    Text(
-                                        text = category,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = category,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                        if (count > 0) {
+                                            Surface(
+                                                shape = androidx.compose.foundation.shape.CircleShape,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = count.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 },
                                 colors = ToWatchGlass.filterChipColors(),
                                 border = ToWatchGlass.filterChipBorder(isSelected),
@@ -517,6 +574,7 @@ fun VideosScreen(
                                         scaleY = chipScale
                                     }
                                     .applePressScale(chipInteraction, pressedScale = 0.94f)
+                                    .testTag("category_chip_${category.lowercase().replace(' ', '_')}")
                             )
                         }
                     }
@@ -560,14 +618,6 @@ fun VideosScreen(
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
-                        PullToRefreshBox(
-                            isRefreshing = isRefreshing,
-                            onRefresh = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.refreshLibrary(force = true)
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
                         AnimatedContent(
                             targetState = displayState,
                             transitionSpec = {
@@ -610,7 +660,7 @@ fun VideosScreen(
                                     columns = GridCells.Fixed(metrics.gridColumns),
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false),
+                                        .elasticOverscrollContainer(isVertical = true),
                                     contentPadding = PaddingValues(
                                         start = metrics.horizontalPadding,
                                         end = metrics.horizontalPadding,
@@ -656,7 +706,7 @@ fun VideosScreen(
                                     columns = GridCells.Fixed(metrics.listColumns),
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false),
+                                        .elasticOverscrollContainer(isVertical = true),
                                     contentPadding = PaddingValues(
                                         start = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
                                         end = if (metrics.listColumns > 1) metrics.horizontalPadding else 0.dp,
@@ -697,7 +747,6 @@ fun VideosScreen(
                                     }
                                 }
                             }
-                        }
                         }
 
                         ScrollToTopPill(

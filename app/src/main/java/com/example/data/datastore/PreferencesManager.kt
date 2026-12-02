@@ -39,6 +39,7 @@ data class PlayerPreferences(
     val privateVaultPin: String = "", // Salted hash of PIN
     val privateVaultSalt: String = "",
     val privateVaultBiometric: Boolean = false,
+    val privateVaultAutoLockSeconds: Int = 60,
     val appLanguage: String = "en",
     val isGridView: Boolean = false,
     val sortOrderKey: String = "DATE_DESC",
@@ -80,6 +81,7 @@ class PreferencesManager(private val context: Context) {
         val PRIVATE_VAULT_PIN = stringPreferencesKey("private_vault_pin")
         val PRIVATE_VAULT_SALT = stringPreferencesKey("private_vault_salt")
         val PRIVATE_VAULT_BIOMETRIC = booleanPreferencesKey("private_vault_biometric")
+        val PRIVATE_VAULT_AUTO_LOCK_SECONDS = intPreferencesKey("private_vault_auto_lock_seconds")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val IS_GRID_VIEW = booleanPreferencesKey("is_grid_view")
         val SORT_ORDER_KEY = stringPreferencesKey("sort_order_key")
@@ -128,6 +130,8 @@ class PreferencesManager(private val context: Context) {
                 privateVaultPin = preferences[PreferenceKeys.PRIVATE_VAULT_PIN] ?: "",
                 privateVaultSalt = preferences[PreferenceKeys.PRIVATE_VAULT_SALT] ?: "",
                 privateVaultBiometric = preferences[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC] ?: false,
+                privateVaultAutoLockSeconds = (preferences[PreferenceKeys.PRIVATE_VAULT_AUTO_LOCK_SECONDS] ?: 60)
+                    .let { if (it in listOf(30, 60, 120, 300)) it else 60 },
                 appLanguage = preferences[PreferenceKeys.APP_LANGUAGE] ?: "en",
                 isGridView = preferences[PreferenceKeys.IS_GRID_VIEW] ?: false,
                 sortOrderKey = preferences[PreferenceKeys.SORT_ORDER_KEY] ?: "DATE_DESC",
@@ -258,6 +262,11 @@ class PreferencesManager(private val context: Context) {
         context.dataStore.edit { it[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC] = enabled }
     }
 
+    suspend fun setPrivateVaultAutoLockSeconds(seconds: Int) {
+        val safeSeconds = if (seconds in listOf(30, 60, 120, 300)) seconds else 60
+        context.dataStore.edit { it[PreferenceKeys.PRIVATE_VAULT_AUTO_LOCK_SECONDS] = safeSeconds }
+    }
+
     suspend fun setAppLanguage(lang: String) {
         context.dataStore.edit { it[PreferenceKeys.APP_LANGUAGE] = lang }
     }
@@ -314,10 +323,12 @@ class PreferencesManager(private val context: Context) {
             val vaultPin = prefs[PreferenceKeys.PRIVATE_VAULT_PIN]
             val vaultSalt = prefs[PreferenceKeys.PRIVATE_VAULT_SALT]
             val vaultBio = prefs[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC]
+            val vaultAutoLock = prefs[PreferenceKeys.PRIVATE_VAULT_AUTO_LOCK_SECONDS]
             prefs.clear()
             if (!vaultPin.isNullOrEmpty()) prefs[PreferenceKeys.PRIVATE_VAULT_PIN] = vaultPin
             if (!vaultSalt.isNullOrEmpty()) prefs[PreferenceKeys.PRIVATE_VAULT_SALT] = vaultSalt
             if (vaultBio != null) prefs[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC] = vaultBio
+            if (vaultAutoLock != null) prefs[PreferenceKeys.PRIVATE_VAULT_AUTO_LOCK_SECONDS] = vaultAutoLock
         }
     }
 }

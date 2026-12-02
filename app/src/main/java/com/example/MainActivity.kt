@@ -105,6 +105,7 @@ import com.example.ui.theme.ToWatchTheme
 import com.example.ui.theme.applePressScale
 import com.example.utils.LocaleHelper
 import com.example.utils.PermissionCoordinator
+import com.example.utils.findActivity
 import com.example.viewmodel.ToWatchViewModel
 import com.example.widget.ToWatchMiniPlayerWidgetProvider
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -223,6 +224,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.clearVaultAutoLockSuppression()
+        if (viewModel.isPrivateVaultUnlocked.value) {
+            viewModel.resetInactivityTimer()
+        }
         if (hasMediaPermission()) {
             viewModel.refreshLibrary(force = false)
         }
@@ -237,10 +242,11 @@ class MainActivity : ComponentActivity() {
                 isPlayerScreenActive = isPlayerDestinationActive
             )
         }
-        // Seal and lock the Private Vault immediately when backgrounded (unless in PiP watching a non-vault video)
-        if (!isInPictureInPictureMode) {
-            viewModel.lockPrivateVault()
-        } else if (viewModel.playerManager.uiState.value.currentVideo?.isHidden == true) {
+        // Seal and lock the Private Vault when backgrounded (unless in PiP watching a non-vault video or an external picker/consent flow)
+        val isCurrentPrivate = viewModel.playerManager.uiState.value.currentVideo?.let {
+            it.isHidden || it.id.startsWith("vault_")
+        } == true
+        if (!isChangingConfigurations && viewModel.shouldLockVaultOnStop(isInPictureInPictureMode, isCurrentPrivate)) {
             viewModel.lockPrivateVault()
         }
     }
@@ -276,6 +282,17 @@ class MainActivity : ComponentActivity() {
             try {
                 val state = viewModel.playerManager.uiState.value
                 val vid = state.currentVideo
+                if (vid?.isHidden == true || vid?.id?.startsWith("vault_") == true) {
+                    val safeParams = PipParamsHelper.buildPipParams(
+                        context = this,
+                        videoWidth = 0,
+                        videoHeight = 0,
+                        isPlaying = false,
+                        hasNext = false
+                    )
+                    setPictureInPictureParams(safeParams)
+                    return
+                }
                 val params = PipParamsHelper.buildPipParams(
                     context = this,
                     videoWidth = vid?.width ?: 0,
@@ -359,6 +376,7 @@ fun MainAppContent(
     val mediaConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        viewModel.clearVaultAutoLockSuppression()
         val req = pendingMediaConsent
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             req?.onApproved?.invoke()
@@ -371,12 +389,14 @@ fun MainAppContent(
 
     LaunchedEffect(pendingMediaConsent) {
         pendingMediaConsent?.let { req ->
+            viewModel.suppressVaultAutoLockForExternalFlow()
             try {
                 mediaConsentLauncher.launch(
                     IntentSenderRequest.Builder(req.intentSender).build()
                 )
             } catch (e: Exception) {
                 e.printStackTrace()
+                viewModel.clearVaultAutoLockSuppression()
                 viewModel.consumePendingMediaConsent()
             }
         }
@@ -419,6 +439,24 @@ fun MainAppContent(
     val isPlayerScreen = currentRoute?.startsWith("player/") == true
     val playerState by viewModel.playerManager.uiState.collectAsStateWithLifecycle()
     val lastResumableVideo by viewModel.lastResumableVideo.collectAsStateWithLifecycle()
+    val isPrivateVaultUnlocked by viewModel.isPrivateVaultUnlocked.collectAsStateWithLifecycle()
+    val playerVideoArg = navBackStackEntry?.arguments?.getString("videoId")
+    val isPrivatePlaybackActive = playerState.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true ||
+        (isPlayerScreen && playerVideoArg?.startsWith("vault_") == true)
+    val hideRecentsPreview = (currentRoute == Screen.ROUTE_PRIVATE_VAULT && isPrivateVaultUnlocked) ||
+        (isPlayerScreen && isPrivatePlaybackActive)
+
+    DisposableEffect(hideRecentsPreview, context) {
+        val act = context.findActivity()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { act?.setRecentsScreenshotEnabled(!hideRecentsPreview) }
+        }
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { act?.setRecentsScreenshotEnabled(true) }
+            }
+        }
+    }
 
     LaunchedEffect(isPlayerScreen) {
         onPlayerRouteActiveChanged(isPlayerScreen)
@@ -481,7 +519,8 @@ fun MainAppContent(
     AdaptiveContainer { metrics ->
         val isTopLevelRoute = currentRoute == null || currentRoute in topLevelRoutes
         val showChrome = isTopLevelRoute && !isPlayerScreen && !isInPipMode
-        val showMiniAudioBar = showChrome && playerState.isAudioOnly && playerState.currentVideo != null
+        val isPrivateActive = playerState.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
+        val showMiniAudioBar = showChrome && playerState.isAudioOnly && playerState.currentVideo != null && !isPrivateActive
         val useRail = showChrome && metrics.useNavigationRail
         val reducedMotion = LocalReducedMotion.current
         val motionStyle = LocalMotionStyle.current

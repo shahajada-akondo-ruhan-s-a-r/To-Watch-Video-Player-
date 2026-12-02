@@ -44,8 +44,18 @@ class SmartThumbnailManager(private val context: Context) {
         private const val PRUNE_CHECK_INTERVAL = 30
 
         fun getInstance(context: Context): SmartThumbnailManager {
-            return instance ?: synchronized(this) {
-                instance ?: SmartThumbnailManager(context.applicationContext).also { instance = it }
+            val appCtx = context.applicationContext
+            val existing = instance
+            if (existing != null && existing.context === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = instance
+                if (cur != null && cur.context === appCtx) {
+                    cur
+                } else {
+                    SmartThumbnailManager(appCtx).also { instance = it }
+                }
             }
         }
 
@@ -630,14 +640,39 @@ class SmartThumbnailManager(private val context: Context) {
         }
     }
 
+    private fun computeDirectorySize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { node ->
+            if (node.isFile) {
+                total += node.length()
+            }
+        }
+        return total
+    }
+
+    private fun clearDirectoryContents(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var freed = 0L
+        dir.walkBottomUp().forEach { node ->
+            if (node != dir) {
+                val len = if (node.isFile) node.length() else 0L
+                if (node.delete() && len > 0L) {
+                    freed += len
+                }
+            }
+        }
+        return freed
+    }
+
     /**
-     * Returns total disk cache size across scrub previews and native thumbnails in bytes.
+     * Returns total disk cache size across scrub previews, native thumbnails, and Coil cache in bytes.
      */
     fun getDiskCacheSizeBytes(): Long {
         var total = 0L
         listOf(cacheDir, nativeThumbDir, coilCacheDir).forEach { dir ->
             total += try {
-                dir.listFiles()?.sumOf { it.length() } ?: 0L
+                computeDirectorySize(dir)
             } catch (_: Exception) {
                 0L
             }
@@ -653,12 +688,7 @@ class SmartThumbnailManager(private val context: Context) {
         var freedBytes = 0L
         listOf(cacheDir, nativeThumbDir, coilCacheDir).forEach { dir ->
             try {
-                dir.listFiles()?.forEach { file ->
-                    val len = file.length()
-                    if (file.delete()) {
-                        freedBytes += len
-                    }
-                }
+                freedBytes += clearDirectoryContents(dir)
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -672,6 +702,7 @@ class SmartThumbnailManager(private val context: Context) {
     fun pruneDiskCacheIfNeeded(sizeLimitBytes: Long = 100L * 1024L * 1024L) {
         try {
             val files = (cacheDir.listFiles()?.toList().orEmpty() + nativeThumbDir.listFiles()?.toList().orEmpty())
+                .filter { it.isFile }
             var totalSize = files.sumOf { it.length() }
             if (totalSize > sizeLimitBytes) {
                 val sorted = files.sortedBy { it.lastModified() }

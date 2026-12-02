@@ -16,8 +16,8 @@ android {
     applicationId = "com.towatch.videoplayer"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "1.9"
+    versionCode = 1
+    versionName = "0.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -147,6 +147,7 @@ dependencies {
 }
 
 abstract class CopyApkToRootTask : DefaultTask() {
+  @get:Optional
   @get:InputFile
   @get:PathSensitive(PathSensitivity.NAME_ONLY)
   abstract val sourceApk: RegularFileProperty
@@ -156,7 +157,8 @@ abstract class CopyApkToRootTask : DefaultTask() {
 
   @TaskAction
   fun copyApk() {
-    val src = sourceApk.get().asFile
+    val src = sourceApk.orNull?.asFile ?: return
+    if (!src.exists()) return
     val dst = targetApk.get().asFile
     dst.parentFile?.mkdirs()
     src.copyTo(dst, overwrite = true)
@@ -169,28 +171,31 @@ val syncRootDebugApk =
     tasks.register<CopyApkToRootTask>("syncRootDebugApk") {
       sourceApk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
       targetApk.set(rootProjectDir.file("app-debug.apk"))
-      onlyIf { sourceApk.get().asFile.exists() }
+      mustRunAfter("packageDebug")
+      onlyIf { sourceApk.orNull?.asFile?.exists() == true }
     }
 
 val syncBuildOutputsDebugApk =
     tasks.register<CopyApkToRootTask>("syncBuildOutputsDebugApk") {
       sourceApk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
       targetApk.set(rootProjectDir.file(".build-outputs/app-debug.apk"))
-      onlyIf { sourceApk.get().asFile.exists() }
+      mustRunAfter("packageDebug")
+      onlyIf { sourceApk.orNull?.asFile?.exists() == true }
     }
 
 val syncRootReleaseApk =
     tasks.register<CopyApkToRootTask>("syncRootReleaseApk") {
       sourceApk.set(layout.buildDirectory.file("outputs/apk/release/app-release.apk"))
       targetApk.set(rootProjectDir.file("app-release.apk"))
-      onlyIf { sourceApk.get().asFile.exists() }
+      mustRunAfter("packageRelease")
+      onlyIf { sourceApk.orNull?.asFile?.exists() == true }
     }
 
-tasks.matching { it.name == "packageDebug" }.configureEach {
+tasks.matching { it.name == "packageDebug" || it.name == "assembleDebug" }.configureEach {
   finalizedBy(syncRootDebugApk, syncBuildOutputsDebugApk)
 }
 
-tasks.matching { it.name == "packageRelease" }.configureEach {
+tasks.matching { it.name == "packageRelease" || it.name == "assembleRelease" }.configureEach {
   finalizedBy(syncRootReleaseApk)
 }
 

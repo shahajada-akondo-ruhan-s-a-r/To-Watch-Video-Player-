@@ -6,6 +6,8 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.ui.components.VaultThumbnailFetcher
+import com.example.ui.components.VaultThumbnailKeyer
 import com.example.ui.components.VideoNativeThumbnailFetcher
 import com.example.ui.components.VideoThumbnailKeyer
 import java.io.File
@@ -20,6 +22,8 @@ class ToWatchApplication : Application(), ImageLoaderFactory {
             .components {
                 add(VideoThumbnailKeyer())
                 add(VideoNativeThumbnailFetcher.Factory(applicationContext))
+                add(VaultThumbnailKeyer())
+                add(VaultThumbnailFetcher.Factory(applicationContext))
             }
             .memoryCache {
                 MemoryCache.Builder(this)

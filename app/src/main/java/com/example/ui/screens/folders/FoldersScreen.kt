@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,14 +147,6 @@ fun FoldersScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    PullToRefreshBox(
-                        isRefreshing = isRefreshing,
-                        onRefresh = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.refreshLibrary(force = true)
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
                     AnimatedContent(
                         targetState = folderSummaries.isEmpty(),
                         transitionSpec = {
@@ -182,7 +173,7 @@ fun FoldersScreen(
                                 columns = GridCells.Fixed(metrics.folderColumns),
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false),
+                                    .elasticOverscrollContainer(isVertical = true),
                                 contentPadding = PaddingValues(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
@@ -224,7 +215,6 @@ fun FoldersScreen(
                                 }
                             }
                         }
-                    }
                     }
 
                     ScrollToTopPill(

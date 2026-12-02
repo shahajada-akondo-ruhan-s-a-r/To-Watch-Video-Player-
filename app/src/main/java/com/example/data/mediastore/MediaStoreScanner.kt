@@ -81,13 +81,23 @@ class MediaStoreScanner(private val context: Context) {
 
                     val resolution = if (width > 0 && height > 0) "${width}x${height}" else calculateResolutionLabel(height)
                     val format = extractFormat(filename, mimeType)
-                    val category = categorizeVideo(filename, folderName, duration, width, height)
+                    val cleanedTitle = cleanTitle(title, filename)
+                    val category = categorizeVideo(
+                        filename = filename,
+                        folderName = folderName,
+                        duration = duration,
+                        width = width,
+                        height = height,
+                        folderPath = folderPath,
+                        title = cleanedTitle,
+                        mimeType = mimeType
+                    )
 
                     videoList.add(
                         VideoEntity(
                             id = "ms_$id",
                             uri = contentUri,
-                            title = cleanTitle(title, filename),
+                            title = cleanedTitle,
                             filename = filename,
                             folderPath = folderPath,
                             folderName = folderName,
@@ -149,59 +159,165 @@ class MediaStoreScanner(private val context: Context) {
     }
 
     /**
-     * AI & Rule-based auto-categorizer
+     * Multi-signal, specificity-ordered media classifier across folder hierarchy,
+     * word-boundary tokens, episode/anime/release signatures, aspect ratio, and runtime.
      */
-    fun categorizeVideo(filename: String, folderName: String, duration: Long, width: Int, height: Int): String {
+    fun categorizeVideo(
+        filename: String,
+        folderName: String,
+        duration: Long,
+        width: Int,
+        height: Int,
+        folderPath: String = "",
+        title: String = "",
+        mimeType: String = ""
+    ): String {
         val lowerName = filename.lowercase(Locale.ROOT)
-        val lowerFolder = folderName.lowercase(Locale.ROOT)
+        val lowerStem = lowerName.substringBeforeLast('.')
+        val lowerTitle = title.lowercase(Locale.ROOT)
+        val combinedText = "$lowerStem $lowerTitle".trim()
+        val lowerFolder = folderName.lowercase(Locale.ROOT).trim()
+        val lowerPath = folderPath.replace('\\', '/').lowercase(Locale.ROOT).trim()
 
-        // Shorts: Vertical video and under 65 seconds
-        if (duration in 1..65_000 && height > width && height > 0) {
-            return "Shorts"
+        val pathSegments = buildSet {
+            if (lowerFolder.isNotBlank()) add(lowerFolder)
+            lowerPath.split('/').forEach { seg ->
+                val clean = seg.trim()
+                if (clean.isNotBlank()) add(clean)
+            }
         }
 
-        // Camera / DCIM
-        if (lowerFolder.contains("dcim") || lowerFolder.contains("camera") || lowerName.startsWith("vid_") || lowerName.startsWith("wp_")) {
-            return "Camera Videos"
+        // 1. Screen Recordings (checked BEFORE Shorts so vertical screen recordings stay here)
+        val isScreenFolder = pathSegments.any { seg ->
+            seg in SCREEN_REC_FOLDERS ||
+                (seg.contains("screen") && (seg.contains("record") || seg.contains("cast") || seg.contains("capture")))
         }
-
-        // Screen Recordings
-        if (lowerFolder.contains("screen") || lowerName.contains("screen") || lowerName.contains("record") || lowerName.startsWith("rec_")) {
+        if (isScreenFolder || SCREEN_REC_FILENAME_REGEX.containsMatchIn(combinedText)) {
             return "Screen Recordings"
         }
 
-        // TV Series
-        val tvRegex = Regex("""\bs\d{1,2}e\d{1,2}\b|\bseason\s*\d+\b|\bepisode\s*\d+\b""", RegexOption.IGNORE_CASE)
-        if (tvRegex.containsMatchIn(lowerName) || lowerFolder.contains("series") || lowerFolder.contains("tv shows")) {
-            return "TV Series"
+        // 2. Camera Videos (checked BEFORE Shorts so short vertical DCIM clips stay Camera Videos)
+        val isDownloadOrSocialPath = pathSegments.any { seg ->
+            seg in DOWNLOAD_FOLDERS || seg in SHORTS_FOLDERS ||
+                seg.contains("download") || seg.contains("telegram") || seg.contains("whatsapp")
+        }
+        val isCameraFolder = pathSegments.any { seg ->
+            seg == "dcim" || seg == "camera" || seg == "opencamera" || seg == "procam" || seg == "gcam"
+        } || lowerPath.contains("/dcim/") || lowerPath.startsWith("dcim/")
+        val hasUnambiguousCameraFilename = CAMERA_PREFIX_REGEX.containsMatchIn(lowerStem)
+        val hasGenericVidFilename = lowerStem.startsWith("vid_") && !isDownloadOrSocialPath
+        if (isCameraFolder || (!isDownloadOrSocialPath && (hasUnambiguousCameraFilename || hasGenericVidFilename))) {
+            return "Camera Videos"
         }
 
-        // Anime
-        val animeWordRegex = Regex("""\banime\b""", RegexOption.IGNORE_CASE)
-        if (lowerFolder.contains("anime") || animeWordRegex.containsMatchIn(lowerName) || lowerName.contains("[sub") || lowerName.contains("[judas]") || lowerName.contains("[erai-raws]")) {
+        // 3. Anime (dedicated folders, release groups, or explicit anime tags)
+        val isAnimeFolder = pathSegments.any { seg ->
+            seg == "anime" || seg == "animes" || seg == "anime movies" || seg == "anime series" || seg.contains("anime")
+        }
+        if (isAnimeFolder || ANIME_REGEX.containsMatchIn(combinedText) || ANIME_RELEASE_REGEX.containsMatchIn(lowerName)) {
             return "Anime"
         }
 
-        // Music Videos (use word boundary for mv to prevent matching MVI_ or filenames containing 'mv')
-        val mvRegex = Regex("""\bmv\b|\bm/v\b""", RegexOption.IGNORE_CASE)
-        if (lowerFolder.contains("music") || lowerName.contains("official video") || lowerName.contains("music video") || mvRegex.containsMatchIn(lowerName) || lowerName.contains("lyrics") || lowerName.contains("remix")) {
+        // 4. TV Series (SxxExx, 1x02, Season/Episode markers, or TV folders)
+        val isSeriesFolder = pathSegments.any { seg ->
+            seg in SERIES_FOLDERS || SEASON_FOLDER_REGEX.containsMatchIn(seg)
+        }
+        if (isSeriesFolder || TV_SERIES_REGEX.containsMatchIn(combinedText)) {
+            return "TV Series"
+        }
+
+        // 5. Music Videos (word-boundary MV/M/V, Official/Lyric Video, Concert/Live, Music folders)
+        val isMusicFolder = pathSegments.any { seg ->
+            seg == "music" || seg == "music video" || seg == "music videos" || seg == "mtv" || seg == "concerts"
+        }
+        if (isMusicFolder || MUSIC_VIDEO_REGEX.containsMatchIn(combinedText)) {
             return "Music Videos"
         }
 
-        // Downloads (including popular video downloader folders like Seal, Snaptube, VidMate, NewPipe, 1DM)
-        if (lowerFolder.contains("download") || lowerFolder.contains("telegram") || lowerFolder.contains("whatsapp") ||
-            lowerFolder == "seal" || lowerFolder.contains("snaptube") || lowerFolder.contains("vidmate") ||
-            lowerFolder.contains("yt-dlp") || lowerFolder.contains("ytdlp") || lowerFolder == "1dm" ||
-            lowerFolder == "adm" || lowerFolder.contains("newpipe")
-        ) {
+        // 6. Shorts (social short-form folders/tags or vertical clips <= 65s not captured above)
+        val isShortsFolder = pathSegments.any { seg -> seg in SHORTS_FOLDERS }
+        val isExplicitShortTag = SHORTS_TAG_REGEX.containsMatchIn(combinedText)
+        val isVerticalShortClip = duration in 1L..65_000L && height > width && height > 0
+        if (isShortsFolder || isExplicitShortTag || isVerticalShortClip) {
+            return "Shorts"
+        }
+
+        // 7. Downloads (browsers, downloaders, and messaging apps)
+        val isDownloadsFolder = pathSegments.any { seg ->
+            seg in DOWNLOAD_FOLDERS ||
+                seg.contains("download") ||
+                seg.contains("telegram") ||
+                seg.contains("whatsapp") ||
+                seg.contains("snaptube") ||
+                seg.contains("vidmate") ||
+                seg.contains("yt-dlp") ||
+                seg.contains("ytdlp") ||
+                seg.contains("newpipe")
+        }
+        if (isDownloadsFolder) {
             return "Downloads"
         }
 
-        // Movies: Long duration or high fidelity markers
-        if (duration > 3000_000 || lowerName.contains("1080p") || lowerName.contains("720p") || lowerName.contains("bluray") || lowerName.contains("x264") || lowerName.contains("web-dl") || lowerName.contains("hevc")) {
+        // 8. Movies (explicit movie folders, >= 40 min feature runtime, or strong theatrical release markers)
+        val isMoviesFolder = pathSegments.any { seg -> seg in MOVIES_FOLDERS }
+        val isFeatureRuntime = duration >= 40L * 60_000L
+        val hasTheatricalMarkers = MOVIES_RELEASE_REGEX.containsMatchIn(lowerName) &&
+            (duration == 0L || duration >= 15L * 60_000L)
+        if (isMoviesFolder || isFeatureRuntime || hasTheatricalMarkers) {
             return "Movies"
         }
 
         return "Other"
+    }
+
+    companion object {
+        private val SCREEN_REC_FOLDERS = setOf(
+            "screenrecordings", "screen_recordings", "screen recordings",
+            "screenrecorder", "screen_recorder", "screencast",
+            "azscreen", "xrecorder", "mobizen", "glrecorder", "screen capture"
+        )
+        private val SCREEN_REC_FILENAME_REGEX = Regex(
+            """(?:^srec_|^rec_\d{8}|^screen[\s._-]?recording|\b(?:screen[\s._-]*(?:rec(?:ord(?:ing)?)?|cap(?:ture)?)|screencast|xrecorder|az[\s._-]*rec|mobizen)\b)""",
+            RegexOption.IGNORE_CASE
+        )
+        private val CAMERA_PREFIX_REGEX = Regex(
+            """^(?:pxl_\d{8}|mvimg_\d{8}|wp_\d{6,}|dji_\d{4,}|gopr\d{4}|(?:gh|gx|gp)\d{6}|\d{8}_\d{6})""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SERIES_FOLDERS = setOf(
+            "series", "tv", "tv shows", "tv series", "web series", "kdrama", "k-drama", "shows", "episodes"
+        )
+        private val SEASON_FOLDER_REGEX = Regex("""^season[\s._-]*\d{1,2}$""", RegexOption.IGNORE_CASE)
+        private val TV_SERIES_REGEX = Regex(
+            """\b(?:s\d{1,2}\s*[._-]?\s*e\d{1,3}|\d{1,2}x\d{2}|season[\s._-]*\d{1,2}|episode[\s._-]*\d{1,3}|ep[\s._-]*\d{1,3}|complete[\s._-]?series)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val ANIME_REGEX = Regex("""\banime\b""", RegexOption.IGNORE_CASE)
+        private val ANIME_RELEASE_REGEX = Regex(
+            """\[(?:subsplease|erai-raws|judas|horriblesubs|nyaa|ember|asw|dkb|toonshub|commie|fff|coalgirls|doki|sub)[^\]]*\]""",
+            RegexOption.IGNORE_CASE
+        )
+        private val MUSIC_VIDEO_REGEX = Regex(
+            """\b(?:official[\s._-]*(?:music[\s._-]*)?video|music[\s._-]*video|lyric(?:s)?[\s._-]*video|m/v|mv|official[\s._-]*audio|live[\s._-]*performance|acoustic[\s._-]*session|remix)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SHORTS_FOLDERS = setOf(
+            "shorts", "reels", "tiktok", "statuses", "stories", "moj", "josh", "kwai", "snapchat"
+        )
+        private val SHORTS_TAG_REGEX = Regex(
+            """#shorts\b|\b(?:yt[\s._-]*shorts|instagram[\s._-]*reels|tiktok)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val DOWNLOAD_FOLDERS = setOf(
+            "download", "downloads", "seal", "1dm", "adm", "cobalt", "shareit", "xender",
+            "facebook", "instagram", "reddit", "pinterest", "messenger", "viber", "signal", "imported"
+        )
+        private val MOVIES_FOLDERS = setOf(
+            "movies", "movie", "cinema", "film", "films", "hollywood", "bollywood", "feature films", "bluray"
+        )
+        private val MOVIES_RELEASE_REGEX = Regex(
+            """\b(?:bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|dvdrip|hdrip|hdcam|camrip|telesync|remux|imax|yts|yify|rarbg|2160p\.uhd)\b""",
+            RegexOption.IGNORE_CASE
+        )
     }
 }

@@ -268,7 +268,10 @@ fun SettingsScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showLibraryLocationsDialog by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
+    var currentPinText by remember { mutableStateOf("") }
     var newPinText by remember { mutableStateOf("") }
+    var confirmPinText by remember { mutableStateOf("") }
+    var pinDialogError by remember { mutableStateOf<String?>(null) }
 
     var permissionAudit by remember { mutableStateOf(PermissionCoordinator.inspect(context)) }
     var activeRationaleItem by remember { mutableStateOf<ManagedPermissionItem?>(null) }
@@ -471,8 +474,11 @@ fun SettingsScreen(
                                         subtitle = "Language, updates, donate & v${BuildConfig.VERSION_NAME}",
                                         icon = Icons.Default.Translate,
                                         testTag = "settings_cat_language_about",
-                                        badgeText = (updateState as? AppUpdateState.UpdateAvailable)?.let {
-                                            "Update v${it.latestVersion}"
+                                        badgeText = when (val st = updateState) {
+                                            is AppUpdateState.UpdateAvailable -> "Update v${st.latestVersion}"
+                                            is AppUpdateState.Downloading -> "Downloading..."
+                                            is AppUpdateState.ReadyToInstall -> "Install v${st.update.latestVersion}"
+                                            else -> null
                                         }
                                     )
                                 )
@@ -539,8 +545,13 @@ fun SettingsScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            val availableUpdate = updateState as? AppUpdateState.UpdateAvailable
-                                            if (availableUpdate != null) {
+                                            val actionableUpdateVersion = when (val st = updateState) {
+                                                is AppUpdateState.UpdateAvailable -> "Update v${st.latestVersion}"
+                                                is AppUpdateState.Downloading -> "Downloading..."
+                                                is AppUpdateState.ReadyToInstall -> "Install v${st.update.latestVersion}"
+                                                else -> null
+                                            }
+                                            if (actionableUpdateVersion != null) {
                                                 Surface(
                                                     shape = ToWatchGlass.PillShape,
                                                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -553,7 +564,7 @@ fun SettingsScreen(
                                                         .testTag("settings_hub_update_badge")
                                                 ) {
                                                     Text(
-                                                        text = "Update v${availableUpdate.latestVersion}",
+                                                        text = actionableUpdateVersion,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                         fontWeight = FontWeight.Bold,
@@ -1948,7 +1959,10 @@ fun SettingsScreen(
                                                 subtitle = stringResource(R.string.vault_pin_subtitle),
                                                 icon = Icons.Default.Security,
                                                 onClick = {
+                                                    currentPinText = ""
                                                     newPinText = ""
+                                                    confirmPinText = ""
+                                                    pinDialogError = null
                                                     showPinResetDialog = true
                                                 }
                                             )
@@ -1961,6 +1975,53 @@ fun SettingsScreen(
                                                     checked = preferences.privateVaultBiometric,
                                                     onCheckedChange = { scope.launch { viewModel.preferencesManager.setPrivateVaultBiometric(it) } }
                                                 )
+                                            }
+                                            ToWatchGlass.subtleDivider()
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    ToWatchTonalIconBadge(
+                                                        icon = Icons.Default.Speed,
+                                                        size = 40.dp,
+                                                        iconSize = 21.dp,
+                                                        shape = CircleShape,
+                                                        onTonalCard = true
+                                                    )
+                                                    Spacer(modifier = Modifier.width(12.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "Vault Auto-Lock Timeout",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            text = "Automatically lock vault after ${preferences.privateVaultAutoLockSeconds}s of inactivity",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    listOf(30, 60, 120, 300).forEach { seconds ->
+                                                        val selected = preferences.privateVaultAutoLockSeconds == seconds
+                                                        val label = if (seconds >= 60) "${seconds / 60}m" else "${seconds}s"
+                                                        androidx.compose.material3.FilterChip(
+                                                            selected = selected,
+                                                            onClick = { viewModel.setPrivateVaultAutoLockSeconds(seconds) },
+                                                            label = { Text(label) },
+                                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2132,7 +2193,15 @@ fun SettingsScreen(
                                     onOpenLanguageDialog = { showLanguageDialog = true },
                                     onCheckForUpdates = {
                                         showUpdateResultDialog = true
-                                        viewModel.checkForAppUpdates(silent = false)
+                                        when (val st = updateState) {
+                                            is AppUpdateState.UpdateAvailable,
+                                            is AppUpdateState.Downloading,
+                                            is AppUpdateState.ReadyToInstall -> {
+                                                // Dialog opens directly to view release notes, download progress, or install
+                                            }
+                                            is AppUpdateState.Error -> viewModel.retryUpdateAction()
+                                            else -> viewModel.checkForAppUpdates(silent = false)
+                                        }
                                     },
                                     onAutoCheckUpdates = {
                                         viewModel.checkForAppUpdates(silent = true)
@@ -2360,40 +2429,109 @@ fun SettingsScreen(
     }
 
     if (showPinResetDialog) {
+        val hasExistingPin = preferences.privateVaultPin.isNotEmpty()
         AlertDialog(
             onDismissRequest = { showPinResetDialog = false },
             shape = ToWatchGlass.DialogShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Set 4-Digit Vault PIN") },
+            title = { Text(if (hasExistingPin) "Change Vault PIN" else "Set 4-Digit Vault PIN") },
             text = {
-                Column {
-                    Text("Enter a new 4-digit PIN for your Private Vault:", style = MaterialTheme.typography.bodySmall)
-                    Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (hasExistingPin) {
+                            "Verify your current PIN before setting a new 4-digit PIN."
+                        } else {
+                            "Enter and confirm a 4-digit PIN for your Private Vault:"
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (hasExistingPin) {
+                        OutlinedTextField(
+                            value = currentPinText,
+                            onValueChange = {
+                                if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                                    currentPinText = it
+                                    pinDialogError = null
+                                }
+                            },
+                            label = { Text("Current 4-digit PIN") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            shape = ToWatchGlass.InputShape,
+                            colors = ToWatchGlass.textFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     OutlinedTextField(
                         value = newPinText,
-                        onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) newPinText = it },
-                        label = { Text("4-digit PIN") },
+                        onValueChange = {
+                            if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                                newPinText = it
+                                pinDialogError = null
+                            }
+                        },
+                        label = { Text(if (hasExistingPin) "New 4-digit PIN" else "4-digit PIN") },
                         singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         shape = ToWatchGlass.InputShape,
                         colors = ToWatchGlass.textFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = confirmPinText,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                                confirmPinText = it
+                                pinDialogError = null
+                            }
+                        },
+                        label = { Text("Confirm 4-digit PIN") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = ToWatchGlass.InputShape,
+                        colors = ToWatchGlass.textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    pinDialogError?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             },
             confirmButton = {
+                val ready = (!hasExistingPin || currentPinText.length == 4) &&
+                    newPinText.length == 4 &&
+                    confirmPinText.length == 4
                 Button(
                     onClick = {
-                        if (newPinText.length == 4) {
-                            val pinToSave = newPinText
-                            scope.launch {
-                                viewModel.vaultManager.savePin(pinToSave)
-                                Toast.makeText(context, "Vault PIN updated", Toast.LENGTH_SHORT).show()
+                        if (newPinText != confirmPinText) {
+                            pinDialogError = "New PINs do not match"
+                            return@Button
+                        }
+                        if (hasExistingPin) {
+                            viewModel.changePrivateVaultPin(currentPinText, newPinText) { changed ->
+                                if (changed) {
+                                    showPinResetDialog = false
+                                    Toast.makeText(context, "Vault PIN updated", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    pinDialogError = "Current PIN is incorrect"
+                                }
                             }
-                            showPinResetDialog = false
+                        } else {
+                            viewModel.setupPrivateVaultPin(newPinText, unlockAfterSave = false) {
+                                showPinResetDialog = false
+                                Toast.makeText(context, "Vault PIN configured", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
-                    enabled = newPinText.length == 4,
+                    enabled = ready,
                     modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Save PIN")
@@ -2414,7 +2552,9 @@ fun SettingsScreen(
         UpdateStatusResultDialog(
             updateState = updateState,
             onDismiss = { showUpdateResultDialog = false },
-            onRetry = { viewModel.checkForAppUpdates(silent = false) }
+            onRetry = { viewModel.retryUpdateAction() },
+            onStartDownload = { update -> viewModel.startApkDownload(update) },
+            onCancelDownload = { viewModel.cancelApkDownload() }
         )
     }
 

@@ -61,9 +61,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
+import com.example.security.SecureVaultManager
 import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalMotionStyle
@@ -234,17 +236,54 @@ fun VideoThumbnail(
     val customOverride = video.customThumbnailUri?.takeIf {
         it.isNotBlank() && !it.contains("/smart_thumbnails/rep_")
     }
-    val imageRequest = remember(video.uri, customOverride, video.width, video.height, reducedMotion) {
-        val model: Any = customOverride ?: VideoThumbnailKey(
-            uri = video.uri,
-            width = video.width,
-            height = video.height
-        )
-        ImageRequest.Builder(context)
-            .data(model)
-            .size(448, 252)
-            .crossfade(if (reducedMotion) 0 else 180)
-            .build()
+    val isVaultVideo = video.isHidden ||
+        video.id.startsWith("vault_") ||
+        video.uri.endsWith(".enc", ignoreCase = true)
+    val vault = remember(context) { SecureVaultManager.getInstance(context) }
+    val sessionUnlocked = isVaultVideo && vault.isSessionUnlocked
+    val sessionNonce = if (sessionUnlocked) vault.unlockedSessionNonce else 0
+
+    val imageRequest = remember(
+        video.id,
+        video.uri,
+        customOverride,
+        video.width,
+        video.height,
+        reducedMotion,
+        isVaultVideo,
+        sessionUnlocked,
+        sessionNonce
+    ) {
+        if (isVaultVideo) {
+            val encThumbUri = customOverride?.takeIf { it.endsWith(".enc", ignoreCase = true) }
+            val vaultModel: Any? = if (sessionUnlocked && encThumbUri != null) {
+                VaultThumbnailKey(
+                    vaultVideoId = video.id,
+                    thumbUri = encThumbUri,
+                    sessionNonce = sessionNonce
+                )
+            } else {
+                null
+            }
+            ImageRequest.Builder(context)
+                .data(vaultModel)
+                .size(448, 252)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .crossfade(if (reducedMotion) 0 else 150)
+                .build()
+        } else {
+            val model: Any = customOverride ?: VideoThumbnailKey(
+                uri = video.uri,
+                width = video.width,
+                height = video.height
+            )
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(448, 252)
+                .crossfade(if (reducedMotion) 0 else 180)
+                .build()
+        }
     }
     val painter = rememberAsyncImagePainter(model = imageRequest)
 

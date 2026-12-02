@@ -1,17 +1,21 @@
 package com.example.ui.screens.hidden
 
 import android.app.Activity
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,10 +28,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +48,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -86,27 +93,115 @@ fun PrivateVaultScreen(
     val ownerActivity = LocalActivityResultRegistryOwner.current as? Activity
     val activity = remember(context, ownerActivity) { ownerActivity ?: context.findActivity() }
 
-    BackHandler {
-        viewModel.lockPrivateVault()
-        onBack()
-    }
-
     val isUnlocked by viewModel.isPrivateVaultUnlocked.collectAsStateWithLifecycle()
+    val isPreferencesLoaded by viewModel.isPreferencesLoaded.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
     val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-    val vaultProgress by viewModel.vaultOperationProgress.collectAsStateWithLifecycle()
+    val vaultOperationState by viewModel.vaultOperationState.collectAsStateWithLifecycle()
+    val vaultNoticeMessage by viewModel.vaultNoticeMessage.collectAsStateWithLifecycle()
     val inactivitySeconds by viewModel.inactivityRemainingSeconds.collectAsStateWithLifecycle()
+    val lockoutSeconds by viewModel.pinLockoutRemainingSeconds.collectAsStateWithLifecycle()
+    val selectedVaultIds by viewModel.selectedVaultVideoIds.collectAsStateWithLifecycle()
+
+    LaunchedEffect(vaultNoticeMessage) {
+        vaultNoticeMessage?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.consumeVaultNotice()
+        }
+    }
     val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
     val dockBottomPadding = LocalDockBottomPadding.current
 
+    var isSelectionMode by remember { mutableStateOf(false) }
+    LaunchedEffect(isUnlocked, hiddenVideos) {
+        if (!isUnlocked || hiddenVideos.isEmpty()) {
+            isSelectionMode = false
+        }
+    }
+
+    BackHandler {
+        if (isUnlocked && isSelectionMode) {
+            isSelectionMode = false
+            viewModel.clearVaultSelection()
+        } else {
+            viewModel.lockPrivateVault()
+            onBack()
+        }
+    }
+
     var enteredPin by remember { mutableStateOf("") }
+    var setupFirstPin by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pinErrorTrigger by remember { mutableIntStateOf(0) }
     val pinShakeOffset = remember { Animatable(0f) }
+
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
+    var pendingDeleteTargets by remember { mutableStateOf<List<VideoEntity>?>(null) }
     var showSecurityInfoDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
+    var showSecurityControlsSheet by remember { mutableStateOf(false) }
+    var showChangePinDialog by remember { mutableStateOf(false) }
+    var showImportSourceSheet by remember { mutableStateOf(false) }
+    var showLibraryImportDialog by remember { mutableStateOf(false) }
+
+    // Async total vault size calculation off the main thread
+    var totalSizeBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(hiddenVideos, isUnlocked) {
+        totalSizeBytes = if (isUnlocked && hiddenVideos.isNotEmpty()) {
+            viewModel.vaultManager.getVaultSizeBytes()
+        } else {
+            0L
+        }
+    }
+
+    // Play-policy compliant Android Photo Picker + SAF fallback for importing device videos straight to vault
+    val deviceDocumentFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        viewModel.clearVaultAutoLockSuppression()
+        if (uris.isNotEmpty()) {
+            viewModel.importExternalUrisToVault(uris) { count ->
+                val msg = if (count > 0) {
+                    "Encrypted $count video${if (count == 1) "" else "s"} into Private Vault"
+                } else {
+                    "Unable to import selected video"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val devicePhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris: List<Uri> ->
+        viewModel.clearVaultAutoLockSuppression()
+        if (uris.isNotEmpty()) {
+            viewModel.importExternalUrisToVault(uris) { count ->
+                val msg = if (count > 0) {
+                    "Encrypted $count video${if (count == 1) "" else "s"} into Private Vault"
+                } else {
+                    "Unable to import selected video"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val launchDeviceVideoPicker: () -> Unit = {
+        viewModel.suppressVaultAutoLockForExternalFlow()
+        try {
+            devicePhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        } catch (_: Throwable) {
+            try {
+                deviceDocumentFallbackLauncher.launch(arrayOf("video/*"))
+            } catch (_: Throwable) {
+                viewModel.clearVaultAutoLockSuppression()
+                Toast.makeText(context, "No video picker available on device", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val vaultGridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -133,10 +228,19 @@ fun PrivateVaultScreen(
 
     val hasPinConfigured = preferences.privateVaultPin.isNotEmpty()
     val isBiometricAvailable = remember { viewModel.vaultManager.isBiometricSupported() }
+    val biometricEnabledAndReady = hasPinConfigured &&
+        preferences.privateVaultBiometric &&
+        isBiometricAvailable &&
+        lockoutSeconds == 0
 
-    // Auto-launch biometrics if configured & supported on first entry
-    LaunchedEffect(isUnlocked, isBiometricAvailable) {
-        if (!isUnlocked && hasPinConfigured && isBiometricAvailable && activity != null) {
+    // Auto-launch biometrics only when enabled in settings, PIN is configured, and not locked out
+    LaunchedEffect(
+        isUnlocked,
+        isPreferencesLoaded,
+        biometricEnabledAndReady,
+        activity
+    ) {
+        if (!isUnlocked && isPreferencesLoaded && biometricEnabledAndReady && activity != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 viewModel.vaultManager.showBiometricPrompt(
                     activity = activity,
@@ -144,11 +248,16 @@ fun PrivateVaultScreen(
                         viewModel.unlockPrivateVaultWithBiometrics()
                     },
                     onError = {
-                        // User cancelled or fallback to PIN
+                        // Fallback cleanly to PIN keypad
                     }
                 )
             }
         }
+    }
+
+    val effectiveErrorText = when {
+        lockoutSeconds > 0 -> "Too many incorrect attempts. Try again in ${lockoutSeconds}s"
+        else -> errorMessage
     }
 
     Scaffold(
@@ -160,7 +269,11 @@ fun PrivateVaultScreen(
                     title = {
                         Column {
                             Text(
-                                text = if (isUnlocked) "Private Media Vault" else "Vault Security Lock",
+                                text = when {
+                                    isUnlocked && isSelectionMode -> "${selectedVaultIds.size} Selected"
+                                    isUnlocked -> "Private Media Vault"
+                                    else -> "Vault Security Lock"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -182,77 +295,163 @@ fun PrivateVaultScreen(
                     navigationIcon = {
                         ToWatchExpressiveBackButton(
                             onClick = {
-                                viewModel.lockPrivateVault()
-                                onBack()
+                                if (isUnlocked && isSelectionMode) {
+                                    isSelectionMode = false
+                                    viewModel.clearVaultSelection()
+                                } else {
+                                    viewModel.lockPrivateVault()
+                                    onBack()
+                                }
                             }
                         )
                     },
                     actions = {
-                        IconButton(
-                            onClick = { showSecurityInfoDialog = true },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = "Security Info",
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = isUnlocked,
-                            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(MotionSpecs.motionTween(false, 180)) + scaleIn(initialScale = 0.85f),
-                            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(MotionSpecs.motionTween(false, 130)) + scaleOut(targetScale = 0.85f)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { showImportDialog = true },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "Import Video",
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { viewModel.lockPrivateVault() },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Lock,
-                                        contentDescription = "Lock Vault",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(21.dp)
-                                    )
+                        if (isUnlocked && isSelectionMode) {
+                            val allSelected = hiddenVideos.isNotEmpty() && selectedVaultIds.size == hiddenVideos.size
+                            TextButton(
+                                onClick = {
+                                    if (allSelected) {
+                                        viewModel.clearVaultSelection()
+                                    } else {
+                                        viewModel.selectAllVaultVideos(hiddenVideos)
+                                    }
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text(if (allSelected) "None" else "All")
+                            }
+                            IconButton(
+                                onClick = {
+                                    isSelectionMode = false
+                                    viewModel.clearVaultSelection()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Exit Selection")
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { showSecurityInfoDialog = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = "Security Info",
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = isUnlocked,
+                                enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(MotionSpecs.motionTween(false, 180)) + scaleIn(initialScale = 0.85f),
+                                exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(MotionSpecs.motionTween(false, 130)) + scaleOut(targetScale = 0.85f)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (hiddenVideos.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                viewModel.clearVaultSelection()
+                                                isSelectionMode = true
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("vault_select_mode_btn")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.SelectAll,
+                                                contentDescription = "Select Videos",
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { showSecurityControlsSheet = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("vault_security_settings_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Tune,
+                                            contentDescription = "Vault Security Settings",
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showImportSourceSheet = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("vault_import_top_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = "Import Video",
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            enteredPin = ""
+                                            setupFirstPin = null
+                                            errorMessage = null
+                                            viewModel.lockPrivateVault()
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("vault_lock_now_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Lock,
+                                            contentDescription = "Lock Vault",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 )
                 ToWatchGlass.ScrollReactiveDivider(isScrolled = isScrolled)
+                AnimatedVisibility(
+                    visible = isUnlocked && vaultOperationState != null,
+                    enter = if (reducedMotion) MotionSpecs.reducedEnter else expandVertically() + fadeIn(MotionSpecs.motionTween(false, 180)),
+                    exit = if (reducedMotion) MotionSpecs.reducedExit else shrinkVertically() + fadeOut(MotionSpecs.motionTween(false, 150))
+                ) {
+                    vaultOperationState?.let { op ->
+                        VaultOperationProgressBanner(
+                            state = op,
+                            reducedMotion = reducedMotion,
+                            onCancel = { viewModel.cancelVaultOperation() },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         },
         floatingActionButton = {
             AnimatedVisibility(
-                visible = isUnlocked,
+                visible = isUnlocked && !isSelectionMode,
                 enter = if (reducedMotion) MotionSpecs.reducedEnter else scaleIn(MotionSpecs.CupertinoBounceSpring, initialScale = 0.8f) + fadeIn(MotionSpecs.motionTween(false, 180)),
                 exit = if (reducedMotion) MotionSpecs.reducedExit else scaleOut(MotionSpecs.CupertinoFloatSpring, targetScale = 0.8f) + fadeOut(MotionSpecs.motionTween(false, 130))
             ) {
                 ExtendedFloatingActionButton(
-                    onClick = { showImportDialog = true },
+                    onClick = { showImportSourceSheet = true },
                     shape = ToWatchGlass.SquircleShape,
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("Import Video") },
                     containerColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.navigationBarsPadding()
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .testTag("vault_fab_import")
                 )
             }
         },
-        modifier = modifier.pointerInput(Unit) {
+        modifier = modifier.pointerInput(isUnlocked) {
             awaitPointerEventScope {
                 while (true) {
                     awaitPointerEvent(PointerEventPass.Initial)
-                    viewModel.resetInactivityTimer()
+                    if (isUnlocked) {
+                        viewModel.resetInactivityTimer()
+                    }
                 }
             }
         }
@@ -267,25 +466,46 @@ fun PrivateVaultScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 val onKeypadClick: (String) -> Unit = { key ->
-                    errorMessage = null
-                    when (key) {
-                        "CLEAR" -> enteredPin = ""
-                        "DEL" -> {
-                            if (enteredPin.isNotEmpty()) {
-                                enteredPin = enteredPin.dropLast(1)
+                    if (isPreferencesLoaded && lockoutSeconds == 0) {
+                        errorMessage = null
+                        when (key) {
+                            "CLEAR" -> enteredPin = ""
+                            "DEL" -> {
+                                if (enteredPin.isNotEmpty()) {
+                                    enteredPin = enteredPin.dropLast(1)
+                                }
                             }
-                        }
-                        else -> {
-                            if (enteredPin.length < 4) {
-                                val newPin = enteredPin + key
-                                enteredPin = newPin
-                                if (newPin.length == 4) {
-                                    val success = viewModel.unlockPrivateVault(newPin)
-                                    if (!success) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        pinErrorTrigger++
-                                        errorMessage = "Incorrect PIN. Try again."
-                                        enteredPin = ""
+                            else -> {
+                                if (enteredPin.length < 4) {
+                                    val newPin = enteredPin + key
+                                    enteredPin = newPin
+                                    if (newPin.length == 4) {
+                                        if (!hasPinConfigured) {
+                                            val first = setupFirstPin
+                                            if (first == null) {
+                                                setupFirstPin = newPin
+                                                enteredPin = ""
+                                            } else if (first == newPin) {
+                                                setupFirstPin = null
+                                                enteredPin = ""
+                                                viewModel.setupPrivateVaultPin(newPin)
+                                                Toast.makeText(context, "Vault PIN set", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                pinErrorTrigger++
+                                                errorMessage = "PINs did not match. Start again."
+                                                setupFirstPin = null
+                                                enteredPin = ""
+                                            }
+                                        } else {
+                                            val success = viewModel.unlockPrivateVault(newPin)
+                                            if (!success) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                pinErrorTrigger++
+                                                errorMessage = "Incorrect PIN. Try again."
+                                            }
+                                            enteredPin = ""
+                                        }
                                     }
                                 }
                             }
@@ -294,7 +514,7 @@ fun PrivateVaultScreen(
                 }
 
                 val onBiometricClick: () -> Unit = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activity != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activity != null && biometricEnabledAndReady) {
                         viewModel.vaultManager.showBiometricPrompt(
                             activity = activity,
                             onSuccess = {
@@ -307,8 +527,19 @@ fun PrivateVaultScreen(
                     }
                 }
 
+                val lockTitle = when {
+                    hasPinConfigured -> "Enter 4-Digit Security PIN"
+                    setupFirstPin != null -> "Confirm 4-Digit Vault PIN"
+                    else -> "Set a 4-Digit Vault PIN"
+                }
+                val lockSubtitle = when {
+                    hasPinConfigured -> "Protected with Android Keystore AES-256-GCM encryption"
+                    setupFirstPin != null -> "Re-enter your 4-digit PIN to confirm"
+                    else -> "Create a master PIN to hardware-encrypt your private videos"
+                }
+
                 AnimatedContent(
-                    targetState = isUnlocked,
+                    targetState = Pair(isUnlocked, isPreferencesLoaded),
                     transitionSpec = {
                         if (reducedMotion) {
                             MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
@@ -319,23 +550,124 @@ fun PrivateVaultScreen(
                     },
                     label = "vault_lock_unlock_transition",
                     modifier = Modifier.fillMaxSize()
-                ) { unlocked ->
-                if (!unlocked) {
-                    val useTwoPaneLandscape = metrics.isLandscape && metrics.widthClass != AppWidthClass.EXPANDED && !metrics.isNarrowPhone
-                    if (useTwoPaneLandscape) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .navigationBarsPadding()
-                                .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(24.dp)
+                ) { (unlocked, prefsReady) ->
+                    if (!unlocked && !prefsReady) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            // Left Pane: Status, PIN dots & Biometrics
+                            CircularProgressIndicator()
+                        }
+                    } else if (!unlocked) {
+                        val useTwoPaneLandscape = metrics.isLandscape && metrics.widthClass != AppWidthClass.EXPANDED && !metrics.isNarrowPhone
+                        if (useTwoPaneLandscape) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(24.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .verticalScroll(rememberScrollState()),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        modifier = Modifier.size(66.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Shield,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = lockTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = lockSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    PinDotsRow(
+                                        enteredPinLength = enteredPin.length,
+                                        dotSize = 18.dp,
+                                        shakeOffsetPx = pinShakeOffset.value,
+                                        hasError = effectiveErrorText != null,
+                                        reducedMotion = reducedMotion
+                                    )
+                                    AnimatedVisibility(
+                                        visible = effectiveErrorText != null,
+                                        enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(MotionSpecs.motionTween(false, 150)) + expandVertically(),
+                                        exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(MotionSpecs.motionTween(false, 120)) + shrinkVertically()
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = effectiveErrorText.orEmpty(),
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.testTag("vault_pin_error_text")
+                                            )
+                                        }
+                                    }
+                                    if (biometricEnabledAndReady && activity != null) {
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        OutlinedButton(
+                                            onClick = onBiometricClick,
+                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                                                .testTag("vault_biometric_btn")
+                                        ) {
+                                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Unlock with Biometrics")
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .verticalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PinKeypadGrid(
+                                        buttonSize = 58.dp,
+                                        rowSpacing = 8.dp,
+                                        colSpacing = 14.dp,
+                                        enabled = lockoutSeconds == 0,
+                                        onKeyPress = onKeypadClick
+                                    )
+                                }
+                            }
+                        } else {
                             Column(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .verticalScroll(rememberScrollState()),
+                                    .fillMaxSize()
+                                    .navigationBarsPadding()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
@@ -343,48 +675,54 @@ fun PrivateVaultScreen(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                     border = ToWatchGlass.optionalCardBorder(),
-                                    modifier = Modifier.size(66.dp)
+                                    modifier = Modifier.size(68.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.Shield,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(32.dp)
+                                            modifier = Modifier.size(34.dp)
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
                                 Text(
-                                    text = if (hasPinConfigured) "Enter 4-Digit Security PIN" else "Set a 4-Digit Vault PIN",
+                                    text = lockTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center
                                 )
+
                                 Text(
-                                    text = if (hasPinConfigured) "Protected with Android Keystore AES-256-GCM" else "Create a master PIN to encrypt private videos",
+                                    text = lockSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp)
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
                                 PinDotsRow(
                                     enteredPinLength = enteredPin.length,
-                                    dotSize = 18.dp,
+                                    dotSize = 20.dp,
                                     shakeOffsetPx = pinShakeOffset.value,
-                                    hasError = errorMessage != null,
+                                    hasError = effectiveErrorText != null,
                                     reducedMotion = reducedMotion
                                 )
+
                                 AnimatedVisibility(
-                                    visible = errorMessage != null,
+                                    visible = effectiveErrorText != null,
                                     enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(MotionSpecs.motionTween(false, 150)) + expandVertically(),
                                     exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(MotionSpecs.motionTween(false, 120)) + shrinkVertically()
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Spacer(modifier = Modifier.height(10.dp))
                                         Text(
-                                            text = errorMessage.orEmpty(),
+                                            text = effectiveErrorText.orEmpty(),
                                             color = MaterialTheme.colorScheme.error,
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,
@@ -393,12 +731,25 @@ fun PrivateVaultScreen(
                                         )
                                     }
                                 }
-                                if (isBiometricAvailable && activity != null) {
-                                    Spacer(modifier = Modifier.height(14.dp))
+
+                                Spacer(modifier = Modifier.height(if (metrics.isShortHeight) 14.dp else 24.dp))
+
+                                PinKeypadGrid(
+                                    buttonSize = if (metrics.isShortHeight) 58.dp else 72.dp,
+                                    rowSpacing = if (metrics.isShortHeight) 8.dp else 12.dp,
+                                    colSpacing = if (metrics.isShortHeight) 14.dp else 20.dp,
+                                    enabled = lockoutSeconds == 0,
+                                    onKeyPress = onKeypadClick
+                                )
+
+                                if (biometricEnabledAndReady && activity != null) {
+                                    Spacer(modifier = Modifier.height(18.dp))
                                     OutlinedButton(
                                         onClick = onBiometricClick,
                                         shape = RoundedCornerShape(24.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                                            .testTag("vault_biometric_btn")
                                     ) {
                                         Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -406,272 +757,240 @@ fun PrivateVaultScreen(
                                     }
                                 }
                             }
-
-                            // Right Pane: Compact Keypad
+                        }
+                    } else {
+                        // Unlocked Private Videos List
+                        if (hiddenVideos.isEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .verticalScroll(rememberScrollState()),
+                                    .fillMaxSize()
+                                    .navigationBarsPadding(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                PinKeypadGrid(
-                                    buttonSize = 58.dp,
-                                    rowSpacing = 8.dp,
-                                    colSpacing = 14.dp,
-                                    onKeyPress = onKeypadClick
-                                )
-                            }
-                        }
-                    } else {
-                        // Portrait / Tablet Centered Scrollable Keypad Screen
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .navigationBarsPadding()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                border = ToWatchGlass.optionalCardBorder(),
-                                modifier = Modifier.size(68.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .widthIn(max = 460.dp)
+                                        .padding(20.dp)
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Default.Shield,
+                                        Icons.Default.LockOpen,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(54.dp),
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Text(
-                                text = if (hasPinConfigured) "Enter 4-Digit Security PIN" else "Set a 4-Digit Vault PIN",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            Text(
-                                text = if (hasPinConfigured) "Protected with Android Keystore AES-256-GCM encryption" else "Create a master PIN to hardware-encrypt your private videos",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            PinDotsRow(
-                                enteredPinLength = enteredPin.length,
-                                dotSize = 20.dp,
-                                shakeOffsetPx = pinShakeOffset.value,
-                                hasError = errorMessage != null,
-                                reducedMotion = reducedMotion
-                            )
-
-                            AnimatedVisibility(
-                                visible = errorMessage != null,
-                                enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(MotionSpecs.motionTween(false, 150)) + expandVertically(),
-                                exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(MotionSpecs.motionTween(false, 120)) + shrinkVertically()
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(14.dp))
                                     Text(
-                                        text = errorMessage.orEmpty(),
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.testTag("vault_pin_error_text")
+                                        "Secure Vault is Empty",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(if (metrics.isShortHeight) 14.dp else 24.dp))
-
-                            PinKeypadGrid(
-                                buttonSize = if (metrics.isShortHeight) 58.dp else 72.dp,
-                                rowSpacing = if (metrics.isShortHeight) 8.dp else 12.dp,
-                                colSpacing = if (metrics.isShortHeight) 14.dp else 20.dp,
-                                onKeyPress = onKeypadClick
-                            )
-
-                            if (isBiometricAvailable && activity != null) {
-                                Spacer(modifier = Modifier.height(18.dp))
-                                OutlinedButton(
-                                    onClick = onBiometricClick,
-                                    shape = RoundedCornerShape(24.dp),
-                                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
-                                ) {
-                                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Unlock with Biometrics")
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // Unlocked Private Videos List
-                    if (hiddenVideos.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .navigationBarsPadding(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .widthIn(max = 460.dp)
-                                    .padding(20.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.LockOpen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(54.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    "Secure Vault is Empty",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    "Import videos to physically encrypt and remove them from your public gallery.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(20.dp))
-                                Button(
-                                    onClick = { showImportDialog = true },
-                                    shape = CircleShape,
-                                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Import Video to Vault")
-                                }
-                            }
-                        }
-                    } else {
-                        val cols = metrics.listColumns
-                        Box(modifier = Modifier.fillMaxSize()) {
-                        LazyVerticalGrid(
-                            state = vaultGridState,
-                            columns = GridCells.Fixed(cols),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .elasticOverscrollContainer(isVertical = true),
-                            contentPadding = PaddingValues(
-                                start = metrics.horizontalPadding,
-                                end = metrics.horizontalPadding,
-                                top = 10.dp,
-                                bottom = 80.dp + dockBottomPadding
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing),
-                            verticalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing)
-                        ) {
-                            item(
-                                key = "vault_summary_card",
-                                contentType = "vault_summary",
-                                span = { GridItemSpan(cols) }
-                            ) {
-                                val totalSizeBytes = remember(hiddenVideos) {
-                                    viewModel.vaultManager.getVaultSizeBytes()
-                                }
-                                Card(
-                                    shape = ToWatchGlass.CardShape,
-                                    colors = ToWatchGlass.cardColors(emphasized = true),
-                                    border = ToWatchGlass.optionalCardBorder(),
-                                    elevation = ToWatchGlass.cardElevation(emphasized = true),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(ToWatchGlass.HeroCardPadding),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        "Import videos from your library or device picker to physically encrypt and isolate them.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    Button(
+                                        onClick = { showImportSourceSheet = true },
+                                        shape = CircleShape,
+                                        modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier.size(ToWatchGlass.BadgeSize)
+                                        Icon(Icons.Default.Add, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Import Video to Vault")
+                                    }
+                                }
+                            }
+                        } else {
+                            val cols = metrics.listColumns
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                LazyVerticalGrid(
+                                    state = vaultGridState,
+                                    columns = GridCells.Fixed(cols),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .elasticOverscrollContainer(isVertical = true),
+                                    contentPadding = PaddingValues(
+                                        start = metrics.horizontalPadding,
+                                        end = metrics.horizontalPadding,
+                                        top = 10.dp,
+                                        bottom = if (isSelectionMode) 112.dp + dockBottomPadding else 80.dp + dockBottomPadding
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing),
+                                    verticalArrangement = Arrangement.spacedBy(ToWatchGlass.SectionSpacing)
+                                ) {
+                                    item(
+                                        key = "vault_summary_card",
+                                        contentType = "vault_summary",
+                                        span = { GridItemSpan(cols) }
+                                    ) {
+                                        Card(
+                                            shape = ToWatchGlass.CardShape,
+                                            colors = ToWatchGlass.cardColors(emphasized = true),
+                                            border = ToWatchGlass.optionalCardBorder(),
+                                            elevation = ToWatchGlass.cardElevation(emphasized = true),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    Icons.Default.Security,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
-                                                )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(ToWatchGlass.HeroCardPadding),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                    modifier = Modifier.size(ToWatchGlass.BadgeSize)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Default.Security,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${hiddenVideos.size} Encrypted Video${if (hiddenVideos.size == 1) "" else "s"}",
+                                                        fontWeight = FontWeight.Bold,
+                                                        style = MaterialTheme.typography.bodyLarge
+                                                    )
+                                                    Text(
+                                                        text = "Vault Size: ${MediaRepository.formatBytes(totalSizeBytes)} • AES-256-GCM",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${hiddenVideos.size} Encrypted Video${if (hiddenVideos.size == 1) "" else "s"}",
-                                                fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.bodyLarge
-                                            )
-                                            Text(
-                                                text = "Vault Size: ${MediaRepository.formatBytes(totalSizeBytes)} • AES-256-GCM",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                    }
+
+                                    itemsIndexed(
+                                        items = hiddenVideos,
+                                        key = { _, video -> video.id },
+                                        contentType = { _, _ -> "vault_video_row" }
+                                    ) { index, video ->
+                                        VideoListRow(
+                                            video = video,
+                                            onClick = { onVideoClick(video) },
+                                            onMoreClick = { selectedVideoForAction = video },
+                                            isSelected = selectedVaultIds.contains(video.id),
+                                            isSelectionMode = isSelectionMode,
+                                            onSelectToggle = { viewModel.toggleVaultVideoSelection(video.id) },
+                                            onLongClick = {
+                                                if (!isSelectionMode) {
+                                                    isSelectionMode = true
+                                                    viewModel.clearVaultSelection()
+                                                }
+                                                viewModel.toggleVaultVideoSelection(video.id)
+                                            },
+                                            displayConfig = displayConfig,
+                                            horizontalMargin = 0.dp,
+                                            verticalMargin = 0.dp,
+                                            modifier = Modifier
+                                                .scrollRevealItem(
+                                                    key = "vault_${video.id}",
+                                                    index = index,
+                                                    registry = revealedKeys
+                                                )
+                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        )
+                                    }
+                                }
+
+                                // Batch Action Floating Bar in Multi-Select Mode
+                                AnimatedVisibility(
+                                    visible = isSelectionMode,
+                                    enter = if (reducedMotion) MotionSpecs.reducedEnter else slideInVertically { it } + fadeIn(),
+                                    exit = if (reducedMotion) MotionSpecs.reducedExit else slideOutVertically { it } + fadeOut(),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = metrics.horizontalPadding, vertical = 14.dp)
+                                ) {
+                                    val selectedList = remember(hiddenVideos, selectedVaultIds) {
+                                        hiddenVideos.filter { selectedVaultIds.contains(it.id) }
+                                    }
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(emphasized = true),
+                                        border = ToWatchGlass.optionalCardBorder(selected = true),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (selectedList.isNotEmpty()) {
+                                                        viewModel.restoreVaultVideos(selectedList) { _, _ ->
+                                                            isSelectionMode = false
+                                                        }
+                                                    }
+                                                },
+                                                enabled = selectedList.isNotEmpty(),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .testTag("vault_batch_restore_btn")
+                                            ) {
+                                                Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Restore (${selectedList.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    if (selectedList.isNotEmpty()) {
+                                                        pendingDeleteTargets = selectedList
+                                                    }
+                                                },
+                                                enabled = selectedList.isNotEmpty(),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.error,
+                                                    contentColor = MaterialTheme.colorScheme.onError
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .testTag("vault_batch_delete_btn")
+                                            ) {
+                                                Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Delete (${selectedList.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            itemsIndexed(
-                                items = hiddenVideos,
-                                key = { _, video -> video.id },
-                                contentType = { _, _ -> "vault_video_row" }
-                            ) { index, video ->
-                                VideoListRow(
-                                    video = video,
-                                    onClick = { onVideoClick(video) },
-                                    onMoreClick = { selectedVideoForAction = video },
-                                    displayConfig = displayConfig,
-                                    horizontalMargin = 0.dp,
-                                    verticalMargin = 0.dp,
+                                ScrollToTopPill(
+                                    visible = showScrollToTop && hiddenVideos.isNotEmpty() && !isSelectionMode,
+                                    onClick = {
+                                        scope.launch {
+                                            if (reducedMotion) {
+                                                vaultGridState.scrollToItem(0)
+                                            } else {
+                                                vaultGridState.animateScrollToItem(0)
+                                            }
+                                        }
+                                    },
                                     modifier = Modifier
-                                        .scrollRevealItem(
-                                            key = "vault_${video.id}",
-                                            index = index,
-                                            registry = revealedKeys
-                                        )
-                                        .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 16.dp, bottom = 88.dp + dockBottomPadding)
                                 )
                             }
                         }
-
-                        ScrollToTopPill(
-                            visible = showScrollToTop && hiddenVideos.isNotEmpty(),
-                            onClick = {
-                                scope.launch {
-                                    if (reducedMotion) {
-                                        vaultGridState.scrollToItem(0)
-                                    } else {
-                                        vaultGridState.animateScrollToItem(0)
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 88.dp + dockBottomPadding)
-                        )
-                        }
                     }
-                }
                 }
             }
         }
@@ -742,8 +1061,25 @@ fun PrivateVaultScreen(
                 )
 
                 ListItem(
+                    headlineContent = { Text("Select Multiple") },
+                    supportingContent = { Text("Batch restore or permanently delete vault items") },
+                    leadingContent = { Icon(Icons.Default.SelectAll, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            selectedVideoForAction = null
+                            isSelectionMode = true
+                            viewModel.clearVaultSelection()
+                            viewModel.toggleVaultVideoSelection(video.id)
+                        }
+                )
+
+                ListItem(
                     headlineContent = { Text("Restore to Gallery (Unhide)") },
-                    supportingContent = { Text("Decrypts file and returns it to Movies folder") },
+                    supportingContent = { Text("Decrypts & returns to original folder (or Movies)") },
                     leadingContent = { Icon(Icons.Default.LockOpen, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier
@@ -752,14 +1088,9 @@ fun PrivateVaultScreen(
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             selectedVideoForAction = null
-                            viewModel.restoreVideoFromVault(video) { success ->
-                                if (success) {
-                                    Toast.makeText(context, "Video restored to Gallery", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Failed to restore video", Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                            viewModel.restoreVideoFromVault(video)
                         }
+                        .testTag("vault_restore_action_item")
                 )
 
                 ListItem(
@@ -773,62 +1104,60 @@ fun PrivateVaultScreen(
                         .clip(ToWatchGlass.RowShape)
                         .clickable {
                             selectedVideoForAction = null
-                            viewModel.deleteVaultVideo(video)
-                            Toast.makeText(context, "Video permanently deleted", Toast.LENGTH_SHORT).show()
+                            pendingDeleteTargets = listOf(video)
                         }
                 )
             }
         }
     }
 
-    // Import from Gallery Dialog
-    if (showImportDialog) {
-        val availableVideos = remember(rawVideos) { rawVideos.filter { !it.isHidden } }
+    // Permanent Delete Confirmation Dialog (Single & Batch)
+    pendingDeleteTargets?.let { targets ->
         AlertDialog(
-            onDismissRequest = { showImportDialog = false },
+            onDismissRequest = { pendingDeleteTargets = null },
             shape = ToWatchGlass.DialogShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Select Video to Encrypt") },
+            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = {
+                Text(
+                    if (targets.size == 1) "Delete Video Permanently?" else "Delete ${targets.size} Videos Permanently?"
+                )
+            },
             text = {
-                if (availableVideos.isEmpty()) {
-                    Text("No public gallery videos available to import.")
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 350.dp)
-                    ) {
-                        items(
-                            items = availableVideos,
-                            key = { it.id },
-                            contentType = { "vault_import_row" }
-                        ) { video ->
-                            ListItem(
-                                headlineContent = { Text(video.title, maxLines = 1, fontWeight = FontWeight.SemiBold) },
-                                supportingContent = { Text("${video.resolution} • ${MediaRepository.formatBytes(video.fileSize)}") },
-                                leadingContent = { Icon(Icons.Default.VideoFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
-                                    .clip(ToWatchGlass.RowShape)
-                                    .clickable {
-                                        showImportDialog = false
-                                        viewModel.moveVideoToVault(video) { success ->
-                                            if (success) {
-                                                Toast.makeText(context, "'${video.title}' encrypted into vault", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                Toast.makeText(context, "Failed to import video into vault", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    }
-                            )
-                        }
+                Text(
+                    if (targets.size == 1) {
+                        "'${targets.first().title}' and its encrypted backup will be permanently erased and cannot be recovered."
+                    } else {
+                        "These ${targets.size} encrypted vault videos will be permanently erased and cannot be recovered."
                     }
-                }
+                )
             },
             confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteTargets = null
+                        if (targets.size == 1) {
+                            viewModel.deleteVaultVideo(targets.first())
+                            Toast.makeText(context, "Video permanently deleted", Toast.LENGTH_SHORT).show()
+                        } else {
+                            viewModel.deleteVaultVideos(targets) { deleted ->
+                                isSelectionMode = false
+                                Toast.makeText(context, "Permanently deleted $deleted videos", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Text("Delete Forever")
+                }
+            },
+            dismissButton = {
                 TextButton(
-                    onClick = { showImportDialog = false },
+                    onClick = { pendingDeleteTargets = null },
                     modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel")
@@ -837,41 +1166,402 @@ fun PrivateVaultScreen(
         )
     }
 
-    // Encryption / Decryption Progress Dialog
-    vaultProgress?.let { progress ->
+    // Import Source Picker Sheet (Device Picker vs App Library)
+    if (showImportSourceSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showImportSourceSheet = false },
+            shape = ToWatchGlass.SheetShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 28.dp)
+            ) {
+                Text(
+                    text = "Import to Private Vault",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Choose how to add videos into hardware-encrypted vault storage",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                ToWatchGlass.subtleDivider()
+                Spacer(modifier = Modifier.height(8.dp))
+
+                ListItem(
+                    headlineContent = { Text("Choose from Device", fontWeight = FontWeight.SemiBold) },
+                    supportingContent = { Text("Copy & encrypt videos via Android Photo Picker") },
+                    leadingContent = {
+                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            showImportSourceSheet = false
+                            launchDeviceVideoPicker()
+                        }
+                        .testTag("vault_import_device_picker_btn")
+                )
+
+                ListItem(
+                    headlineContent = { Text("Move from App Library", fontWeight = FontWeight.SemiBold) },
+                    supportingContent = { Text("Select videos from To Watch & remove originals from gallery") },
+                    leadingContent = {
+                        Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            showImportSourceSheet = false
+                            showLibraryImportDialog = true
+                        }
+                        .testTag("vault_import_library_btn")
+                )
+            }
+        }
+    }
+
+    // App Library Multi-Select Import Dialog
+    if (showLibraryImportDialog) {
+        val availableVideos = remember(rawVideos) { rawVideos.filter { !it.isHidden } }
+        var pickedIds by remember(showLibraryImportDialog) { mutableStateOf(emptySet<String>()) }
+
         AlertDialog(
-            onDismissRequest = {},
+            onDismissRequest = { showLibraryImportDialog = false },
             shape = ToWatchGlass.DialogShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Processing Private Media") },
-            text = {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Hardware Encrypting (AES-256-GCM)...",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    val animatedVaultProgress by animateFloatAsState(
-                        targetValue = progress.coerceIn(0f, 1f),
-                        animationSpec = MotionSpecs.motionTween(reducedMotion, 220),
-                        label = "vault_op_progress"
-                    )
-                    LinearProgressIndicator(
-                        progress = { animatedVaultProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "${(progress * 100).toInt()}%",
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    Text("Move to Vault", modifier = Modifier.weight(1f))
+                    if (availableVideos.isNotEmpty()) {
+                        val allPicked = pickedIds.size == availableVideos.size
+                        TextButton(
+                            onClick = {
+                                pickedIds = if (allPicked) emptySet() else availableVideos.map { it.id }.toSet()
+                            }
+                        ) {
+                            Text(if (allPicked) "None" else "All")
+                        }
+                    }
                 }
             },
-            confirmButton = {}
+            text = {
+                if (availableVideos.isEmpty()) {
+                    Text("No public gallery videos available to move.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                    ) {
+                        items(
+                            items = availableVideos,
+                            key = { it.id },
+                            contentType = { "vault_import_row" }
+                        ) { video ->
+                            val isChecked = pickedIds.contains(video.id)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                                    .clip(ToWatchGlass.RowShape)
+                                    .clickable {
+                                        pickedIds = if (isChecked) pickedIds - video.id else pickedIds + video.id
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = {
+                                        pickedIds = if (isChecked) pickedIds - video.id else pickedIds + video.id
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = video.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        text = "${video.resolution} • ${MediaRepository.formatBytes(video.fileSize)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targets = availableVideos.filter { pickedIds.contains(it.id) }
+                        showLibraryImportDialog = false
+                        viewModel.moveVideosToVault(targets) { moved, pendingConsent ->
+                            val msg = when {
+                                pendingConsent > 0 -> "Confirm gallery removal to finish securing $pendingConsent video(s)"
+                                moved > 0 -> "Encrypted $moved video${if (moved == 1) "" else "s"} into vault"
+                                else -> "No videos were moved to vault"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = pickedIds.isNotEmpty(),
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Text("Encrypt (${pickedIds.size})")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLibraryImportDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Security Controls Sheet (Change PIN, Biometrics Toggle, Auto-Lock Timeout, Lock Now)
+    if (showSecurityControlsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSecurityControlsSheet = false },
+            shape = ToWatchGlass.SheetShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Vault Security Controls",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                ToWatchGlass.subtleDivider()
+
+                ListItem(
+                    headlineContent = { Text("Change Vault PIN", fontWeight = FontWeight.SemiBold) },
+                    supportingContent = { Text("Verify current PIN and choose a new 4-digit PIN") },
+                    leadingContent = { Icon(Icons.Default.Pin, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            showSecurityControlsSheet = false
+                            showChangePinDialog = true
+                        }
+                )
+
+                if (isBiometricAvailable || preferences.privateVaultBiometric) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                            .clip(ToWatchGlass.RowShape)
+                            .clickable {
+                                scope.launch {
+                                    viewModel.preferencesManager.setPrivateVaultBiometric(!preferences.privateVaultBiometric)
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Biometric Unlock", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Allow fingerprint / face authentication",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.privateVaultBiometric,
+                            onCheckedChange = { enabled ->
+                                scope.launch { viewModel.preferencesManager.setPrivateVaultBiometric(enabled) }
+                            }
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(
+                        text = "Auto-Lock Timeout",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(30, 60, 120, 300).forEach { seconds ->
+                            val selected = preferences.privateVaultAutoLockSeconds == seconds
+                            val label = if (seconds >= 60) "${seconds / 60}m" else "${seconds}s"
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.setPrivateVaultAutoLockSeconds(seconds) },
+                                label = { Text(label) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        showSecurityControlsSheet = false
+                        viewModel.lockPrivateVault()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Lock Vault Now")
+                }
+            }
+        }
+    }
+
+    // Verified Change PIN Dialog inside Private Vault
+    if (showChangePinDialog) {
+        var curPin by remember { mutableStateOf("") }
+        var nextPin by remember { mutableStateOf("") }
+        var confirmPin by remember { mutableStateOf("") }
+        var dialogError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showChangePinDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Change Vault PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = curPin,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                                curPin = it
+                                dialogError = null
+                            }
+                        },
+                        label = { Text("Current 4-digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = ToWatchGlass.InputShape,
+                        colors = ToWatchGlass.textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = nextPin,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                                nextPin = it
+                                dialogError = null
+                            }
+                        },
+                        label = { Text("New 4-digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = ToWatchGlass.InputShape,
+                        colors = ToWatchGlass.textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                                confirmPin = it
+                                dialogError = null
+                            }
+                        },
+                        label = { Text("Confirm new PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = ToWatchGlass.InputShape,
+                        colors = ToWatchGlass.textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    dialogError?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (nextPin != confirmPin) {
+                            dialogError = "New PINs do not match"
+                            return@Button
+                        }
+                        viewModel.changePrivateVaultPin(curPin, nextPin) { changed ->
+                            if (changed) {
+                                showChangePinDialog = false
+                                Toast.makeText(context, "Vault PIN updated", Toast.LENGTH_SHORT).show()
+                            } else {
+                                dialogError = "Current PIN is incorrect"
+                            }
+                        }
+                    },
+                    enabled = curPin.length == 4 && nextPin.length == 4 && confirmPin.length == 4,
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Text("Save PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showChangePinDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 
@@ -894,17 +1584,17 @@ fun PrivateVaultScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "Videos are physically encrypted with 256-bit AES cryptographic keys safely generated within your device hardware security module.",
+                        text = "Videos and thumbnails are physically encrypted with 256-bit AES cryptographic keys inside your device hardware security module.",
                         style = MaterialTheme.typography.bodySmall
                     )
 
                     Text(
-                        text = "2. Sandboxed Storage:",
+                        text = "2. Privacy Shield & Sandboxed Storage:",
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "Encrypted media resides in the app's isolated private files directory. Third-party apps and USB file transfer cannot inspect these files.",
+                        text = "App-switcher recents previews, home widgets, and playback history are blocked while using Private Vault.",
                         style = MaterialTheme.typography.bodySmall
                     )
 
@@ -925,7 +1615,7 @@ fun PrivateVaultScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "On Android 11+, the OS may require a system dialog confirmation when removing files created by other apps from your public gallery.",
+                        text = "On Android 11+, the OS requires a system dialog confirmation when removing original files from your public gallery.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -993,6 +1683,7 @@ private fun PinKeypadGrid(
     buttonSize: Dp,
     rowSpacing: Dp,
     colSpacing: Dp,
+    enabled: Boolean = true,
     onKeyPress: (String) -> Unit
 ) {
     Column(
@@ -1011,6 +1702,7 @@ private fun PinKeypadGrid(
                     KeypadButton(
                         label = key,
                         size = buttonSize,
+                        enabled = enabled,
                         onClick = { onKeyPress(key) }
                     )
                 }
@@ -1023,18 +1715,22 @@ private fun PinKeypadGrid(
 private fun KeypadButton(
     label: String,
     size: Dp = 68.dp,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
     Surface(
         onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
+            if (enabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
         },
+        enabled = enabled,
         interactionSource = interactionSource,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (enabled) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f),
         border = ToWatchGlass.optionalCardBorder(),
         modifier = Modifier
             .size(size)
@@ -1046,6 +1742,97 @@ private fun KeypadButton(
                 "CLEAR" -> Text("C", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 else -> Text(label, fontWeight = FontWeight.Bold, fontSize = 20.sp)
             }
+        }
+    }
+}
+
+@Composable
+private fun VaultOperationProgressBanner(
+    state: ToWatchViewModel.VaultOperationUiState,
+    reducedMotion: Boolean,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = state.progress.coerceIn(0f, 1f),
+        animationSpec = MotionSpecs.motionTween(reducedMotion, 180),
+        label = "vault_banner_progress"
+    )
+    Card(
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(emphasized = true),
+        border = ToWatchGlass.optionalCardBorder(selected = true),
+        elevation = ToWatchGlass.cardElevation(emphasized = true),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("vault_operation_progress_banner")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (state.isRestore) Icons.Default.LockOpen else Icons.Default.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    val countSuffix = if (state.totalCount > 1) " (${state.currentIndex}/${state.totalCount})" else ""
+                    Text(
+                        text = "${state.title}$countSuffix",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = state.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "${(state.progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (state.isCancellable) {
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("vault_operation_cancel_btn")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            }
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+            )
         }
     }
 }

@@ -80,6 +80,7 @@ data class PlayerUiState(
     val hasPrevious: Boolean = false,
     val queueItems: List<VideoEntity> = emptyList(),
     val currentQueueIndex: Int = 0,
+    val isPreparingVaultVideo: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -179,7 +180,10 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
     var onSavePositionRequest: ((videoId: String, positionMs: Long, durationMs: Long, isEnded: Boolean) -> Unit)? = null
     var onVideoPlaybackStarted: ((videoId: String) -> Unit)? = null
+    var onPrepareVaultVideo: (suspend (VideoEntity) -> VideoEntity?)? = null
 
+    private var queueSwitchJob: Job? = null
+    private var vaultPrepareToken = 0L
     private var serviceControllerStarted = false
     private var activeMediaController: MediaController? = null
 
@@ -234,9 +238,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 if (hasNextInQueue()) {
                     playNextInQueue()
                 } else if (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.isNotEmpty()) {
-                    queueIndex = 0
-                    playVideo(queue[0], 0L)
-                    updateQueueState()
+                    playQueueIndexInternal(0)
                 }
             }
         }
@@ -354,15 +356,37 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
     }
 
+    private fun cleanupVaultTempFile(video: VideoEntity?) {
+        val uri = video?.uri ?: return
+        val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return
+        if (parsed.scheme == "file") {
+            val path = parsed.path ?: return
+            if (path.contains("${File.separator}vault_playback${File.separator}")) {
+                runCatching { File(path).delete() }
+            }
+        }
+    }
+
+    private fun cleanupAllVaultPlaybackCache() {
+        runCatching {
+            File(appContext.cacheDir, "vault_playback").listFiles()?.forEach { it.delete() }
+        }
+    }
+
     private fun clearLoadedMediaInternal() {
+        vaultPrepareToken++
+        queueSwitchJob?.cancel()
         stopProgressTracker()
         sleepTimerJob?.cancel()
+        cleanupVaultTempFile(_uiState.value.currentVideo)
+        queue.forEach { cleanupVaultTempFile(it) }
         queue.clear()
         queueIndex = 0
         _uiState.value = _uiState.value.copy(
             currentVideo = null,
             isPlaying = false,
             isBuffering = false,
+            isPreparingVaultVideo = false,
             isEnded = false,
             currentPositionMs = 0L,
             durationMs = 0L,
@@ -371,6 +395,8 @@ class ToWatchPlayerManager private constructor(context: Context) {
             sleepTimerMinutesRemaining = 0,
             hasNext = false,
             hasPrevious = false,
+            queueItems = emptyList(),
+            currentQueueIndex = 0,
             errorMessage = null
         )
         _progressState.value = PlaybackProgressState()
@@ -378,7 +404,18 @@ class ToWatchPlayerManager private constructor(context: Context) {
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
         } catch (_: Exception) {}
+        cleanupAllVaultPlaybackCache()
         ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+    }
+
+    fun stopAndClearHiddenPlayback() {
+        val current = _uiState.value.currentVideo
+        val isPlayingPrivate = current != null && (current.isHidden || current.id.startsWith("vault_"))
+        val hasHiddenQueued = queue.any { it.isHidden || it.id.startsWith("vault_") }
+        if (isPlayingPrivate || hasHiddenQueued) {
+            clearLoadedMediaInternal()
+        }
+        ToWatchMiniPlayerWidgetProvider.clearHiddenArtwork(appContext)
     }
 
     private fun dispatchPositionSave(vid: String, posMs: Long, durMs: Long, isEnded: Boolean) {
@@ -413,6 +450,87 @@ class ToWatchPlayerManager private constructor(context: Context) {
         queueIndex > 0 || (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1)
     )
 
+    fun reportPlaybackError(message: String) {
+        vaultPrepareToken++
+        queueSwitchJob?.cancel()
+        stopProgressTracker()
+        try {
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        } catch (_: Exception) {}
+        _uiState.value = _uiState.value.copy(
+            isPlaying = false,
+            isBuffering = false,
+            isPreparingVaultVideo = false,
+            errorMessage = message
+        )
+    }
+
+    private fun playQueueIndexInternal(targetIdx: Int) {
+        if (targetIdx !in queue.indices) return
+        val previousVideo = _uiState.value.currentVideo
+        queueIndex = targetIdx
+        val item = queue[targetIdx]
+        val isVaultItem = item.isHidden || item.id.startsWith("vault_") || item.uri.endsWith(".enc", ignoreCase = true)
+        val preparer = onPrepareVaultVideo
+        queueSwitchJob?.cancel()
+        if (previousVideo != null && previousVideo.id != item.id) {
+            cleanupVaultTempFile(previousVideo)
+        }
+        if (isVaultItem && preparer != null) {
+            val token = ++vaultPrepareToken
+            stopProgressTracker()
+            try {
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+            } catch (_: Exception) {}
+            _uiState.value = _uiState.value.copy(
+                currentVideo = item,
+                isPlaying = false,
+                isBuffering = false,
+                isPreparingVaultVideo = true,
+                isEnded = false,
+                currentPositionMs = 0L,
+                errorMessage = null
+            )
+            updateQueueState()
+            queueSwitchJob = scope.launch {
+                try {
+                    val prepared = preparer.invoke(item)
+                    if (token != vaultPrepareToken) return@launch
+                    if (prepared != null && !prepared.uri.endsWith(".enc", ignoreCase = true)) {
+                        val resumePos = if (prepared.playbackPosition > 0L) {
+                            computeSanitizedResumePosition(prepared.playbackPosition, prepared.duration, true)
+                        } else {
+                            0L
+                        }
+                        playVideo(prepared, resumePos)
+                    } else {
+                        reportPlaybackError("Unable to decrypt vault video")
+                    }
+                    updateQueueState()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    if (token == vaultPrepareToken) {
+                        reportPlaybackError(e.localizedMessage ?: "Unable to decrypt vault video")
+                        updateQueueState()
+                    }
+                } finally {
+                    if (token == vaultPrepareToken && _uiState.value.isPreparingVaultVideo) {
+                        _uiState.value = _uiState.value.copy(isPreparingVaultVideo = false)
+                    }
+                }
+            }
+        } else if (item.uri.endsWith(".enc", ignoreCase = true)) {
+            reportPlaybackError("Unable to play encrypted vault file directly")
+            updateQueueState()
+        } else {
+            playVideo(item, 0L)
+            updateQueueState()
+        }
+    }
+
     fun playNextInQueue(): Boolean {
         if (queue.isEmpty()) return false
         val nextIdx = when {
@@ -421,9 +539,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
             else -> return false
         }
         reportCurrentProgressSnapshot()
-        queueIndex = nextIdx
-        playVideo(queue[queueIndex], 0L)
-        updateQueueState()
+        playQueueIndexInternal(nextIdx)
         return true
     }
 
@@ -435,9 +551,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
             else -> return false
         }
         reportCurrentProgressSnapshot()
-        queueIndex = prevIdx
-        playVideo(queue[queueIndex], 0L)
-        updateQueueState()
+        playQueueIndexInternal(prevIdx)
         return true
     }
 
@@ -445,26 +559,25 @@ class ToWatchPlayerManager private constructor(context: Context) {
         if (index !in queue.indices) return
         if (index == queueIndex && _uiState.value.currentVideo?.id == queue[index].id) return
         reportCurrentProgressSnapshot()
-        queueIndex = index
-        playVideo(queue[queueIndex], 0L)
-        updateQueueState()
+        playQueueIndexInternal(index)
     }
 
     fun removeQueueItemAt(index: Int) {
         if (index !in queue.indices || queue.size <= 1) return
         if (index == queueIndex) {
+            reportCurrentProgressSnapshot()
             queue.removeAt(index)
             if (queueIndex >= queue.size) {
                 queueIndex = queue.size - 1
             }
-            playVideo(queue[queueIndex], 0L)
+            playQueueIndexInternal(queueIndex)
         } else {
             queue.removeAt(index)
             if (index < queueIndex) {
                 queueIndex = (queueIndex - 1).coerceAtLeast(0)
             }
+            updateQueueState()
         }
-        updateQueueState()
     }
 
     private fun reportCurrentProgressSnapshot() {
@@ -489,12 +602,25 @@ class ToWatchPlayerManager private constructor(context: Context) {
     }
 
     fun playVideo(video: VideoEntity, startPositionMs: Long = 0L) {
+        if (video.uri.endsWith(".enc", ignoreCase = true)) {
+            _uiState.value = _uiState.value.copy(currentVideo = video)
+            reportPlaybackError("Encrypted vault video must be decrypted before playback")
+            return
+        }
+        val previousVideo = _uiState.value.currentVideo
+        if (previousVideo != null && previousVideo.uri != video.uri) {
+            cleanupVaultTempFile(previousVideo)
+        }
         unsuppressVideo(video.id)
         onVideoPlaybackStarted?.invoke(video.id)
         val safeStart = startPositionMs.coerceAtLeast(0L)
+        val isPrivateVideo = video.isHidden || video.id.startsWith("vault_")
+        val effectiveAudioOnly = if (isPrivateVideo) false else _uiState.value.isAudioOnly
         _uiState.value = _uiState.value.copy(
             currentVideo = video,
             currentPositionMs = safeStart,
+            isAudioOnly = effectiveAudioOnly,
+            isPreparingVaultVideo = false,
             errorMessage = null,
             isEnded = false
         )
@@ -504,12 +630,20 @@ class ToWatchPlayerManager private constructor(context: Context) {
             bufferedPositionMs = 0L
         )
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(video.title)
-            .setArtist(video.folderName.ifBlank { "To Watch" })
-            .setDisplayTitle(video.title)
-            .setArtworkUri(Uri.parse(video.uri))
-            .build()
+        val metadata = if (isPrivateVideo) {
+            MediaMetadata.Builder()
+                .setTitle("Private Video")
+                .setArtist("Private Vault")
+                .setDisplayTitle("Private Video")
+                .build()
+        } else {
+            MediaMetadata.Builder()
+                .setTitle(video.title)
+                .setArtist(video.folderName.ifBlank { "To Watch" })
+                .setDisplayTitle(video.title)
+                .setArtworkUri(Uri.parse(video.uri))
+                .build()
+        }
 
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(video.uri))
@@ -518,14 +652,14 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
             .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, _uiState.value.isAudioOnly)
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, effectiveAudioOnly)
             .build()
 
         exoPlayer.setMediaItem(mediaItem, safeStart)
         exoPlayer.prepare()
         exoPlayer.play()
 
-        if (_uiState.value.isAudioOnly) {
+        if (effectiveAudioOnly) {
             ensureMediaServiceConnected()
         }
 
@@ -547,10 +681,18 @@ class ToWatchPlayerManager private constructor(context: Context) {
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(video.title)
-            .setArtist(video.folderName)
-            .build()
+        val isPrivateVideo = video.isHidden || video.id.startsWith("vault_")
+        val metadata = if (isPrivateVideo) {
+            MediaMetadata.Builder()
+                .setTitle("Private Video")
+                .setArtist("Private Vault")
+                .build()
+        } else {
+            MediaMetadata.Builder()
+                .setTitle(video.title)
+                .setArtist(video.folderName)
+                .build()
+        }
 
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(video.uri))
@@ -558,8 +700,17 @@ class ToWatchPlayerManager private constructor(context: Context) {
             .setMediaMetadata(metadata)
             .build()
 
-        _uiState.value = _uiState.value.copy(currentVideo = video, errorMessage = null)
-        val pos = exoPlayer.currentPosition
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+
+        _uiState.value = _uiState.value.copy(
+            currentVideo = video,
+            isSubtitlesEnabled = true,
+            errorMessage = null
+        )
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         exoPlayer.setMediaItem(mediaItem, pos)
         exoPlayer.prepare()
         exoPlayer.play()
@@ -670,6 +821,12 @@ class ToWatchPlayerManager private constructor(context: Context) {
     }
 
     fun setAudioOnly(enabled: Boolean) {
+        val current = _uiState.value.currentVideo
+        val isPrivateVideo = current != null && (current.isHidden || current.id.startsWith("vault_"))
+        if (enabled && isPrivateVideo) {
+            _uiState.value = _uiState.value.copy(isAudioOnly = false)
+            return
+        }
         _uiState.value = _uiState.value.copy(isAudioOnly = enabled)
         try {
             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters

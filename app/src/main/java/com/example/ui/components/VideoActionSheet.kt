@@ -328,9 +328,15 @@ fun VideoOptionsBottomSheet(
                     .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
-                        viewModel.toggleHideVideo(video)
-                        val msg = if (video.isHidden) "Unhidden from vault" else "Moved to Private Vault"
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        val wasHidden = video.isHidden
+                        viewModel.toggleHideVideo(video) { success ->
+                            val msg = when {
+                                success && wasHidden -> "Restored to Gallery"
+                                success && !wasHidden -> "Moved to Private Vault"
+                                else -> "Action cancelled or failed"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
                         onDismiss()
                     }
             )
@@ -452,8 +458,10 @@ fun VideoOptionsBottomSheet(
             onDismiss = { showDeleteConfirmDialog = false },
             onConfirmDelete = {
                 showDeleteConfirmDialog = false
-                viewModel.deleteVideo(video)
-                Toast.makeText(context, "Video deleted", Toast.LENGTH_SHORT).show()
+                viewModel.deleteVideo(video) { deleted ->
+                    val msg = if (deleted) "Video deleted" else "Delete cancelled or failed"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
                 onDismiss()
             }
         )

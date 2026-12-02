@@ -511,3 +511,84 @@ class VideoNativeThumbnailFetcher(
         }
     }
 }
+
+/**
+ * Encrypted Private Vault thumbnail request key.
+ * [sessionNonce] ensures each lock/unlock cycle uses a fresh key without retaining stale RAM entries.
+ */
+data class VaultThumbnailKey(
+    val vaultVideoId: String,
+    val thumbUri: String,
+    val sessionNonce: Int
+)
+
+class VaultThumbnailKeyer : Keyer<VaultThumbnailKey> {
+    override fun key(data: VaultThumbnailKey, options: Options): String {
+        return "vault_thumb:${data.vaultVideoId}:${data.sessionNonce}:${data.thumbUri}"
+    }
+}
+
+/**
+ * Decrypts AES-256-GCM vault thumbnails strictly in memory only while the Private Vault session
+ * is unlocked. Never persists plaintext decrypted thumbnails to Coil's disk cache.
+ */
+class VaultThumbnailFetcher(
+    private val context: Context,
+    private val data: VaultThumbnailKey,
+    private val options: Options
+) : Fetcher {
+
+    override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
+        val vault = com.example.security.SecureVaultManager.getInstance(context)
+        if (!vault.isSessionUnlocked || vault.unlockedSessionNonce != data.sessionNonce) {
+            return@withContext null
+        }
+        val path = Uri.parse(data.thumbUri).path ?: return@withContext null
+        val encFile = File(path)
+        if (!encFile.exists() || encFile.length() <= 0L) {
+            return@withContext null
+        }
+
+        val decryptedBytes = vault.decryptFileToBytes(encFile) ?: return@withContext null
+        if (!vault.isSessionUnlocked) {
+            decryptedBytes.fill(0)
+            return@withContext null
+        }
+
+        val reqW = options.size.width.pxOrElse { 448 }.coerceIn(96, 640)
+        val reqH = options.size.height.pxOrElse { 252 }.coerceIn(96, 640)
+
+        val bitmap = try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(decryptedBytes, 0, decryptedBytes.size, bounds)
+            val sampleSize = VideoNativeThumbnailFetcher.calculateInSampleSize(
+                bounds.outWidth, bounds.outHeight, reqW, reqH
+            )
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(decryptedBytes, 0, decryptedBytes.size, opts)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            decryptedBytes.fill(0)
+        } ?: return@withContext null
+
+        DrawableResult(
+            drawable = BitmapDrawable(context.resources, bitmap),
+            isSampled = true,
+            dataSource = DataSource.MEMORY
+        )
+    }
+
+    class Factory(private val context: Context) : Fetcher.Factory<VaultThumbnailKey> {
+        override fun create(
+            data: VaultThumbnailKey,
+            options: Options,
+            imageLoader: ImageLoader
+        ): Fetcher {
+            return VaultThumbnailFetcher(context.applicationContext, data, options)
+        }
+    }
+}

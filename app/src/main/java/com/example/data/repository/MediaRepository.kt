@@ -4,6 +4,7 @@ import android.app.RecoverableSecurityException
 import android.content.ContentValues
 import android.content.Context
 import android.content.IntentSender
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -18,6 +19,7 @@ import com.example.data.database.entities.*
 import com.example.data.mediastore.MediaStoreScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.firstOrNull
@@ -27,8 +29,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class VideoSortOrder {
     DATE_DESC,
@@ -95,6 +99,34 @@ data class CacheBreakdown(
     val totalCacheBytes: Long = thumbnailCacheBytes + exoPlayerCacheBytes + screenshotCacheBytes + tempShareBytes
 )
 
+@Immutable
+data class SmartRecommendation(
+    val video: VideoEntity,
+    val score: Int,
+    val reasonTag: String
+)
+
+enum class HistoryDayBucket(val label: String) {
+    TODAY("Today"),
+    YESTERDAY("Yesterday"),
+    EARLIER("Earlier")
+}
+
+@Immutable
+data class WatchHistoryItem(
+    val historyId: Long,
+    val video: VideoEntity,
+    val watchedPositionMs: Long,
+    val durationMs: Long,
+    val lastPlayedAt: Long
+)
+
+@Immutable
+data class HistoryDayGroup(
+    val bucket: HistoryDayBucket,
+    val items: List<WatchHistoryItem>
+)
+
 class MediaRepository(private val context: Context) {
 
     private val database = ToWatchDatabase.getInstance(context)
@@ -121,12 +153,27 @@ class MediaRepository(private val context: Context) {
             if (scanned.isNotEmpty()) {
                 // Read all existing records (including hidden vault items) inside the transaction so
                 // concurrent playbackPosition, favorites, and isHidden flags are never overwritten.
-                val existing = videoDao.getAllVideosSnapshot().associateBy { it.uri }
+                val allSnapshot = videoDao.getAllVideosSnapshot()
+                val existingByUri = allSnapshot.associateBy { it.uri }
+                val existingById = allSnapshot.associateBy { it.id }
+                val existingRestoredBySignature = allSnapshot
+                    .filter { it.id.startsWith("restored_") && !it.isHidden }
+                    .associateBy { "${it.filename.lowercase(Locale.ROOT)}|${it.fileSize}" }
                 val toUpsert = ArrayList<VideoEntity>()
                 for (s in scanned) {
-                    val prev = existing[s.uri]
+                    val signatureKey = "${s.filename.lowercase(Locale.ROOT)}|${s.fileSize}"
+                    val prev = existingByUri[s.uri]
+                        ?: existingById[s.id]
+                        ?: existingRestoredBySignature[signatureKey]
                     val merged = if (prev != null) {
+                        val isRestoredBridge = prev.id.startsWith("restored_")
                         s.copy(
+                            title = if (isRestoredBridge && prev.title.isNotBlank()) prev.title else s.title,
+                            category = if (isRestoredBridge && prev.category.isNotBlank() && !prev.category.equals("Private", ignoreCase = true)) {
+                                prev.category
+                            } else {
+                                s.category
+                            },
                             isFavorite = prev.isFavorite,
                             isWatchLater = prev.isWatchLater,
                             isHidden = prev.isHidden,
@@ -135,6 +182,9 @@ class MediaRepository(private val context: Context) {
                         )
                     } else {
                         s
+                    }
+                    if (prev != null && prev.id != merged.id && (prev.id.startsWith("restored_") || prev.uri == merged.uri)) {
+                        videoDao.deleteVideoById(prev.id)
                     }
                     if (prev == null || prev != merged) {
                         toUpsert.add(merged)
@@ -172,8 +222,8 @@ class MediaRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         videoDao.updatePlaybackPosition(videoId, position, now)
         val video = videoDao.getVideoById(videoId)
-        if (video != null) {
-            historyDao.insertHistory(
+        if (video != null && !video.isHidden && !video.id.startsWith("vault_")) {
+            historyDao.upsertHistory(
                 PlaybackHistoryEntity(
                     videoId = videoId,
                     position = position,
@@ -333,31 +383,44 @@ class MediaRepository(private val context: Context) {
             val ext = if (video.filename.contains('.')) video.filename.substringAfterLast('.') else video.format.lowercase(Locale.ROOT)
             val newFilename = "$sanitizedTitle.$ext"
 
-            // 1. Attempt physical file rename if direct file
             val sourceFile = File(video.folderPath, video.filename)
             var newUri = video.uri
             if (sourceFile.exists()) {
                 val targetFile = File(sourceFile.parentFile ?: File(video.folderPath), newFilename)
-                if (sourceFile.renameTo(targetFile)) {
-                    if (video.uri.startsWith("file://")) {
-                        newUri = Uri.fromFile(targetFile).toString()
-                    }
-                    try {
-                        MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf(video.mimeType), null)
-                    } catch (ignored: Exception) {}
+                if (targetFile.exists() && targetFile.absolutePath != sourceFile.absolutePath) {
+                    return@withContext Result.failure(IllegalStateException("A file named '$newFilename' already exists"))
                 }
+                if (sourceFile.absolutePath != targetFile.absolutePath && !sourceFile.renameTo(targetFile)) {
+                    return@withContext Result.failure(IllegalStateException("Could not rename video file on storage"))
+                }
+                if (video.uri.startsWith("file://")) {
+                    newUri = Uri.fromFile(targetFile).toString()
+                }
+                try {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(sourceFile.absolutePath, targetFile.absolutePath),
+                        arrayOf(video.mimeType, video.mimeType),
+                        null
+                    )
+                } catch (_: Exception) {}
             } else {
                 // 2. Try MediaStore ContentResolver rename
-                try {
-                    val contentUri = Uri.parse(video.uri)
-                    if (contentUri.scheme == "content") {
-                        val values = ContentValues().apply {
-                            put(MediaStore.Video.Media.TITLE, sanitizedTitle)
-                            put(MediaStore.Video.Media.DISPLAY_NAME, newFilename)
-                        }
-                        context.contentResolver.update(contentUri, values, null, null)
+                val contentUri = Uri.parse(video.uri)
+                if (contentUri.scheme == "content") {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.TITLE, sanitizedTitle)
+                        put(MediaStore.Video.Media.DISPLAY_NAME, newFilename)
                     }
-                } catch (ignored: Exception) {}
+                    try {
+                        val updatedRows = context.contentResolver.update(contentUri, values, null, null)
+                        if (updatedRows == 0) {
+                            return@withContext Result.failure(IllegalStateException("Storage rejected renaming this item"))
+                        }
+                    } catch (e: SecurityException) {
+                        return@withContext Result.failure(e)
+                    }
+                }
             }
 
             val updated = video.copy(
@@ -436,15 +499,32 @@ class MediaRepository(private val context: Context) {
                 }
 
                 if (moved) {
+                    var sourceRemoved = true
                     if (sourceFile.exists()) {
-                        try { sourceFile.delete() } catch (_: Exception) {}
+                        sourceRemoved = try { sourceFile.delete() } catch (_: Exception) { false }
                     }
-                    try {
-                        val oldUri = Uri.parse(video.uri)
-                        if (oldUri.scheme == "content") {
+                    val oldUri = Uri.parse(video.uri)
+                    if (oldUri.scheme == "content") {
+                        val deletedRows = try {
                             context.contentResolver.delete(oldUri, null, null)
+                        } catch (_: SecurityException) {
+                            -1
+                        } catch (_: Exception) {
+                            0
                         }
-                    } catch (_: Exception) {}
+                        if (deletedRows <= 0 && !sourceRemoved) {
+                            try {
+                                if (resultUri.startsWith("content://")) {
+                                    context.contentResolver.delete(Uri.parse(resultUri), null, null)
+                                } else if (targetFile.exists()) {
+                                    targetFile.delete()
+                                }
+                            } catch (_: Exception) {}
+                            return@withContext Result.failure(
+                                IllegalStateException("Cannot remove original video without system permission; move aborted to avoid duplicates")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -605,21 +685,39 @@ class MediaRepository(private val context: Context) {
         }
     }
 
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return try {
+            dir.walkTopDown()
+                .filter { it.isFile }
+                .sumOf { it.length() }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun clearDirectoryRecursively(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var freed = 0L
+        try {
+            dir.walkBottomUp().forEach { entry ->
+                if (entry == dir) return@forEach
+                val len = if (entry.isFile) entry.length() else 0L
+                if (entry.delete()) {
+                    freed += len
+                }
+            }
+        } catch (_: Exception) {}
+        return freed
+    }
+
     fun getCacheBreakdown(): CacheBreakdown {
         val thumbBytes = com.example.player.SmartThumbnailManager.getInstance(context).getDiskCacheSizeBytes()
-        
-        val screenshotDir = File(context.cacheDir, "screenshots")
-        val screenshotBytes = try { screenshotDir.listFiles()?.sumOf { it.length() } ?: 0L } catch (e: Exception) { 0L }
-        
-        val exoDir = File(context.cacheDir, "exoplayer")
-        val mediaDir = File(context.cacheDir, "media")
-        val exoBytes = (try { exoDir.listFiles()?.sumOf { it.length() } ?: 0L } catch (e: Exception) { 0L }) +
-                       (try { mediaDir.listFiles()?.sumOf { it.length() } ?: 0L } catch (e: Exception) { 0L })
-
-        val shareDir = File(context.cacheDir, "share")
-        val transferDir = File(context.cacheDir, "transfers")
-        val shareBytes = (try { shareDir.listFiles()?.sumOf { it.length() } ?: 0L } catch (e: Exception) { 0L }) +
-                         (try { transferDir.listFiles()?.sumOf { it.length() } ?: 0L } catch (e: Exception) { 0L })
+        val screenshotBytes = directorySizeBytes(File(context.cacheDir, "screenshots"))
+        val exoBytes = directorySizeBytes(File(context.cacheDir, "exoplayer")) +
+            directorySizeBytes(File(context.cacheDir, "media"))
+        val shareBytes = directorySizeBytes(File(context.cacheDir, "share")) +
+            directorySizeBytes(File(context.cacheDir, "transfers"))
 
         return CacheBreakdown(
             thumbnailCacheBytes = thumbBytes,
@@ -640,32 +738,16 @@ class MediaRepository(private val context: Context) {
             freed += com.example.player.SmartThumbnailManager.getInstance(context).clearAllCaches()
         }
         if (screenshots) {
-            val screenshotDir = File(context.cacheDir, "screenshots")
-            try {
-                screenshotDir.listFiles()?.forEach {
-                    val len = it.length()
-                    if (it.delete()) freed += len
-                }
-            } catch (ignored: Exception) {}
+            freed += clearDirectoryRecursively(File(context.cacheDir, "screenshots"))
         }
         if (exoPlayer) {
             listOf(File(context.cacheDir, "exoplayer"), File(context.cacheDir, "media")).forEach { dir ->
-                try {
-                    dir.listFiles()?.forEach {
-                        val len = it.length()
-                        if (it.delete()) freed += len
-                    }
-                } catch (ignored: Exception) {}
+                freed += clearDirectoryRecursively(dir)
             }
         }
         if (tempShare) {
             listOf(File(context.cacheDir, "share"), File(context.cacheDir, "transfers")).forEach { dir ->
-                try {
-                    dir.listFiles()?.forEach {
-                        val len = it.length()
-                        if (it.delete()) freed += len
-                    }
-                } catch (ignored: Exception) {}
+                freed += clearDirectoryRecursively(dir)
             }
         }
         freed
@@ -696,6 +778,8 @@ class MediaRepository(private val context: Context) {
     }
 
     suspend fun importExternalUri(uri: Uri): VideoEntity = withContext(Dispatchers.IO) {
+        videoDao.getVideoByUri(uri.toString())?.let { return@withContext it }
+
         var filename = "Imported_Video_${System.currentTimeMillis()}.mp4"
         var size = 0L
 
@@ -712,22 +796,61 @@ class MediaRepository(private val context: Context) {
             }
         }
 
+        var durationMs = 0L
+        var width = 0
+        var height = 0
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        } catch (_: Throwable) {
+        } finally {
+            try { retriever.release() } catch (_: Throwable) {}
+        }
+
+        val resolution = when {
+            height >= 2160 || width >= 3840 -> "4K"
+            height >= 1440 || width >= 2560 -> "1440p"
+            height >= 1080 || width >= 1920 -> "1080p"
+            height >= 720 || width >= 1280 -> "720p"
+            height >= 480 -> "480p"
+            height > 0 -> "${height}p"
+            else -> "Auto"
+        }
+
+        val resolvedTitle = filename.substringBeforeLast('.').replace('_', ' ')
+        val resolvedMime = context.contentResolver.getType(uri) ?: "video/mp4"
+        val resolvedCategory = scanner.categorizeVideo(
+            filename = filename,
+            folderName = "Imported",
+            duration = durationMs,
+            width = width,
+            height = height,
+            folderPath = "/storage/Imported",
+            title = resolvedTitle,
+            mimeType = resolvedMime
+        )
         val video = VideoEntity(
             id = "ext_${System.currentTimeMillis()}_${(100..999).random()}",
             uri = uri.toString(),
-            title = filename.substringBeforeLast('.').replace('_', ' '),
+            title = resolvedTitle,
             filename = filename,
             folderPath = "/storage/Imported",
             folderName = "Imported",
             fileSize = size,
-            duration = 0L,
-            width = 0,
-            height = 0,
-            resolution = "Auto",
+            duration = durationMs,
+            width = width,
+            height = height,
+            resolution = resolution,
             format = filename.substringAfterLast('.', "MP4").uppercase(Locale.ROOT),
-            mimeType = context.contentResolver.getType(uri) ?: "video/mp4",
+            mimeType = resolvedMime,
             dateAdded = System.currentTimeMillis(),
-            category = "Downloads"
+            category = resolvedCategory
         )
         videoDao.insertVideo(video)
         video
@@ -813,7 +936,51 @@ class MediaRepository(private val context: Context) {
         subtitleDao.savePreferences(preference)
     }
 
-    // History
+    // History (Deduplicated, Grouped by Today / Yesterday / Earlier, Vault-Excluded)
+    fun getGroupedWatchHistory(
+        nowMsProvider: () -> Long = { System.currentTimeMillis() }
+    ): Flow<List<HistoryDayGroup>> {
+        return combine(
+            recentHistory,
+            allVisibleVideos.distinctUntilChangedBy { list ->
+                list.map { "${it.id}|${it.title}|${it.playbackPosition}|${it.duration}|${it.isHidden}" }
+            }
+        ) { historyRows, visibleVideos ->
+            val visibleById = visibleVideos
+                .filter { !it.isHidden && !it.id.startsWith("vault_") }
+                .associateBy { it.id }
+
+            // Safety-belt deduplication by videoId keeping most recent entry
+            val latestByVideoId = LinkedHashMap<String, PlaybackHistoryEntity>()
+            historyRows.sortedByDescending { it.lastPlayedAt }.forEach { row ->
+                if (!latestByVideoId.containsKey(row.videoId)) {
+                    latestByVideoId[row.videoId] = row
+                }
+            }
+
+            val resolvedItems = latestByVideoId.values.mapNotNull { row ->
+                val video = visibleById[row.videoId] ?: return@mapNotNull null
+                val effectiveDuration = row.duration.takeIf { it > 0L } ?: video.duration
+                val effectivePos = if (video.playbackPosition > 0L) video.playbackPosition else row.position
+                WatchHistoryItem(
+                    historyId = row.id,
+                    video = video,
+                    watchedPositionMs = effectivePos.coerceAtLeast(0L),
+                    durationMs = effectiveDuration.coerceAtLeast(0L),
+                    lastPlayedAt = row.lastPlayedAt
+                )
+            }
+
+            groupHistoryByDay(resolvedItems, nowMsProvider())
+        }
+            .flowOn(Dispatchers.Default)
+            .distinctUntilChanged()
+    }
+
+    suspend fun removeHistoryItem(videoId: String) = withContext(Dispatchers.IO) {
+        historyDao.deleteHistoryForVideo(videoId)
+    }
+
     suspend fun clearHistory() = withContext(Dispatchers.IO) {
         historyDao.clearAllHistory()
     }
@@ -1037,34 +1204,270 @@ class MediaRepository(private val context: Context) {
             .distinctUntilChanged()
     }
 
-    // AI recommendations
-    fun getSmartRecommendations(): Flow<List<VideoEntity>> {
-        return allVisibleVideos
-            .distinctUntilChangedBy { list ->
-                list.map { Triple(it.id, it.isFavorite, it.playbackPosition > 0) }
+    // Smart On-Device AI Recommendations
+    fun getSmartRecommendations(): Flow<List<SmartRecommendation>> {
+        return combine(
+            allVisibleVideos.distinctUntilChangedBy { list ->
+                list.map {
+                    "${it.id}|${it.category}|${it.folderName}|${it.isFavorite}|${it.isWatchLater}|${it.playbackPosition > 0}|${it.dateAdded}"
+                }
+            },
+            recentHistory.distinctUntilChangedBy { rows ->
+                rows.map { "${it.videoId}|${it.lastPlayedAt}|${it.position}" }
             }
-            .map { videos ->
-                if (videos.isEmpty()) return@map emptyList()
-                val favs = videos.filter { it.isFavorite }
-                val favCategories = favs.groupBy { it.category }.mapValues { it.value.size }
-
-                videos.filter { !it.isFavorite }
-                    .map { v ->
-                        var score = 0
-                        score += (favCategories[v.category] ?: 0) * 15
-                        if (v.playbackPosition > 0) score += 20
-                        if (v.resolution.contains("4K") || v.resolution.contains("1080p")) score += 10
-                        Pair(v, score)
-                    }
-                    .sortedByDescending { it.second }
-                    .map { it.first }
-                    .take(6)
-            }
+        ) { videos, history ->
+            computeSmartRecommendations(videos = videos, history = history)
+        }
             .flowOn(Dispatchers.Default)
             .distinctUntilChanged()
     }
 
     companion object {
+        private val EPISODE_SEASON_REGEX = Regex(
+            """^(.*?)[\s._-]*\bs(\d{1,2})\s*[._-]?\s*e(\d{1,3})\b.*$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val EPISODE_X_REGEX = Regex(
+            """^(.*?)[\s._-]*\b(\d{1,2})x(\d{2,3})\b.*$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val EPISODE_WORD_REGEX = Regex(
+            """^(.*?)[\s._-]*\b(?:episode|ep)[\s._-]*(\d{1,3})\b.*$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val EPISODE_TRAILING_NUM_REGEX = Regex(
+            """^(.{3,}?)\s*[-–_]\s*(\d{1,3})(?:\s*\(.*|\s*\[.*|$)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun extractSeriesEpisodeKey(title: String, filename: String): Pair<String, Int>? {
+            val candidates = listOf(
+                filename.substringBeforeLast('.').trim(),
+                title.trim()
+            ).filter { it.isNotBlank() }
+
+            for (raw in candidates) {
+                EPISODE_SEASON_REGEX.matchEntire(raw)?.let { m ->
+                    val stem = normalizeSeriesStem(m.groupValues[1])
+                    val season = m.groupValues[2].toIntOrNull() ?: 1
+                    val ep = m.groupValues[3].toIntOrNull()
+                    if (stem.isNotBlank() && ep != null) return "${stem}_s$season" to ep
+                }
+                EPISODE_X_REGEX.matchEntire(raw)?.let { m ->
+                    val stem = normalizeSeriesStem(m.groupValues[1])
+                    val season = m.groupValues[2].toIntOrNull() ?: 1
+                    val ep = m.groupValues[3].toIntOrNull()
+                    if (stem.isNotBlank() && ep != null) return "${stem}_s$season" to ep
+                }
+                EPISODE_WORD_REGEX.matchEntire(raw)?.let { m ->
+                    val stem = normalizeSeriesStem(m.groupValues[1])
+                    val ep = m.groupValues[2].toIntOrNull()
+                    if (stem.isNotBlank() && ep != null) return stem to ep
+                }
+                EPISODE_TRAILING_NUM_REGEX.matchEntire(raw)?.let { m ->
+                    val stem = normalizeSeriesStem(m.groupValues[1])
+                    val ep = m.groupValues[2].toIntOrNull()
+                    if (stem.length >= 3 && ep != null && ep in 1..1500) return stem to ep
+                }
+            }
+            return null
+        }
+
+        private fun normalizeSeriesStem(raw: String): String {
+            return raw.lowercase(Locale.ROOT)
+                .replace(Regex("""[._-]+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        fun groupHistoryByDay(
+            items: List<WatchHistoryItem>,
+            nowMs: Long = System.currentTimeMillis()
+        ): List<HistoryDayGroup> {
+            if (items.isEmpty()) return emptyList()
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val todayStart = cal.timeInMillis
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            val yesterdayStart = cal.timeInMillis
+
+            val sorted = items.sortedByDescending { it.lastPlayedAt }
+            val todayItems = mutableListOf<WatchHistoryItem>()
+            val yesterdayItems = mutableListOf<WatchHistoryItem>()
+            val earlierItems = mutableListOf<WatchHistoryItem>()
+
+            for (item in sorted) {
+                when {
+                    item.lastPlayedAt >= todayStart -> todayItems.add(item)
+                    item.lastPlayedAt >= yesterdayStart -> yesterdayItems.add(item)
+                    else -> earlierItems.add(item)
+                }
+            }
+
+            return buildList {
+                if (todayItems.isNotEmpty()) add(HistoryDayGroup(HistoryDayBucket.TODAY, todayItems))
+                if (yesterdayItems.isNotEmpty()) add(HistoryDayGroup(HistoryDayBucket.YESTERDAY, yesterdayItems))
+                if (earlierItems.isNotEmpty()) add(HistoryDayGroup(HistoryDayBucket.EARLIER, earlierItems))
+            }
+        }
+
+        fun computeSmartRecommendations(
+            videos: List<VideoEntity>,
+            history: List<PlaybackHistoryEntity>,
+            nowMs: Long = System.currentTimeMillis(),
+            limit: Int = 8
+        ): List<SmartRecommendation> {
+            val pool = videos.filter { !it.isHidden && !it.id.startsWith("vault_") }
+            if (pool.isEmpty()) return emptyList()
+
+            val videoById = pool.associateBy { it.id }
+            val latestHistoryByVideo = LinkedHashMap<String, PlaybackHistoryEntity>()
+            history.sortedByDescending { it.lastPlayedAt }.forEach { entry ->
+                if (!latestHistoryByVideo.containsKey(entry.videoId)) {
+                    latestHistoryByVideo[entry.videoId] = entry
+                }
+            }
+
+            val categoryAffinity = HashMap<String, Double>()
+            val folderAffinity = HashMap<String, Double>()
+            val nextEpisodeTargets = HashSet<Pair<String, Int>>()
+
+            // 1. Learn from Favorites & Watch Later
+            pool.forEach { v ->
+                if (v.isFavorite) {
+                    categoryAffinity[v.category] = (categoryAffinity[v.category] ?: 0.0) + 22.0
+                    folderAffinity[v.folderName] = (folderAffinity[v.folderName] ?: 0.0) + 16.0
+                }
+                if (v.isWatchLater) {
+                    categoryAffinity[v.category] = (categoryAffinity[v.category] ?: 0.0) + 12.0
+                    folderAffinity[v.folderName] = (folderAffinity[v.folderName] ?: 0.0) + 8.0
+                }
+            }
+
+            // 2. Learn from Watch History & Completion Ratio
+            latestHistoryByVideo.values.forEach { entry ->
+                val v = videoById[entry.videoId] ?: return@forEach
+                val dur = entry.duration.takeIf { it > 0L } ?: v.duration
+                val isRecentBoost = if (nowMs - entry.lastPlayedAt <= 7L * 86_400_000L) 6.0 else 0.0
+                val completion = when {
+                    entry.position == 0L && v.playbackPosition == 0L -> 1.0 // Finished video resets playbackPosition to 0
+                    dur > 0L -> (entry.position.toDouble() / dur.toDouble()).coerceIn(0.0, 1.0)
+                    else -> 0.5
+                }
+                val delta = when {
+                    completion >= 0.65 -> 24.0 + isRecentBoost
+                    completion >= 0.20 -> 14.0 + isRecentBoost
+                    else -> -5.0
+                }
+                categoryAffinity[v.category] = (categoryAffinity[v.category] ?: 0.0) + delta
+                if (completion >= 0.55) {
+                    folderAffinity[v.folderName] = (folderAffinity[v.folderName] ?: 0.0) + 14.0
+                    extractSeriesEpisodeKey(v.title, v.filename)?.let { (stem, ep) ->
+                        nextEpisodeTargets.add(stem to (ep + 1))
+                    }
+                }
+            }
+
+            // Prefer undiscovered/non-favorite items, falling back to full pool if few candidates
+            val nonFavoritePool = pool.filter { !it.isFavorite }
+            val candidates = if (nonFavoritePool.size >= minOf(4, pool.size)) nonFavoritePool else pool
+
+            val scored = candidates.map { v ->
+                val epKey = extractSeriesEpisodeKey(v.title, v.filename)
+                val isNextEpisode = epKey != null && nextEpisodeTargets.contains(epKey)
+                val nextEpPoints = if (isNextEpisode) 85 else 0
+
+                val inProgress = v.playbackPosition > 0L && (v.duration == 0L || v.playbackPosition < (v.duration * 0.95).toLong())
+                val resumePoints = if (inProgress) 40 else 0
+                val watchLaterPoints = if (v.isWatchLater) 36 else 0
+
+                val catPoints = (categoryAffinity[v.category] ?: 0.0).roundToInt().coerceIn(-12, 52)
+                val folderPoints = (folderAffinity[v.folderName] ?: 0.0).roundToInt().coerceIn(0, 32)
+
+                val is4k = v.width >= 3840 || v.height >= 2160 || v.resolution.contains("4K", ignoreCase = true)
+                val is1080p = !is4k && (v.width >= 1920 || v.height >= 1080 || v.resolution.contains("1080", ignoreCase = true))
+                val qualityPoints = when {
+                    is4k -> 18
+                    is1080p -> 10
+                    else -> 0
+                }
+
+                val ageMs = (nowMs - v.dateAdded).coerceAtLeast(0L)
+                val freshPoints = when {
+                    ageMs <= 3L * 86_400_000L -> 14
+                    ageMs <= 14L * 86_400_000L -> 7
+                    else -> 0
+                }
+
+                val histEntry = latestHistoryByVideo[v.id]
+                val completedRecentlyPenalty = if (
+                    histEntry != null && !inProgress &&
+                    (histEntry.position == 0L || (v.duration > 0L && histEntry.position >= (v.duration * 0.92).toLong()))
+                ) {
+                    -24
+                } else {
+                    0
+                }
+
+                val totalScore = nextEpPoints + resumePoints + watchLaterPoints +
+                    catPoints + folderPoints + qualityPoints + freshPoints + completedRecentlyPenalty
+
+                val reasonTag = when {
+                    isNextEpisode -> "Next Episode"
+                    resumePoints >= watchLaterPoints && resumePoints > 0 && resumePoints >= catPoints -> "Continue Progress"
+                    watchLaterPoints > 0 && watchLaterPoints >= catPoints -> "Watch Later Pick"
+                    catPoints >= 16 && v.category.isNotBlank() && !v.category.equals("Other", ignoreCase = true) ->
+                        "Because You Like ${v.category}"
+                    folderPoints >= 14 && v.folderName.isNotBlank() ->
+                        "From ${v.folderName.take(18)}"
+                    is4k -> "4K Showcase"
+                    freshPoints >= 14 -> "Fresh Addition"
+                    is1080p -> "Full HD Pick"
+                    else -> "Smart Pick"
+                }
+
+                SmartRecommendation(video = v, score = totalScore, reasonTag = reasonTag)
+            }.sortedWith(
+                compareByDescending<SmartRecommendation> { it.score }
+                    .thenByDescending { it.video.dateAdded }
+                    .thenBy { it.video.id }
+            )
+
+            // Diversity selection pass: cap 2 per category and 2 per folder (except Next Episode)
+            val chosen = ArrayList<SmartRecommendation>(minOf(limit, scored.size))
+            val chosenIds = HashSet<String>()
+            val catCount = HashMap<String, Int>()
+            val folderCount = HashMap<String, Int>()
+
+            for (rec in scored) {
+                if (chosen.size >= limit) break
+                val cCount = catCount[rec.video.category] ?: 0
+                val fCount = folderCount[rec.video.folderName] ?: 0
+                val allow = rec.reasonTag == "Next Episode" || (cCount < 2 && fCount < 2)
+                if (allow) {
+                    chosen.add(rec)
+                    chosenIds.add(rec.video.id)
+                    catCount[rec.video.category] = cCount + 1
+                    folderCount[rec.video.folderName] = fCount + 1
+                }
+            }
+
+            if (chosen.size < minOf(limit, scored.size)) {
+                for (rec in scored) {
+                    if (chosen.size >= limit) break
+                    if (chosenIds.add(rec.video.id)) {
+                        chosen.add(rec)
+                    }
+                }
+            }
+
+            return chosen
+        }
         private val COPY_SUFFIX_PATTERNS = listOf(
             Regex("""\s*\(\s*(?:copy|\d{1,2})\s*\)$""", RegexOption.IGNORE_CASE),
             Regex("""\s*\[\s*(?:copy|\d{1,2})\s*\]$""", RegexOption.IGNORE_CASE),

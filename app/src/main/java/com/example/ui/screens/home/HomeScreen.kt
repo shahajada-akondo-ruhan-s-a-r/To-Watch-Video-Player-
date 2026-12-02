@@ -30,7 +30,6 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -330,20 +329,12 @@ fun HomeScreen(
         ) { metrics ->
             CenteredResponsiveWrapper(maxWidth = metrics.contentMaxWidth) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                PullToRefreshBox(
-                    isRefreshing = isRefreshing,
-                    onRefresh = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.refreshLibrary(force = true)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                ) {
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(metrics.listColumns),
                     modifier = Modifier
                         .fillMaxSize()
-                        .elasticOverscrollContainer(isVertical = true, allowStartOverscroll = false)
+                        .elasticOverscrollContainer(isVertical = true)
                         .testTag("home_lazy_grid"),
                     contentPadding = PaddingValues(bottom = dockBottomPadding),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -562,7 +553,7 @@ fun HomeScreen(
                             Column {
                                 SectionHeader(
                                     title = stringResource(R.string.ai_recommended),
-                                    subtitle = "Based on your watch history & favorites",
+                                    subtitle = "Smart on-device picks from your history & library",
                                     horizontalPadding = metrics.horizontalPadding
                                 )
                                 val recRowState = rememberLazyListState()
@@ -575,17 +566,18 @@ fun HomeScreen(
                                 ) {
                                     itemsIndexed(
                                         items = recommendations,
-                                        key = { _, video -> video.id },
+                                        key = { _, rec -> rec.video.id },
                                         contentType = { _, _ -> "recommended_card" }
-                                    ) { index, video ->
+                                    ) { index, rec ->
                                         RecommendationCard(
-                                            video = video,
-                                            onClick = { onVideoClick(video) },
-                                            onMoreClick = { selectedVideoForAction = video },
+                                            video = rec.video,
+                                            reasonTag = rec.reasonTag,
+                                            onClick = { onVideoClick(rec.video) },
+                                            onMoreClick = { selectedVideoForAction = rec.video },
                                             modifier = Modifier
                                                 .width(metrics.carouselCardWidth)
                                                 .horizontalRevealItem(
-                                                    key = "rec_${video.id}",
+                                                    key = "rec_${rec.video.id}",
                                                     index = index,
                                                     registry = revealedKeys
                                                 )
@@ -644,7 +636,6 @@ fun HomeScreen(
                             )
                         }
                     }
-                }
                 }
 
                 ScrollToTopPill(
@@ -1063,6 +1054,7 @@ fun ContinueWatchingCard(
 @Composable
 fun RecommendationCard(
     video: VideoEntity,
+    reasonTag: String = "",
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1106,6 +1098,36 @@ fun RecommendationCard(
                     cornerShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(48.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMoreClick()
+                        }
+                        .testTag("recommended_more_${video.id}"),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .padding(top = 6.dp, end = 6.dp)
+                            .size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options for ${video.title}",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
             }
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
@@ -1125,6 +1147,35 @@ fun RecommendationCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (reasonTag.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                        modifier = Modifier.testTag("recommended_reason_${video.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = reasonTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

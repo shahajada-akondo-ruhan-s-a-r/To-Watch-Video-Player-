@@ -69,7 +69,7 @@ interface VideoDao {
     @Query("DELETE FROM videos WHERE id LIKE 'sample_%'")
     suspend fun purgeDemoVideos()
 
-    @Query("SELECT id FROM videos WHERE isHidden = 0 AND id NOT LIKE 'custom_%' AND id NOT LIKE 'imported_%' AND id NOT LIKE 'vault_%' AND id NOT LIKE 'share_%'")
+    @Query("SELECT id FROM videos WHERE isHidden = 0 AND id LIKE 'ms_%'")
     suspend fun getSyncedMediaStoreIds(): List<String>
 
     @Query("DELETE FROM videos WHERE id IN (:ids)")
@@ -78,7 +78,7 @@ interface VideoDao {
 
 @Dao
 interface PlaybackHistoryDao {
-    @Query("SELECT * FROM playback_history ORDER BY lastPlayedAt DESC LIMIT 50")
+    @Query("SELECT * FROM playback_history ORDER BY lastPlayedAt DESC LIMIT 100")
     fun getRecentHistory(): Flow<List<PlaybackHistoryEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -86,6 +86,12 @@ interface PlaybackHistoryDao {
 
     @Query("DELETE FROM playback_history WHERE videoId = :videoId")
     suspend fun deleteHistoryForVideo(videoId: String)
+
+    @Transaction
+    suspend fun upsertHistory(history: PlaybackHistoryEntity) {
+        deleteHistoryForVideo(history.videoId)
+        insertHistory(history)
+    }
 
     @Query("DELETE FROM playback_history")
     suspend fun clearAllHistory()

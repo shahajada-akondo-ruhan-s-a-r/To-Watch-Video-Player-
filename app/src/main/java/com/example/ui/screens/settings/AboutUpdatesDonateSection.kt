@@ -5,7 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
@@ -47,12 +51,16 @@ import androidx.compose.material.icons.filled.CurrencyBitcoin
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -61,6 +69,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -91,10 +100,12 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.utils.ApkUpdateInstaller
 import com.example.utils.AppUpdateChecker
 import com.example.utils.AppUpdateState
 import com.example.utils.LocaleHelper
 import kotlinx.coroutines.delay
+import java.io.File
 
 const val NAGAD_DONATE_NUMBER = "01967154779"
 private const val NAGAD_USSD_URI = "tel:*167%23"
@@ -293,17 +304,30 @@ private fun UpdatesDistributionSection(
     val haptic = LocalHapticFeedback.current
     val checkInteraction = remember { MutableInteractionSource() }
     val isChecking = updateState is AppUpdateState.Checking
+    val isDownloading = updateState is AppUpdateState.Downloading
 
     LaunchedEffect(Unit) {
         onAutoCheckUpdates()
     }
 
     val latestLabel = when (updateState) {
-        AppUpdateState.Idle -> "Up to date"
+        AppUpdateState.Idle -> "Not checked yet"
         AppUpdateState.Checking -> "Checking..."
         is AppUpdateState.UpToDate -> "Up to date"
+        is AppUpdateState.NoReleases -> "No releases published"
         is AppUpdateState.UpdateAvailable -> "v${updateState.latestVersion} available"
-        is AppUpdateState.Error -> "Check failed"
+        is AppUpdateState.Downloading -> {
+            if (updateState.totalBytes > 0L) {
+                val pct = ((updateState.bytesDownloaded * 100L) / updateState.totalBytes)
+                    .toInt()
+                    .coerceIn(0, 100)
+                "Downloading $pct%"
+            } else {
+                "Downloading..."
+            }
+        }
+        is AppUpdateState.ReadyToInstall -> "Ready to install"
+        is AppUpdateState.Error -> if (updateState.failedUpdate != null) "Download failed" else "Check failed"
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,30 +378,79 @@ private fun UpdatesDistributionSection(
                         },
                         label = "latest_version_status"
                     ) { label ->
-                        if (updateState is AppUpdateState.UpdateAvailable) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
+                        when (updateState) {
+                            is AppUpdateState.UpdateAvailable,
+                            is AppUpdateState.Downloading,
+                            is AppUpdateState.ReadyToInstall -> {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            is AppUpdateState.NoReleases -> {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            else -> {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when (updateState) {
+                                        is AppUpdateState.Error -> MaterialTheme.colorScheme.error
+                                        AppUpdateState.Idle,
+                                        AppUpdateState.Checking -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                             }
-                        } else {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = when (updateState) {
-                                    is AppUpdateState.Error -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                }
-                            )
                         }
+                    }
+                }
+
+                if (isDownloading) {
+                    val dlState = updateState as AppUpdateState.Downloading
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (dlState.totalBytes > 0L) {
+                            val progress = (dlState.bytesDownloaded.toFloat() / dlState.totalBytes.toFloat())
+                                .coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        val downloadedLabel = AppUpdateChecker.formatByteSize(dlState.bytesDownloaded).ifEmpty { "0.0 MB" }
+                        val totalLabel = AppUpdateChecker.formatByteSize(dlState.totalBytes)
+                        Text(
+                            text = if (totalLabel.isNotEmpty()) {
+                                "Downloading APK • $downloadedLabel / $totalLabel"
+                            } else {
+                                "Downloading APK • $downloadedLabel"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
@@ -391,7 +464,9 @@ private fun UpdatesDistributionSection(
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(
                         1.dp,
-                        if (updateState is AppUpdateState.UpdateAvailable) {
+                        if (updateState is AppUpdateState.UpdateAvailable ||
+                            updateState is AppUpdateState.ReadyToInstall
+                        ) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                         } else {
                             MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
@@ -417,20 +492,24 @@ private fun UpdatesDistributionSection(
                         )
                     } else {
                         Icon(
-                            imageVector = if (updateState is AppUpdateState.UpdateAvailable) {
-                                Icons.Default.NewReleases
-                            } else {
-                                Icons.Default.SystemUpdateAlt
+                            imageVector = when (updateState) {
+                                is AppUpdateState.UpdateAvailable -> Icons.Default.NewReleases
+                                is AppUpdateState.Downloading -> Icons.Default.Download
+                                is AppUpdateState.ReadyToInstall -> Icons.Default.InstallMobile
+                                is AppUpdateState.Error -> Icons.Default.Refresh
+                                else -> Icons.Default.SystemUpdateAlt
                             },
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (updateState is AppUpdateState.UpdateAvailable) {
-                                "View update (v${updateState.latestVersion})"
-                            } else {
-                                "Check for updates"
+                            text = when (updateState) {
+                                is AppUpdateState.UpdateAvailable -> "View update (v${updateState.latestVersion})"
+                                is AppUpdateState.Downloading -> "View download progress"
+                                is AppUpdateState.ReadyToInstall -> "Install update (v${updateState.update.latestVersion})"
+                                is AppUpdateState.Error -> if (updateState.failedUpdate != null) "Retry download" else "Retry check"
+                                else -> "Check for updates"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
@@ -857,22 +936,64 @@ private fun ExpressiveKeyValueRow(
 internal fun UpdateStatusResultDialog(
     updateState: AppUpdateState,
     onDismiss: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onStartDownload: (AppUpdateState.UpdateAvailable) -> Unit,
+    onCancelDownload: () -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val primaryInteraction = remember { MutableInteractionSource() }
 
+    var pendingApkInstallPath by remember { mutableStateOf<String?>(null) }
+    var needsInstallPermission by remember {
+        mutableStateOf(!ApkUpdateInstaller.canInstallPackages(context))
+    }
+    var autoTriggeredInstallPath by remember { mutableStateOf<String?>(null) }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val granted = ApkUpdateInstaller.canInstallPackages(context)
+        needsInstallPermission = !granted
+        val path = pendingApkInstallPath
+        if (granted && path != null) {
+            pendingApkInstallPath = null
+            ApkUpdateInstaller.launchApkInstaller(context, File(path)).onFailure {
+                Toast.makeText(context, "Unable to launch package installer", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    LaunchedEffect(updateState) {
+        val ready = updateState as? AppUpdateState.ReadyToInstall ?: return@LaunchedEffect
+        val granted = ApkUpdateInstaller.canInstallPackages(context)
+        needsInstallPermission = !granted
+        if (autoTriggeredInstallPath != ready.apkFilePath) {
+            autoTriggeredInstallPath = ready.apkFilePath
+            if (granted) {
+                ApkUpdateInstaller.launchApkInstaller(context, File(ready.apkFilePath))
+            } else {
+                pendingApkInstallPath = ready.apkFilePath
+            }
+        }
+    }
+
     val dialogTitle = when (updateState) {
         is AppUpdateState.UpToDate -> "You're up to date"
+        is AppUpdateState.NoReleases -> "No releases published"
         is AppUpdateState.UpdateAvailable -> "Update available"
-        is AppUpdateState.Error -> "Unable to check updates"
+        is AppUpdateState.Downloading -> "Downloading update"
+        is AppUpdateState.ReadyToInstall -> "Ready to install"
+        is AppUpdateState.Error -> if (updateState.failedUpdate != null) "Download failed" else "Unable to check updates"
         else -> "Checking for updates"
     }
 
     val headerIcon = when (updateState) {
         is AppUpdateState.UpToDate -> Icons.Default.CheckCircle
+        is AppUpdateState.NoReleases -> Icons.Default.Info
         is AppUpdateState.UpdateAvailable -> Icons.Default.NewReleases
+        is AppUpdateState.Downloading -> Icons.Default.Download
+        is AppUpdateState.ReadyToInstall -> Icons.Default.InstallMobile
         is AppUpdateState.Error -> Icons.Default.CloudOff
         else -> Icons.Default.SystemUpdateAlt
     }
@@ -890,6 +1011,7 @@ internal fun UpdateStatusResultDialog(
                     shape = RoundedCornerShape(12.dp),
                     color = when (updateState) {
                         is AppUpdateState.Error -> MaterialTheme.colorScheme.errorContainer
+                        is AppUpdateState.NoReleases -> MaterialTheme.colorScheme.surfaceContainerHighest
                         else -> MaterialTheme.colorScheme.primaryContainer
                     },
                     modifier = Modifier.size(ToWatchGlass.BadgeSize)
@@ -900,6 +1022,7 @@ internal fun UpdateStatusResultDialog(
                             contentDescription = null,
                             tint = when (updateState) {
                                 is AppUpdateState.Error -> MaterialTheme.colorScheme.error
+                                is AppUpdateState.NoReleases -> MaterialTheme.colorScheme.onSurfaceVariant
                                 else -> MaterialTheme.colorScheme.primary
                             },
                             modifier = Modifier.size(ToWatchGlass.BadgeIconSize)
@@ -922,7 +1045,28 @@ internal fun UpdateStatusResultDialog(
                 when (updateState) {
                     is AppUpdateState.UpToDate -> {
                         Text(
-                            text = "This build is the newest published version.",
+                            text = "This build matches or exceeds the newest published release (v${updateState.latestVersion}).",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    is AppUpdateState.NoReleases -> {
+                        Text(
+                            text = "No published APK releases were found on the update channel yet. Check again after publishing a release.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1005,10 +1149,28 @@ internal fun UpdateStatusResultDialog(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
+                            if (updateState.isPreRelease) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer
+                                ) {
+                                    Text(
+                                        text = "Pre-release",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Text(
-                            text = "${updateState.releaseName} is ready to download.",
+                            text = if (updateState.hasDirectApkAsset) {
+                                "${updateState.releaseName} is ready to download."
+                            } else {
+                                "${updateState.releaseName} is published on the release page."
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1048,6 +1210,122 @@ internal fun UpdateStatusResultDialog(
                         )
                     }
 
+                    is AppUpdateState.Downloading -> {
+                        Text(
+                            text = "Downloading v${updateState.update.latestVersion} (${updateState.update.matchedBuildChannel})...",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (updateState.totalBytes > 0L) {
+                            val progress = (updateState.bytesDownloaded.toFloat() / updateState.totalBytes.toFloat())
+                                .coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("update_download_progress")
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("update_download_progress")
+                            )
+                        }
+                        val dlText = AppUpdateChecker.formatByteSize(updateState.bytesDownloaded).ifEmpty { "0.0 MB" }
+                        val totalText = AppUpdateChecker.formatByteSize(updateState.totalBytes)
+                        val pctText = if (updateState.totalBytes > 0L) {
+                            val pct = ((updateState.bytesDownloaded * 100L) / updateState.totalBytes)
+                                .toInt()
+                                .coerceIn(0, 100)
+                            " • $pct%"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = if (totalText.isNotEmpty()) "$dlText / $totalText$pctText" else dlText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "The downloaded APK will be verified before Android opens the installer.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    is AppUpdateState.ReadyToInstall -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Verified APK v${updateState.update.latestVersion}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val sizeLabel = AppUpdateChecker.formatByteSize(updateState.fileSizeBytes)
+                                    Text(
+                                        text = if (sizeLabel.isNotEmpty()) {
+                                            "${updateState.update.matchedBuildChannel} • $sizeLabel"
+                                        } else {
+                                            updateState.update.matchedBuildChannel
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (needsInstallPermission) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Security,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = "Allow \"Install unknown apps\" for To Watch so Android can install this update.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Tap Install Update below if the Android package installer did not appear automatically.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
                     is AppUpdateState.Error -> {
                         Text(
                             text = updateState.message,
@@ -1074,13 +1352,17 @@ internal fun UpdateStatusResultDialog(
                     Button(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateState.apkDownloadUrl))
-                                context.startActivity(intent)
-                            }.onFailure {
-                                Toast.makeText(context, "No browser found to open update URL", Toast.LENGTH_SHORT).show()
+                            if (updateState.hasDirectApkAsset) {
+                                onStartDownload(updateState)
+                            } else {
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateState.releasePageUrl))
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    Toast.makeText(context, "No browser found to open release URL", Toast.LENGTH_SHORT).show()
+                                }
+                                onDismiss()
                             }
-                            onDismiss()
                         },
                         interactionSource = primaryInteraction,
                         shape = RoundedCornerShape(50),
@@ -1091,15 +1373,88 @@ internal fun UpdateStatusResultDialog(
                             .testTag("update_dialog_download_btn")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Download,
+                            imageVector = if (updateState.hasDirectApkAsset) {
+                                Icons.Default.Download
+                            } else {
+                                Icons.Default.OpenInBrowser
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Download APK")
+                        Text(if (updateState.hasDirectApkAsset) "Download & Install" else "Open Release")
                     }
                 }
 
+                is AppUpdateState.Downloading -> {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCancelDownload()
+                        },
+                        interactionSource = primaryInteraction,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                            .applePressScale(primaryInteraction, pressedScale = 0.96f)
+                            .testTag("update_dialog_cancel_download_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Cancel,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cancel")
+                    }
+                }
+
+                is AppUpdateState.ReadyToInstall -> {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!ApkUpdateInstaller.canInstallPackages(context)) {
+                                pendingApkInstallPath = updateState.apkFilePath
+                                needsInstallPermission = true
+                                runCatching {
+                                    unknownSourcesLauncher.launch(
+                                        ApkUpdateInstaller.createUnknownSourcesSettingsIntent(context)
+                                    )
+                                }.onFailure {
+                                    Toast.makeText(context, "Open Settings to allow app installs", Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                needsInstallPermission = false
+                                ApkUpdateInstaller.launchApkInstaller(context, File(updateState.apkFilePath))
+                                    .onFailure {
+                                        Toast.makeText(context, "Unable to launch package installer", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        },
+                        interactionSource = primaryInteraction,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                            .applePressScale(primaryInteraction, pressedScale = 0.96f)
+                            .testTag("update_dialog_install_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (needsInstallPermission) {
+                                Icons.Default.Security
+                            } else {
+                                Icons.Default.InstallMobile
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (needsInstallPermission) "Allow App Installs" else "Install Update")
+                    }
+                }
+
+                is AppUpdateState.NoReleases,
                 is AppUpdateState.Error -> {
                     Button(
                         onClick = {
@@ -1120,7 +1475,7 @@ internal fun UpdateStatusResultDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry")
+                        Text(if (updateState is AppUpdateState.NoReleases) "Check Again" else "Retry")
                     }
                 }
 
@@ -1144,12 +1499,22 @@ internal fun UpdateStatusResultDialog(
             }
         },
         dismissButton = {
-            if (updateState is AppUpdateState.UpdateAvailable || updateState is AppUpdateState.Error) {
+            if (updateState is AppUpdateState.UpdateAvailable ||
+                updateState is AppUpdateState.Error ||
+                updateState is AppUpdateState.NoReleases ||
+                updateState is AppUpdateState.ReadyToInstall ||
+                updateState is AppUpdateState.Downloading
+            ) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .testTag("update_dialog_close_btn")
                 ) {
-                    Text(stringResource(R.string.close))
+                    Text(
+                        if (updateState is AppUpdateState.Downloading) "Hide"
+                        else stringResource(R.string.close)
+                    )
                 }
             }
         }

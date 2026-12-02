@@ -130,9 +130,16 @@ fun PlayerScreen(
     val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
     val allVideos = remember(rawVideos, hiddenVideos) { rawVideos + hiddenVideos }
-    val currentVideo = remember(allVideos, videoId, playerState.currentVideo) {
-        playerState.currentVideo ?: allVideos.find { it.id == videoId }
+    var hasInitializedQueue by remember(videoId) { mutableStateOf(false) }
+    val currentVideo = remember(allVideos, videoId, playerState.currentVideo, hasInitializedQueue) {
+        val active = playerState.currentVideo
+        if (active != null && (active.id == videoId || hasInitializedQueue)) {
+            active
+        } else {
+            allVideos.find { it.id == videoId }
+        }
     }
+    val isPrivateVideo = (currentVideo?.isHidden == true || currentVideo?.id?.startsWith("vault_") == true || videoId.startsWith("vault_"))
 
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
@@ -169,6 +176,12 @@ fun PlayerScreen(
         }
         onDispose {
             targetAct?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    LaunchedEffect(isPrivateVideo, playerState.isAudioOnly) {
+        if (isPrivateVideo && playerState.isAudioOnly) {
+            playerManager.setAudioOnly(false)
         }
     }
 
@@ -213,70 +226,113 @@ fun PlayerScreen(
         }
     }
 
-    // Keep PiP aspect ratio, RemoteActions & source rect synced (manual PiP button only; auto-enter disabled so Video Mode stops on Home)
+    // Keep PiP aspect ratio, RemoteActions & source rect synced (disabled for Private Vault videos)
     LaunchedEffect(
         currentVideo?.width,
         currentVideo?.height,
         playerState.isPlaying,
         playerState.hasNext,
         videoSurfaceRect,
+        isPrivateVideo,
         activity
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val targetAct = resolveActivity()
             if (targetAct != null && targetAct.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
                 try {
-                    val params = PipParamsHelper.buildPipParams(
-                        context = targetAct,
-                        videoWidth = currentVideo?.width ?: 0,
-                        videoHeight = currentVideo?.height ?: 0,
-                        isPlaying = playerState.isPlaying,
-                        hasNext = playerState.hasNext,
-                        sourceRect = videoSurfaceRect
-                    )
-                    targetAct.setPictureInPictureParams(params)
+                    if (isPrivateVideo) {
+                        val safeBuilder = PictureInPictureParams.Builder()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            safeBuilder.setAutoEnterEnabled(false)
+                        }
+                        targetAct.setPictureInPictureParams(safeBuilder.build())
+                    } else {
+                        val params = PipParamsHelper.buildPipParams(
+                            context = targetAct,
+                            videoWidth = currentVideo?.width ?: 0,
+                            videoHeight = currentVideo?.height ?: 0,
+                            isPlaying = playerState.isPlaying,
+                            hasNext = playerState.hasNext,
+                            sourceRect = videoSurfaceRect
+                        )
+                        targetAct.setPictureInPictureParams(params)
+                    }
                 } catch (_: Exception) {}
             }
         }
     }
 
+    val targetCandidate = remember(allVideos, videoId) { allVideos.find { it.id == videoId } }
+    var isPreparingVaultVideo by remember(videoId) { mutableStateOf(false) }
+
     // Queue initialization: populated once per videoId unless already actively loaded (e.g. returning from Audio-Only mini bar/widget)
-    var hasInitializedQueue by remember(videoId) { mutableStateOf(false) }
-    LaunchedEffect(videoId, allVideos.isNotEmpty()) {
-        if (!hasInitializedQueue && allVideos.isNotEmpty()) {
+    LaunchedEffect(videoId, targetCandidate != null) {
+        if (!hasInitializedQueue) {
             val activeState = playerManager.uiState.value
             if (activeState.currentVideo?.id == videoId && playerManager.exoPlayer.mediaItemCount > 0) {
                 hasInitializedQueue = true
                 return@LaunchedEffect
             }
-            val target = allVideos.find { it.id == videoId }
-            if (target != null) {
-                val playableTarget = if (target.isHidden || target.id.startsWith("vault_")) {
-                    viewModel.prepareVaultVideoForPlayback(target) ?: target
-                } else {
-                    target
+            val target = targetCandidate ?: return@LaunchedEffect
+            val needsVaultPrep = target.isHidden || target.id.startsWith("vault_") || target.uri.endsWith(".enc", ignoreCase = true)
+            val playableTarget = if (needsVaultPrep) {
+                isPreparingVaultVideo = true
+                try {
+                    viewModel.prepareVaultVideoForPlayback(target)
+                } finally {
+                    isPreparingVaultVideo = false
                 }
-                val startPos = ToWatchPlayerManager.computeSanitizedResumePosition(
-                    savedPositionMs = playableTarget.playbackPosition,
-                    durationMs = playableTarget.duration,
-                    autoResume = preferences.autoResume
-                )
-                val folderVideos = if (playableTarget.isHidden) listOf(playableTarget) else allVideos.filter {
-                    !it.isHidden && it.folderName.equals(playableTarget.folderName, ignoreCase = true)
-                }
-                val queue = if (folderVideos.size > 1) folderVideos else listOf(playableTarget)
-                val targetIndex = queue.indexOfFirst { it.id == playableTarget.id }.coerceAtLeast(0)
-                viewModel.playQueue(queue, targetIndex, startPos)
-                val targetResizeMode = when (preferences.defaultResizeMode.lowercase()) {
-                    "fill" -> ResizeMode.FILL
-                    "zoom" -> ResizeMode.ZOOM
-                    "stretch" -> ResizeMode.FIXED_WIDTH
-                    else -> ResizeMode.FIT
-                }
-                playerManager.setResizeMode(targetResizeMode)
-                playerManager.setPlaybackSpeed(preferences.defaultSpeed.coerceIn(0.25f, 3.0f))
-                hasInitializedQueue = true
+            } else {
+                target
             }
+            if (playableTarget == null || playableTarget.uri.endsWith(".enc", ignoreCase = true)) {
+                playerManager.reportPlaybackError(
+                    "Unable to decrypt this private video. Its encrypted file or hardware key may be unavailable."
+                )
+                hasInitializedQueue = true
+                return@LaunchedEffect
+            }
+            val startPos = ToWatchPlayerManager.computeSanitizedResumePosition(
+                savedPositionMs = playableTarget.playbackPosition,
+                durationMs = playableTarget.duration,
+                autoResume = preferences.autoResume
+            )
+            val folderVideos = if (playableTarget.isHidden || playableTarget.id.startsWith("vault_")) {
+                val vaultQueue = hiddenVideos.map { item ->
+                    if (item.id == playableTarget.id) playableTarget else item
+                }
+                if (vaultQueue.any { it.id == playableTarget.id }) vaultQueue else listOf(playableTarget)
+            } else {
+                allVideos.filter {
+                    !it.isHidden && !it.id.startsWith("vault_") && it.folderName.equals(playableTarget.folderName, ignoreCase = true)
+                }
+            }
+            val queue = if (folderVideos.size > 1) folderVideos else listOf(playableTarget)
+            val targetIndex = queue.indexOfFirst { it.id == playableTarget.id }.coerceAtLeast(0)
+            viewModel.playQueue(queue, targetIndex, startPos)
+            val targetResizeMode = when (preferences.defaultResizeMode.lowercase()) {
+                "fill" -> ResizeMode.FILL
+                "zoom" -> ResizeMode.ZOOM
+                "stretch" -> ResizeMode.FIXED_WIDTH
+                else -> ResizeMode.FIT
+            }
+            playerManager.setResizeMode(targetResizeMode)
+            playerManager.setPlaybackSpeed(preferences.defaultSpeed.coerceIn(0.25f, 3.0f))
+            hasInitializedQueue = true
+        }
+    }
+
+    LaunchedEffect(videoId) {
+        delay(2200L)
+        val curState = playerManager.uiState.value
+        if (!hasInitializedQueue &&
+            !isPreparingVaultVideo &&
+            !curState.isPreparingVaultVideo &&
+            curState.currentVideo == null &&
+            curState.errorMessage == null
+        ) {
+            playerManager.reportPlaybackError("Video could not be found or is no longer available.")
+            hasInitializedQueue = true
         }
     }
 
@@ -1587,28 +1643,30 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Quick Audio-Only / Video Mode Toggle
-                    val audioOnlyInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val nextAudioOnly = !playerState.isAudioOnly
-                            playerManager.setAudioOnly(nextAudioOnly)
-                            gestureHudText = if (nextAudioOnly) "Audio-Only Mode" else "Video Mode"
-                            gestureHudIcon = if (nextAudioOnly) Icons.Default.Headphones else Icons.Default.Videocam
-                        },
-                        interactionSource = audioOnlyInteraction,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .applePressScale(audioOnlyInteraction, pressedScale = 0.88f)
-                            .testTag("player_audio_only_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (playerState.isAudioOnly) Icons.Default.Videocam else Icons.Default.Headphones,
-                            contentDescription = if (playerState.isAudioOnly) "Switch to Video Mode" else "Switch to Audio-Only Mode",
-                            tint = if (playerState.isAudioOnly) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    // Quick Audio-Only / Video Mode Toggle (hidden for Private Vault)
+                    if (!isPrivateVideo) {
+                        val audioOnlyInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val nextAudioOnly = !playerState.isAudioOnly
+                                playerManager.setAudioOnly(nextAudioOnly)
+                                gestureHudText = if (nextAudioOnly) "Audio-Only Mode" else "Video Mode"
+                                gestureHudIcon = if (nextAudioOnly) Icons.Default.Headphones else Icons.Default.Videocam
+                            },
+                            interactionSource = audioOnlyInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(audioOnlyInteraction, pressedScale = 0.88f)
+                                .testTag("player_audio_only_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (playerState.isAudioOnly) Icons.Default.Videocam else Icons.Default.Headphones,
+                                contentDescription = if (playerState.isAudioOnly) "Switch to Video Mode" else "Switch to Audio-Only Mode",
+                                tint = if (playerState.isAudioOnly) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
                     // Subtitle Track Selector
@@ -1757,15 +1815,17 @@ fun PlayerScreen(
                                 }
                             )
 
-                            // Audio-Only / Video Mode
-                            DropdownMenuItem(
-                                text = { Text(if (playerState.isAudioOnly) "Video Mode" else "Audio-Only Mode") },
-                                leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    playerManager.toggleAudioOnly()
-                                }
-                            )
+                            // Audio-Only / Video Mode (disabled for Private Vault)
+                            if (!isPrivateVideo) {
+                                DropdownMenuItem(
+                                    text = { Text(if (playerState.isAudioOnly) "Video Mode" else "Audio-Only Mode") },
+                                    leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        playerManager.toggleAudioOnly()
+                                    }
+                                )
+                            }
 
                             // Sleep Timer
                             DropdownMenuItem(
@@ -2057,8 +2117,8 @@ fun PlayerScreen(
                                 )
                             }
 
-                            // 3. Picture-in-Picture Button
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            // 3. Picture-in-Picture Button (disabled for Private Vault)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isPrivateVideo) {
                                 val pipInteraction = remember { MutableInteractionSource() }
                                 IconButton(
                                     onClick = {
@@ -2204,6 +2264,105 @@ fun PlayerScreen(
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Private Vault Decryption Progress Overlay
+        AnimatedVisibility(
+            visible = !isInPipMode && (isPreparingVaultVideo || playerState.isPreparingVaultVideo),
+            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)),
+            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .testTag("player_vault_decrypting_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFF141722),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Decrypting Private Video...",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        // Player Error Recovery Overlay (prevents silent black screen on failed playback/decryption)
+        playerState.errorMessage?.let { errMsg ->
+            if (!isInPipMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xD9080A0F))
+                        .padding(24.dp)
+                        .testTag("player_error_overlay"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF161925),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                        modifier = Modifier.widthIn(max = 380.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Unable to Play Video",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = errMsg,
+                                color = Color.White.copy(alpha = 0.78f),
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    viewModel.handlePlayerScreenExited()
+                                    onBack()
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("player_error_back_btn")
+                            ) {
+                                Text("Go Back")
                             }
                         }
                     }

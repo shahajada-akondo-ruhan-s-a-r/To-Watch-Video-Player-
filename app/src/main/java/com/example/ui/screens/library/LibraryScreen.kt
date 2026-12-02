@@ -70,6 +70,16 @@ import com.example.ui.theme.applePressScale
 import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.text.TextStyle
+import com.example.data.repository.HistoryDayBucket
+import com.example.data.repository.WatchHistoryItem
+import com.example.ui.components.VideoThumbnail
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.viewmodel.ToWatchViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -97,6 +107,8 @@ fun LibraryScreen(
     val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val watchLater by viewModel.watchLater.collectAsStateWithLifecycle()
+    val groupedHistory by viewModel.groupedWatchHistory.collectAsStateWithLifecycle()
+    val historyCount by viewModel.watchHistoryCount.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
     val duplicates by viewModel.duplicateGroups.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
@@ -104,6 +116,7 @@ fun LibraryScreen(
 
     val selectedTab by viewModel.librarySelectedTab.collectAsStateWithLifecycle()
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
 
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -225,12 +238,12 @@ fun LibraryScreen(
                                 } while (event.changes.any { it.pressed })
 
                                 if (isHorizontalSwipe) {
-                                    if (totalDx < -swipeThresholdPx && selectedTab == 0) {
+                                    if (totalDx < -swipeThresholdPx && selectedTab < 2) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setLibrarySelectedTab(1)
-                                    } else if (totalDx > swipeThresholdPx && selectedTab == 1) {
+                                        viewModel.setLibrarySelectedTab(selectedTab + 1)
+                                    } else if (totalDx > swipeThresholdPx && selectedTab > 0) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setLibrarySelectedTab(0)
+                                        viewModel.setLibrarySelectedTab(selectedTab - 1)
                                     }
                                     scope.launch {
                                         tabSwipeNudge.animateTo(
@@ -463,7 +476,7 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Tab Selector: Favorites vs Watch Later (Segmented Pill Switcher)
+                    // Tab Selector: Favorites vs Watch Later vs History (3-Segment Pill Switcher)
                     item(
                         key = "library_favorites_tabs",
                         contentType = "tab_selector",
@@ -471,8 +484,8 @@ fun LibraryScreen(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             ToWatchEditorialHeader(
-                                title = "Saved Media",
-                                subtitle = "Favorites & watch later queue",
+                                title = stringResource(R.string.saved_media_and_history),
+                                subtitle = stringResource(R.string.saved_media_and_history_subtitle),
                                 modifier = Modifier.padding(
                                     horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
                                     vertical = 4.dp
@@ -494,20 +507,37 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     LibrarySegmentPill(
-                                        label = "${stringResource(R.string.favorites)} (${favorites.size})",
+                                        label = stringResource(R.string.favorites),
+                                        count = favorites.size,
                                         icon = if (selectedTab == 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                         selected = selectedTab == 0,
                                         reducedMotion = reducedMotion,
                                         onClick = { viewModel.setLibrarySelectedTab(0) },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("library_tab_favorites")
                                     )
                                     LibrarySegmentPill(
-                                        label = "${stringResource(R.string.watch_later)} (${watchLater.size})",
+                                        label = stringResource(R.string.watch_later),
+                                        count = watchLater.size,
                                         icon = if (selectedTab == 1) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                         selected = selectedTab == 1,
                                         reducedMotion = reducedMotion,
                                         onClick = { viewModel.setLibrarySelectedTab(1) },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("library_tab_watch_later")
+                                    )
+                                    LibrarySegmentPill(
+                                        label = stringResource(R.string.watch_history),
+                                        count = historyCount,
+                                        icon = if (selectedTab == 2) Icons.Filled.History else Icons.Outlined.History,
+                                        selected = selectedTab == 2,
+                                        reducedMotion = reducedMotion,
+                                        onClick = { viewModel.setLibrarySelectedTab(2) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("library_tab_history")
                                     )
                                 }
                             }
@@ -515,7 +545,113 @@ fun LibraryScreen(
                         }
                     }
 
-                    if (currentList.isEmpty()) {
+                    if (selectedTab == 2) {
+                        if (groupedHistory.isEmpty()) {
+                            item(
+                                key = "library_history_empty_state",
+                                contentType = "empty_state",
+                                span = { GridItemSpan(cols) }
+                            ) {
+                                MinimalEmptyState(
+                                    icon = Icons.Outlined.History,
+                                    title = "No Watch History Yet",
+                                    subtitle = "Videos you play will appear here grouped by Today, Yesterday, and Earlier.",
+                                    modifier = Modifier.padding(vertical = 14.dp)
+                                )
+                            }
+                        } else {
+                            item(
+                                key = "library_history_actions_bar",
+                                contentType = "history_actions_bar",
+                                span = { GridItemSpan(cols) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                            vertical = 4.dp
+                                        ),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (historyCount == 1) "1 video watched" else "$historyCount videos watched",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    val clearHistoryInteraction = remember { MutableInteractionSource() }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showClearHistoryDialog = true
+                                        },
+                                        interactionSource = clearHistoryInteraction,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .applePressScale(clearHistoryInteraction, pressedScale = 0.95f)
+                                            .testTag("clear_history_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteSweep,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.clear_all),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+
+                            groupedHistory.forEach { group ->
+                                item(
+                                    key = "history_group_header_${group.bucket.name}",
+                                    contentType = "history_group_header",
+                                    span = { GridItemSpan(cols) }
+                                ) {
+                                    HistoryDaySectionHeader(
+                                        bucket = group.bucket,
+                                        count = group.items.size,
+                                        horizontalPadding = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                        modifier = Modifier.testTag("history_group_${group.bucket.name.lowercase()}")
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = group.items,
+                                    key = { _, item -> "hist_${item.video.id}" },
+                                    contentType = { _, _ -> "history_row" }
+                                ) { index, historyItem ->
+                                    WatchHistoryRow(
+                                        item = historyItem,
+                                        displayConfig = displayConfig,
+                                        onClick = { onVideoClick(historyItem.video) },
+                                        onDeleteClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.removeHistoryItem(historyItem.video.id)
+                                        },
+                                        onLongClick = { selectedVideoForAction = historyItem.video },
+                                        horizontalMargin = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                        verticalMargin = if (cols > 1) 0.dp else 4.dp,
+                                        modifier = Modifier
+                                            .scrollRevealItem(
+                                                key = "lib_hist_${historyItem.video.id}",
+                                                index = index,
+                                                registry = revealedKeys
+                                            )
+                                            .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                    )
+                                }
+                            }
+                        }
+                    } else if (currentList.isEmpty()) {
                         item(
                             key = "library_empty_state",
                             contentType = "empty_state",
@@ -594,6 +730,56 @@ fun LibraryScreen(
             onDismiss = { selectedVideoForAction = null },
             onPlay = { onVideoClick(video) },
             onNavigateToShare = onNavigateToShare
+        )
+    }
+
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteSweep,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.clear_history_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.clear_history_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearAllHistory()
+                        showClearHistoryDialog = false
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_clear_history_btn")
+                ) {
+                    Text(stringResource(R.string.clear_all), maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearHistoryDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
+                }
+            }
         )
     }
 }
@@ -681,8 +867,179 @@ fun LibraryToolCard(
 }
 
 @Composable
+private fun HistoryDaySectionHeader(
+    bucket: HistoryDayBucket,
+    count: Int,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = bucket.label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (bucket == HistoryDayBucket.TODAY) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WatchHistoryRow(
+    item: WatchHistoryItem,
+    displayConfig: VideoDisplayConfig,
+    onClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onLongClick: () -> Unit,
+    horizontalMargin: androidx.compose.ui.unit.Dp,
+    verticalMargin: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val timeLabel = remember(item.lastPlayedAt) {
+        SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(Date(item.lastPlayedAt))
+    }
+    val progressRatio = remember(item.watchedPositionMs, item.durationMs) {
+        if (item.durationMs > 0L && item.watchedPositionMs > 0L) {
+            (item.watchedPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0.02f, 1f)
+        } else 0f
+    }
+    val statusLine = remember(item.watchedPositionMs, item.durationMs, timeLabel) {
+        val progressTxt = if (item.watchedPositionMs > 0L && item.durationMs > 0L) {
+            "At ${MediaRepository.formatDuration(item.watchedPositionMs)} / ${MediaRepository.formatDuration(item.durationMs)}"
+        } else {
+            "Watched"
+        }
+        "$timeLabel • $progressTxt"
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalMargin, vertical = verticalMargin)
+            .applePressScale(interactionSource, pressedScale = 0.985f)
+            .clip(ToWatchGlass.CardShape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
+            .testTag("history_row_${item.video.id}"),
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(),
+        border = ToWatchGlass.optionalCardBorder(),
+        elevation = ToWatchGlass.cardElevation()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .height(68.dp)
+                    .clip(RoundedCornerShape(14.dp))
+            ) {
+                VideoThumbnail(
+                    video = item.video,
+                    showDuration = displayConfig.showDuration,
+                    showBadges = false,
+                    cornerShape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (progressRatio > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progressRatio)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.video.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = statusLine,
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFeatureSettings = "tnum")
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("delete_history_${item.video.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = stringResource(R.string.remove_history_item),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LibrarySegmentPill(
     label: String,
+    count: Int,
     icon: ImageVector,
     selected: Boolean,
     reducedMotion: Boolean,
@@ -719,7 +1076,7 @@ private fun LibrarySegmentPill(
             .applePressScale(interactionSource, pressedScale = 0.96f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -728,21 +1085,33 @@ private fun LibrarySegmentPill(
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier
-                    .size(19.dp)
+                    .size(16.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
                     }
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = contentColor,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
+            if (count > 0) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

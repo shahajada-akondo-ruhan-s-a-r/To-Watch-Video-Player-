@@ -21,6 +21,12 @@
     <string name="private_vault">Private Media Vault</string>
     <string name="favorites">Favorites</string>
     <string name="watch_later">Watch Later</string>
+    <string name="watch_history">History</string>
+    <string name="saved_media_and_history">Saved Media &amp; History</string>
+    <string name="saved_media_and_history_subtitle">Favorites, watch later queue &amp; recent timeline</string>
+    <string name="clear_history_title">Clear Watch History?</string>
+    <string name="clear_history_desc">This clears your recent watch timeline without deleting any video files from your device.</string>
+    <string name="remove_history_item">Remove from Watch History</string>
 
     <string name="search_placeholder">Search title, folder, format...</string>
     <string name="play_video">Play Video</string>

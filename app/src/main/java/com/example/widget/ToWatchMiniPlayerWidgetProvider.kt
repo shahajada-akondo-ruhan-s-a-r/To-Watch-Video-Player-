@@ -85,6 +85,11 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        fun clearHiddenArtwork(context: Context? = null) {
+            artCache.evictAll()
+            context?.let { notifyStateChanged(it) }
+        }
+
         fun notifyStateChanged(context: Context) {
             try {
                 val appContext = context.applicationContext
@@ -123,29 +128,38 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                 val initialized = ids.filter { initializedWidgetIds.contains(it) }.toIntArray()
 
                 if (initialized.isNotEmpty()) {
-                    val activeVideo = ToWatchPlayerManager.getInstance(appContext).uiState.value.currentVideo
-                    val effectiveDuration = durationMs.takeIf { it > 0L } ?: activeVideo?.duration ?: 0L
-                    val permille = computeProgressPermille(positionMs, effectiveDuration)
-                    val subtitle = if (activeVideo != null) {
-                        formatWidgetSubtitle(
-                            folderName = activeVideo.folderName,
-                            positionMs = positionMs,
-                            durationMs = effectiveDuration,
-                            showTimer = true
-                        )
+                    val rawActive = ToWatchPlayerManager.getInstance(appContext).uiState.value.currentVideo
+                    val isPrivateActive = rawActive != null && (rawActive.isHidden || rawActive.id.startsWith("vault_"))
+                    if (isPrivateActive) {
+                        widgetScope.launch {
+                            try {
+                                pushWidgetUpdates(appContext, manager, initialized)
+                            } catch (_: Throwable) {}
+                        }
                     } else {
-                        appContext.getString(R.string.widget_default_subtitle)
-                    }
+                        val effectiveDuration = durationMs.takeIf { it > 0L } ?: rawActive?.duration ?: 0L
+                        val permille = computeProgressPermille(positionMs, effectiveDuration)
+                        val subtitle = if (rawActive != null) {
+                            formatWidgetSubtitle(
+                                folderName = rawActive.folderName,
+                                positionMs = positionMs,
+                                durationMs = effectiveDuration,
+                                showTimer = true
+                            )
+                        } else {
+                            appContext.getString(R.string.widget_default_subtitle)
+                        }
 
-                    val partial = RemoteViews(appContext.packageName, R.layout.widget_mini_player).apply {
-                        setTextViewText(R.id.widget_subtitle, subtitle)
-                        setProgressBar(R.id.widget_progress, 1000, permille, false)
-                        setImageViewResource(
-                            R.id.widget_btn_play_pause,
-                            if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
-                        )
+                        val partial = RemoteViews(appContext.packageName, R.layout.widget_mini_player).apply {
+                            setTextViewText(R.id.widget_subtitle, subtitle)
+                            setProgressBar(R.id.widget_progress, 1000, permille, false)
+                            setImageViewResource(
+                                R.id.widget_btn_play_pause,
+                                if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+                            )
+                        }
+                        manager.partiallyUpdateAppWidget(initialized, partial)
                     }
-                    manager.partiallyUpdateAppWidget(initialized, partial)
                 }
 
                 if (uninitialized.isNotEmpty()) {
@@ -168,13 +182,15 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
             val state = playerManager.uiState.value
             val repo = MediaRepository(context)
 
-            val targetVideo: VideoEntity? = state.currentVideo ?: withContext(Dispatchers.IO) {
-                repo.continueWatchingVideos.firstOrNull()?.firstOrNull()
-                    ?: repo.allVisibleVideos.firstOrNull()?.firstOrNull()
+            val publicCurrentVideo = state.currentVideo?.takeUnless { it.isHidden || it.id.startsWith("vault_") }
+            val targetVideo: VideoEntity? = publicCurrentVideo ?: withContext(Dispatchers.IO) {
+                repo.continueWatchingVideos.firstOrNull()?.firstOrNull { !it.isHidden && !it.id.startsWith("vault_") }
+                    ?: repo.allVisibleVideos.firstOrNull()?.firstOrNull { !it.isHidden && !it.id.startsWith("vault_") }
             }
 
             val progressSnapshot = playerManager.progressState.value
-            val isActiveLoaded = targetVideo != null && state.currentVideo?.id == targetVideo.id
+            val isActiveLoaded = targetVideo != null && publicCurrentVideo?.id == targetVideo.id
+            val effectiveIsPlaying = state.isPlaying && isActiveLoaded
             val title = targetVideo?.title ?: context.getString(R.string.widget_default_title)
             val effectiveDuration = when {
                 isActiveLoaded -> targetVideo?.duration?.coerceAtLeast(progressSnapshot.durationMs) ?: progressSnapshot.durationMs
@@ -223,7 +239,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
-                        isPlaying = state.isPlaying,
+                        isPlaying = effectiveIsPlaying,
                         artBitmap = artBitmap,
                         openPendingIntent = openPendingIntent
                     )
@@ -233,7 +249,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
-                        isPlaying = state.isPlaying,
+                        isPlaying = effectiveIsPlaying,
                         artBitmap = artBitmap,
                         openPendingIntent = openPendingIntent
                     )
@@ -243,7 +259,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
-                        isPlaying = state.isPlaying,
+                        isPlaying = effectiveIsPlaying,
                         artBitmap = artBitmap,
                         openPendingIntent = openPendingIntent
                     )
@@ -264,7 +280,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
-                        isPlaying = state.isPlaying,
+                        isPlaying = effectiveIsPlaying,
                         artBitmap = artBitmap,
                         openPendingIntent = openPendingIntent
                     )

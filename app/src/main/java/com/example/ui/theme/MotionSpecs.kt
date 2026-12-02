@@ -560,8 +560,6 @@ fun Modifier.horizontalRevealItem(
 /**
  * 4-way GPU-only elastic overscroll rubber-band modifier (Up, Down, Left, Right).
  * Captures unconsumed nested scroll edge deltas and rebounds smoothly with spring physics.
- * Set [allowStartOverscroll] = false when wrapping a vertical [PullToRefreshBox] so top pulls
- * drive the pull-to-refresh indicator cleanly while bottom overscroll still stretches elastically.
  */
 fun Modifier.elasticOverscrollContainer(
     isVertical: Boolean = true,
