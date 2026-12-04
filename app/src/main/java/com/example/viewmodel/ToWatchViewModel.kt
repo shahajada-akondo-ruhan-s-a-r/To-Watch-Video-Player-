@@ -77,8 +77,33 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         val currentIndex: Int = 1,
         val totalCount: Int = 1,
         val isCancellable: Boolean = true,
-        val isRestore: Boolean = true
+        val isRestore: Boolean = true,
+        val speedBytesPerSec: Long = 0L,
+        val etaSeconds: Long = -1L
     )
+
+    private class TransferSpeedTracker(private val totalBytesAllItems: Long) {
+        private val startTimeMs = android.os.SystemClock.elapsedRealtime()
+        private var smoothedRateBytesPerSec: Double = 0.0
+
+        fun computeRateAndEta(completedPriorBytes: Long, currentItemBytes: Long): Pair<Long, Long> {
+            val totalDone = (completedPriorBytes + currentItemBytes).coerceAtLeast(0L)
+            val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startTimeMs).coerceAtLeast(1L)
+            if (elapsedMs < 150L || totalDone <= 0L) return 0L to -1L
+            val instantRate = (totalDone * 1000.0) / elapsedMs
+            smoothedRateBytesPerSec = if (smoothedRateBytesPerSec <= 0.0) {
+                instantRate
+            } else {
+                smoothedRateBytesPerSec * 0.6 + instantRate * 0.4
+            }
+            val rateLong = smoothedRateBytesPerSec.toLong().coerceAtLeast(0L)
+            val remainingBytes = (totalBytesAllItems - totalDone).coerceAtLeast(0L)
+            val etaSec = if (rateLong > 0L && totalBytesAllItems > 0L) {
+                (remainingBytes / rateLong).coerceAtLeast(0L)
+            } else -1L
+            return rateLong to etaSec
+        }
+    }
 
     private val _vaultOperationProgress = MutableStateFlow<Float?>(null)
     val vaultOperationProgress: StateFlow<Float?> = _vaultOperationProgress.asStateFlow()
@@ -200,7 +225,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     val librarySelectedTab: StateFlow<Int> = _librarySelectedTab.asStateFlow()
 
     fun setLibrarySelectedTab(tab: Int) {
-        _librarySelectedTab.value = tab.coerceIn(0, 2)
+        _librarySelectedTab.value = tab.coerceIn(0, 3)
     }
 
     // Base flows from repository
@@ -218,6 +243,9 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val watchLater: StateFlow<List<VideoEntity>> = repository.watchLaterVideos
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val trashedVideos: StateFlow<List<VideoEntity>> = repository.trashedVideos
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val groupedWatchHistory: StateFlow<List<HistoryDayGroup>> = repository.getGroupedWatchHistory()
@@ -320,6 +348,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     init {
         refreshLibrary(force = false)
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.purgeExpiredTrash() }
             delay(250L)
             _cacheBreakdown.value = repository.getCacheBreakdown()
         }
@@ -508,6 +537,52 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteVideo(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
+            if (video.isHidden || video.id.startsWith("vault_")) {
+                val deleted = vaultManager.deleteVaultVideo(video)
+                onComplete(deleted)
+                return@launch
+            }
+            if (video.isTrashed) {
+                permanentlyDeleteFromTrash(video, onComplete)
+                return@launch
+            }
+            playerManager.suppressAndClearIfInactive(video.id)
+            val moved = repository.moveVideosToTrash(listOf(video))
+            onComplete(moved > 0)
+        }
+    }
+
+    fun deleteSelectedVideos() {
+        viewModelScope.launch {
+            val selected = _selectedVideoIds.value
+            val targets = rawVideos.value.filter { selected.contains(it.id) }
+            clearSelection()
+            if (targets.isEmpty()) return@launch
+            playerManager.suppressAllAndClearIfInactive(targets.map { it.id })
+            repository.moveVideosToTrash(targets)
+        }
+    }
+
+    fun restoreFromTrash(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            playerManager.unsuppressVideo(video.id)
+            val restored = repository.restoreFromTrash(listOf(video))
+            onComplete(restored > 0)
+        }
+    }
+
+    fun restoreAllFromTrash(onComplete: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val targets = trashedVideos.value
+            targets.forEach { playerManager.unsuppressVideo(it.id) }
+            val restored = repository.restoreFromTrash(targets)
+            onComplete(restored)
+        }
+    }
+
+    fun permanentlyDeleteFromTrash(video: VideoEntity, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            playerManager.suppressAndClearIfInactive(video.id)
             val result = repository.deleteVideosWithConsent(listOf(video))
             if (result.pendingIntentSender != null && result.pendingVideos.isNotEmpty()) {
                 _pendingMediaConsent.value = PendingMediaConsentRequest(
@@ -528,21 +603,31 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteSelectedVideos() {
+    fun emptyTrash(onComplete: (Int) -> Unit = {}) {
         viewModelScope.launch {
-            val selected = _selectedVideoIds.value
-            val targets = rawVideos.value.filter { selected.contains(it.id) }
+            val targets = trashedVideos.value
+            if (targets.isEmpty()) {
+                onComplete(0)
+                return@launch
+            }
+            playerManager.suppressAllAndClearIfInactive(targets.map { it.id })
             val result = repository.deleteVideosWithConsent(targets)
-            clearSelection()
+            val immediateCount = result.deletedImmediatelyIds.size
             if (result.pendingIntentSender != null && result.pendingVideos.isNotEmpty()) {
                 _pendingMediaConsent.value = PendingMediaConsentRequest(
                     intentSender = result.pendingIntentSender,
                     onApproved = {
                         viewModelScope.launch {
                             result.pendingVideos.forEach { repository.finalizeVideoRecordDeletion(it) }
+                            onComplete(immediateCount + result.pendingVideos.size)
                         }
+                    },
+                    onDenied = {
+                        onComplete(immediateCount)
                     }
                 )
+            } else {
+                onComplete(immediateCount)
             }
         }
     }
@@ -786,27 +871,50 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         activeVaultOperationJob = viewModelScope.launch {
+            val tracker = TransferSpeedTracker(video.fileSize.coerceAtLeast(0L))
+            var latestProgress = 0.05f
             updateVaultProgressState(
                 VaultOperationUiState(
                     title = "Encrypting to Vault",
                     subtitle = video.title,
-                    progress = 0.05f,
+                    progress = latestProgress,
                     isCancellable = true,
                     isRestore = false
                 )
             )
             val result = try {
-                vaultManager.moveVideoToVault(video) { progress ->
-                    updateVaultProgressState(
-                        VaultOperationUiState(
-                            title = "Encrypting to Vault",
-                            subtitle = video.title,
-                            progress = progress,
-                            isCancellable = true,
-                            isRestore = false
+                vaultManager.moveVideoToVault(
+                    video = video,
+                    onProgress = { progress ->
+                        latestProgress = progress
+                        val cur = _vaultOperationState.value
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Encrypting to Vault",
+                                subtitle = video.title,
+                                progress = progress,
+                                isCancellable = true,
+                                isRestore = false,
+                                speedBytesPerSec = cur?.speedBytesPerSec ?: 0L,
+                                etaSeconds = cur?.etaSeconds ?: -1L
+                            )
                         )
-                    )
-                }
+                    },
+                    onBytesProgress = { processed, _ ->
+                        val (rate, eta) = tracker.computeRateAndEta(0L, processed)
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Encrypting to Vault",
+                                subtitle = video.title,
+                                progress = latestProgress,
+                                isCancellable = true,
+                                isRestore = false,
+                                speedBytesPerSec = rate,
+                                etaSeconds = eta
+                            )
+                        )
+                    }
+                )
             } catch (_: CancellationException) {
                 _vaultNoticeMessage.value = "Encryption cancelled"
                 onComplete(false)
@@ -851,8 +959,12 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             var completedCount = 0
             val pendingPairs = mutableListOf<Pair<VideoEntity, VideoEntity>>()
             val total = videos.size.coerceAtLeast(1)
+            val batchBuffers = SecureVaultManager.CipherIoBuffers()
+            val tracker = TransferSpeedTracker(videos.sumOf { it.fileSize.coerceAtLeast(0L) })
+            var completedBytes = 0L
             try {
                 videos.forEachIndexed { idx, video ->
+                    var latestSingleProgress = 0.03f
                     updateVaultProgressState(
                         VaultOperationUiState(
                             title = "Encrypting to Vault",
@@ -864,19 +976,44 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                             isRestore = false
                         )
                     )
-                    val res = vaultManager.moveVideoToVault(video) { singleProgress ->
-                        updateVaultProgressState(
-                            VaultOperationUiState(
-                                title = "Encrypting to Vault",
-                                subtitle = video.title,
-                                progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
-                                currentIndex = idx + 1,
-                                totalCount = total,
-                                isCancellable = true,
-                                isRestore = false
+                    val res = vaultManager.moveVideoToVault(
+                        video = video,
+                        ioBuffers = batchBuffers,
+                        onProgress = { singleProgress ->
+                            latestSingleProgress = singleProgress
+                            val cur = _vaultOperationState.value
+                            updateVaultProgressState(
+                                VaultOperationUiState(
+                                    title = "Encrypting to Vault",
+                                    subtitle = video.title,
+                                    progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
+                                    currentIndex = idx + 1,
+                                    totalCount = total,
+                                    isCancellable = true,
+                                    isRestore = false,
+                                    speedBytesPerSec = cur?.speedBytesPerSec ?: 0L,
+                                    etaSeconds = cur?.etaSeconds ?: -1L
+                                )
                             )
-                        )
-                    }
+                        },
+                        onBytesProgress = { processed, _ ->
+                            val (rate, eta) = tracker.computeRateAndEta(completedBytes, processed)
+                            updateVaultProgressState(
+                                VaultOperationUiState(
+                                    title = "Encrypting to Vault",
+                                    subtitle = video.title,
+                                    progress = ((idx + latestSingleProgress) / total).coerceIn(0f, 0.99f),
+                                    currentIndex = idx + 1,
+                                    totalCount = total,
+                                    isCancellable = true,
+                                    isRestore = false,
+                                    speedBytesPerSec = rate,
+                                    etaSeconds = eta
+                                )
+                            )
+                        }
+                    )
+                    completedBytes += video.fileSize.coerceAtLeast(0L)
                     if (res.success) {
                         if (res.pendingDeleteIntentSender != null && res.vaultVideo != null) {
                             pendingPairs.add(video to res.vaultVideo)
@@ -997,11 +1134,13 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         activeVaultOperationJob = viewModelScope.launch {
+            val tracker = TransferSpeedTracker(video.fileSize.coerceAtLeast(0L))
+            var latestProgress = 0.04f
             updateVaultProgressState(
                 VaultOperationUiState(
                     title = "Restoring Video",
                     subtitle = video.title,
-                    progress = 0.04f,
+                    progress = latestProgress,
                     currentIndex = 1,
                     totalCount = 1,
                     isCancellable = true,
@@ -1010,19 +1149,42 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             )
             var wasCancelled = false
             val outcome = try {
-                vaultManager.restoreVideoToGalleryDetailed(video) { progress ->
-                    updateVaultProgressState(
-                        VaultOperationUiState(
-                            title = "Restoring Video",
-                            subtitle = video.title,
-                            progress = progress,
-                            currentIndex = 1,
-                            totalCount = 1,
-                            isCancellable = true,
-                            isRestore = true
+                vaultManager.restoreVideoToGalleryDetailed(
+                    vaultVideo = video,
+                    onProgress = { progress ->
+                        latestProgress = progress
+                        val cur = _vaultOperationState.value
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Restoring Video",
+                                subtitle = video.title,
+                                progress = progress,
+                                currentIndex = 1,
+                                totalCount = 1,
+                                isCancellable = true,
+                                isRestore = true,
+                                speedBytesPerSec = cur?.speedBytesPerSec ?: 0L,
+                                etaSeconds = cur?.etaSeconds ?: -1L
+                            )
                         )
-                    )
-                }
+                    },
+                    onBytesProgress = { processed, _ ->
+                        val (rate, eta) = tracker.computeRateAndEta(0L, processed)
+                        updateVaultProgressState(
+                            VaultOperationUiState(
+                                title = "Restoring Video",
+                                subtitle = video.title,
+                                progress = latestProgress,
+                                currentIndex = 1,
+                                totalCount = 1,
+                                isCancellable = true,
+                                isRestore = true,
+                                speedBytesPerSec = rate,
+                                etaSeconds = eta
+                            )
+                        )
+                    }
+                )
             } catch (_: CancellationException) {
                 wasCancelled = true
                 _vaultNoticeMessage.value = "Unhide cancelled — encrypted video kept safe"
@@ -1068,8 +1230,11 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             val total = videos.size
             var wasCancelled = false
             val batchBuffers = SecureVaultManager.CipherIoBuffers()
+            val tracker = TransferSpeedTracker(videos.sumOf { it.fileSize.coerceAtLeast(0L) })
+            var completedBytes = 0L
             try {
                 videos.forEachIndexed { idx, vid ->
+                    var latestSingleProgress = 0.02f
                     updateVaultProgressState(
                         VaultOperationUiState(
                             title = "Restoring Videos",
@@ -1083,20 +1248,42 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                     )
                     val outcome = vaultManager.restoreVideoToGalleryDetailed(
                         vaultVideo = vid,
-                        ioBuffers = batchBuffers
-                    ) { singleProgress ->
-                        updateVaultProgressState(
-                            VaultOperationUiState(
-                                title = "Restoring Videos",
-                                subtitle = vid.title,
-                                progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
-                                currentIndex = idx + 1,
-                                totalCount = total,
-                                isCancellable = true,
-                                isRestore = true
+                        ioBuffers = batchBuffers,
+                        onProgress = { singleProgress ->
+                            latestSingleProgress = singleProgress
+                            val cur = _vaultOperationState.value
+                            updateVaultProgressState(
+                                VaultOperationUiState(
+                                    title = "Restoring Videos",
+                                    subtitle = vid.title,
+                                    progress = ((idx + singleProgress) / total).coerceIn(0f, 0.99f),
+                                    currentIndex = idx + 1,
+                                    totalCount = total,
+                                    isCancellable = true,
+                                    isRestore = true,
+                                    speedBytesPerSec = cur?.speedBytesPerSec ?: 0L,
+                                    etaSeconds = cur?.etaSeconds ?: -1L
+                                )
                             )
-                        )
-                    }
+                        },
+                        onBytesProgress = { processed, _ ->
+                            val (rate, eta) = tracker.computeRateAndEta(completedBytes, processed)
+                            updateVaultProgressState(
+                                VaultOperationUiState(
+                                    title = "Restoring Videos",
+                                    subtitle = vid.title,
+                                    progress = ((idx + latestSingleProgress) / total).coerceIn(0f, 0.99f),
+                                    currentIndex = idx + 1,
+                                    totalCount = total,
+                                    isCancellable = true,
+                                    isRestore = true,
+                                    speedBytesPerSec = rate,
+                                    etaSeconds = eta
+                                )
+                            )
+                        }
+                    )
+                    completedBytes += vid.fileSize.coerceAtLeast(0L)
                     if (outcome.success) {
                         restored++
                         lastDest = outcome.destinationLabel

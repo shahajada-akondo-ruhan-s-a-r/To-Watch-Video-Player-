@@ -224,7 +224,7 @@ class VaultSmartCategoriesHistoryRobolectricTest {
             )
         )
         val decProgress = mutableListOf<Float>()
-        val outcome = vault.restoreVideoToGalleryDetailed(vaultEntity) { decProgress.add(it) }
+        val outcome = vault.restoreVideoToGalleryDetailed(vaultEntity, onProgress = { decProgress.add(it) })
         assertTrue(outcome.success)
         assertTrue(decProgress.isNotEmpty())
         assertEquals("Action", outcome.destinationLabel)
@@ -561,5 +561,306 @@ class VaultSmartCategoriesHistoryRobolectricTest {
 
         playerManager.stopAndClearHiddenPlayback()
         assertFalse(temp2.exists())
+    }
+
+    @Test
+    fun `vault uses 4MB cipher buffers and reports restore byte progress`() = runBlocking {
+        val buffers = SecureVaultManager.CipherIoBuffers()
+        assertEquals(4 * 1024 * 1024, buffers.blockSize)
+        assertEquals(4 * 1024 * 1024, buffers.inBuf.size)
+        assertTrue(buffers.outBuf.size >= 4 * 1024 * 1024 + 64)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vault = SecureVaultManager.getInstance(app)
+        vault.testMasterKeyOverride = KeyGenerator.getInstance("AES").apply {
+            init(256)
+        }.generateKey()
+
+        val safeId = "vault_4mb_progress_test"
+        val payload = ByteArray(512_000) { idx -> (idx and 0xFF).toByte() }
+        val plainSource = File(app.cacheDir, "src_${safeId}.mp4").apply {
+            writeBytes(payload)
+            tempFilesAndDirs.add(this)
+        }
+        val encFile = File(app.filesDir, "secure_vault/vault_${safeId}.enc").apply {
+            parentFile?.mkdirs()
+            tempFilesAndDirs.add(this)
+        }
+        val byteCallbacks = mutableListOf<Pair<Long, Long>>()
+        assertTrue(
+            vault.encryptFile(
+                sourceUri = Uri.fromFile(plainSource),
+                destFile = encFile,
+                totalBytes = payload.size.toLong(),
+                onProgress = {},
+                onBytesProgress = { done, total -> byteCallbacks.add(done to total) }
+            )
+        )
+        assertTrue(byteCallbacks.isNotEmpty())
+        assertEquals(payload.size.toLong(), byteCallbacks.last().second)
+    }
+
+    @Test
+    fun `room MIGRATION_1_2 preserves existing v1 videos with isTrashed 0 and trashedAt 0`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val dbFile = File(app.cacheDir, "migration_v1_to_v2_test.db").apply {
+            if (exists()) delete()
+            tempFilesAndDirs.add(this)
+        }
+
+        val sqlite = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `videos` (
+                `id` TEXT NOT NULL,
+                `uri` TEXT NOT NULL,
+                `title` TEXT NOT NULL,
+                `filename` TEXT NOT NULL,
+                `folderPath` TEXT NOT NULL,
+                `folderName` TEXT NOT NULL,
+                `fileSize` INTEGER NOT NULL,
+                `duration` INTEGER NOT NULL,
+                `width` INTEGER NOT NULL,
+                `height` INTEGER NOT NULL,
+                `resolution` TEXT NOT NULL,
+                `format` TEXT NOT NULL,
+                `mimeType` TEXT NOT NULL,
+                `dateAdded` INTEGER NOT NULL,
+                `lastPlayed` INTEGER NOT NULL,
+                `playbackPosition` INTEGER NOT NULL,
+                `isFavorite` INTEGER NOT NULL,
+                `isWatchLater` INTEGER NOT NULL,
+                `isHidden` INTEGER NOT NULL,
+                `category` TEXT NOT NULL,
+                `customThumbnailUri` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `playback_history` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `videoId` TEXT NOT NULL,
+                `position` INTEGER NOT NULL,
+                `duration` INTEGER NOT NULL,
+                `lastPlayedAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `playlists` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `description` TEXT NOT NULL,
+                `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `playlist_items` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `playlistId` INTEGER NOT NULL,
+                `videoId` TEXT NOT NULL,
+                `orderIndex` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `subtitle_preferences` (
+                `videoId` TEXT NOT NULL,
+                `language` TEXT NOT NULL,
+                `fontSizeSp` REAL NOT NULL,
+                `fontColorHex` TEXT NOT NULL,
+                `backgroundColorHex` TEXT NOT NULL,
+                `syncDelayMs` INTEGER NOT NULL,
+                PRIMARY KEY(`videoId`)
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            """
+            INSERT INTO `videos` VALUES (
+                'v1_legacy_id', 'file:///Movies/Legacy.mp4', 'Legacy Movie', 'Legacy.mp4',
+                '/storage/emulated/0/Movies', 'Movies', 1048576, 120000, 1920, 1080,
+                '1080p', 'MP4', 'video/mp4', 1700000000000, 1700000001000, 42000,
+                1, 1, 0, 'Movies', NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.version = 1
+        sqlite.close()
+
+        val migratedDb = androidx.room.Room.databaseBuilder(
+            app,
+            ToWatchDatabase::class.java,
+            dbFile.absolutePath
+        ).addMigrations(ToWatchDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val loaded = runBlocking { migratedDb.videoDao().getVideoById("v1_legacy_id") }
+            assertNotNull(loaded)
+            assertEquals("Legacy Movie", loaded!!.title)
+            assertTrue(loaded.isFavorite)
+            assertTrue(loaded.isWatchLater)
+            assertFalse(loaded.isTrashed)
+            assertEquals(0L, loaded.trashedAt)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun `trash soft-delete hides from library history recommendations and supports restore and 30-day auto-purge`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = ToWatchDatabase.getInstance(app)
+        val repo = MediaRepository(app)
+
+        val now = 1_760_000_000_000L
+        val trashDir = File(app.cacheDir, "trash_lifecycle_test").apply {
+            mkdirs()
+            tempFilesAndDirs.add(this)
+        }
+        val activeFile = File(trashDir, "active_clip.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val recentFile = File(trashDir, "recent_trash.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val expiredFile = File(trashDir, "expired_trash.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        val activeVideo = testVideo(
+            id = "trash_active_1",
+            title = "Active Trash Candidate",
+            isFavorite = true,
+            playbackPosition = 35_000L
+        ).copy(uri = Uri.fromFile(activeFile).toString(), folderPath = trashDir.absolutePath)
+        val recentTrashedVideo = testVideo(
+            id = "trash_recent_29d",
+            title = "29-Day Trash Clip"
+        ).copy(uri = Uri.fromFile(recentFile).toString(), folderPath = trashDir.absolutePath)
+        val expiredTrashedVideo = testVideo(
+            id = "trash_expired_31d",
+            title = "31-Day Expired Clip"
+        ).copy(uri = Uri.fromFile(expiredFile).toString(), folderPath = trashDir.absolutePath)
+
+        insertedVideoIds.addAll(listOf(activeVideo.id, recentTrashedVideo.id, expiredTrashedVideo.id))
+        db.videoDao().insertVideos(listOf(activeVideo, recentTrashedVideo, expiredTrashedVideo))
+        repo.updatePlaybackPosition(activeVideo.id, 35_000L)
+        flushCoroutines()
+
+        // Soft-delete activeVideo
+        assertEquals(1, repo.moveVideosToTrash(listOf(activeVideo), trashedAt = now))
+        flushCoroutines()
+
+        assertFalse(repo.allVisibleVideos.first().any { it.id == activeVideo.id })
+        assertFalse(repo.favoriteVideos.first().any { it.id == activeVideo.id })
+        assertTrue(repo.trashedVideos.first().any { it.id == activeVideo.id })
+        assertFalse(repo.getGroupedWatchHistory().first().flatMap { it.items }.any { it.video.id == activeVideo.id })
+        assertFalse(
+            MediaRepository.computeSmartRecommendations(
+                videos = db.videoDao().getAllVideosSnapshot(),
+                history = emptyList(),
+                nowMs = now
+            ).any { it.video.id == activeVideo.id }
+        )
+
+        // Restore brings it back with intact Favorite & History
+        assertEquals(1, repo.restoreFromTrash(listOf(activeVideo)))
+        flushCoroutines()
+        assertTrue(repo.allVisibleVideos.first().any { it.id == activeVideo.id })
+        assertTrue(repo.favoriteVideos.first().any { it.id == activeVideo.id })
+        assertFalse(repo.trashedVideos.first().any { it.id == activeVideo.id })
+
+        // Verify 30-day retention boundary: 29 days stays, 31 days is purged
+        val twentyNineDaysAgo = now - 29L * 86_400_000L
+        val thirtyOneDaysAgo = now - 31L * 86_400_000L
+        repo.moveVideosToTrash(listOf(recentTrashedVideo), trashedAt = twentyNineDaysAgo)
+        repo.moveVideosToTrash(listOf(expiredTrashedVideo), trashedAt = thirtyOneDaysAgo)
+        flushCoroutines()
+
+        val purgedCount = repo.purgeExpiredTrash(nowMs = now)
+        assertEquals(1, purgedCount)
+        flushCoroutines()
+
+        assertNotNull(db.videoDao().getVideoById(recentTrashedVideo.id))
+        assertNull(db.videoDao().getVideoById(expiredTrashedVideo.id))
+        assertFalse(expiredFile.exists())
+        assertTrue(recentFile.exists())
+        assertEquals(1, MediaRepository.remainingTrashDays(twentyNineDaysAgo, now))
+    }
+
+    @Test
+    fun `LibraryScreen displays 4 tabs including Trash with Restore and Empty Trash flow`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = ToWatchDatabase.getInstance(app)
+        val trashDir = File(app.cacheDir, "ui_trash_test").apply {
+            mkdirs()
+            tempFilesAndDirs.add(this)
+        }
+        val f1 = File(trashDir, "trash_ui_1.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val f2 = File(trashDir, "trash_ui_2.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val vTrash1 = testVideo(id = "ui_trash_1", title = "Trash Restore Clip")
+            .copy(
+                uri = Uri.fromFile(f1).toString(),
+                folderPath = trashDir.absolutePath,
+                isTrashed = true,
+                trashedAt = System.currentTimeMillis()
+            )
+        val vTrash2 = testVideo(id = "ui_trash_2", title = "Trash Purge Clip")
+            .copy(
+                uri = Uri.fromFile(f2).toString(),
+                folderPath = trashDir.absolutePath,
+                isTrashed = true,
+                trashedAt = System.currentTimeMillis()
+            )
+        insertedVideoIds.addAll(listOf(vTrash1.id, vTrash2.id))
+
+        runBlocking {
+            db.videoDao().insertVideos(listOf(vTrash1, vTrash2))
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("nav_item_library").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("library_lazy_grid")
+                .performScrollToNode(hasTestTag("library_tab_trash"))
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("library_tab_favorites").assertIsDisplayed()
+            composeRule.onNodeWithTag("library_tab_watch_later").assertIsDisplayed()
+            composeRule.onNodeWithTag("library_tab_history").assertIsDisplayed()
+            composeRule.onNodeWithTag("library_tab_trash").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("library_lazy_grid")
+                .performScrollToNode(hasTestTag("trash_row_${vTrash1.id}"))
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("restore_all_trash_btn").assertIsDisplayed()
+            composeRule.onNodeWithTag("empty_trash_btn").assertIsDisplayed()
+            composeRule.onNodeWithTag("trash_row_${vTrash1.id}").assertIsDisplayed()
+
+            // Restore first trashed item
+            composeRule.onNodeWithTag("restore_trash_${vTrash1.id}").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.onAllNodesWithTag("trash_row_${vTrash1.id}").fetchSemanticsNodes().isEmpty()
+            }
+
+            // Empty remaining trash via confirmation dialog
+            composeRule.onNodeWithTag("empty_trash_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("confirm_empty_trash_btn").assertIsDisplayed().performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.onAllNodesWithTag("trash_row_${vTrash2.id}").fetchSemanticsNodes().isEmpty()
+            }
+        }
     }
 }

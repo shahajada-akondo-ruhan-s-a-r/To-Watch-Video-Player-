@@ -6,22 +6,31 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface VideoDao {
-    @Query("SELECT * FROM videos WHERE isHidden = 0 ORDER BY dateAdded DESC")
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 0 ORDER BY dateAdded DESC")
     fun getAllVisibleVideos(): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE isHidden = 0 AND playbackPosition > 0 AND (duration = 0 OR playbackPosition < (duration * 0.95)) ORDER BY lastPlayed DESC LIMIT 10")
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 0 AND playbackPosition > 0 AND (duration = 0 OR playbackPosition < (duration * 0.95)) ORDER BY lastPlayed DESC LIMIT 10")
     fun getContinueWatchingVideos(): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isFavorite = 1 ORDER BY dateAdded DESC")
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 0 AND isFavorite = 1 ORDER BY dateAdded DESC")
     fun getFavoriteVideos(): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isWatchLater = 1 ORDER BY dateAdded DESC")
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 0 AND isWatchLater = 1 ORDER BY dateAdded DESC")
     fun getWatchLaterVideos(): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE isHidden = 1 ORDER BY dateAdded DESC")
+    @Query("SELECT * FROM videos WHERE isHidden = 1 AND isTrashed = 0 ORDER BY dateAdded DESC")
     fun getHiddenVideos(): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE isHidden = 0 AND folderName = :folderName ORDER BY title ASC")
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 1 ORDER BY trashedAt DESC")
+    fun getTrashedVideos(): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 1 ORDER BY trashedAt DESC")
+    suspend fun getTrashedVideosSnapshot(): List<VideoEntity>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 1 AND trashedAt > 0 AND trashedAt <= :cutoffTimestamp")
+    suspend fun getExpiredTrashedVideos(cutoffTimestamp: Long): List<VideoEntity>
+
+    @Query("SELECT * FROM videos WHERE isHidden = 0 AND isTrashed = 0 AND folderName = :folderName ORDER BY title ASC")
     fun getVideosByFolder(folderName: String): Flow<List<VideoEntity>>
 
     @Query("SELECT * FROM videos WHERE id = :videoId LIMIT 1")
@@ -48,7 +57,7 @@ interface VideoDao {
     @Query("UPDATE videos SET playbackPosition = 0 WHERE id = :videoId")
     suspend fun clearPlaybackPosition(videoId: String)
 
-    @Query("UPDATE videos SET playbackPosition = 0 WHERE isHidden = 0 AND playbackPosition > 0 AND (duration = 0 OR playbackPosition < (duration * 0.95))")
+    @Query("UPDATE videos SET playbackPosition = 0 WHERE isHidden = 0 AND isTrashed = 0 AND playbackPosition > 0 AND (duration = 0 OR playbackPosition < (duration * 0.95))")
     suspend fun clearAllContinueWatching()
 
     @Query("UPDATE videos SET isFavorite = :isFavorite WHERE id = :videoId")
@@ -59,6 +68,12 @@ interface VideoDao {
 
     @Query("UPDATE videos SET isHidden = :isHidden WHERE id = :videoId")
     suspend fun setHidden(videoId: String, isHidden: Boolean)
+
+    @Query("UPDATE videos SET isTrashed = 1, trashedAt = :trashedAt WHERE id IN (:ids) AND isHidden = 0")
+    suspend fun moveVideosToTrash(ids: List<String>, trashedAt: Long)
+
+    @Query("UPDATE videos SET isTrashed = 0, trashedAt = 0 WHERE id IN (:ids)")
+    suspend fun restoreVideosFromTrash(ids: List<String>)
 
     @Query("DELETE FROM videos WHERE id = :videoId")
     suspend fun deleteVideoById(videoId: String)

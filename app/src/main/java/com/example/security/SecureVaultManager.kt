@@ -24,16 +24,22 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Size
 import androidx.annotation.RequiresApi
+import androidx.room.withTransaction
 import com.example.data.database.ToWatchDatabase
 import com.example.data.database.entities.VideoEntity
 import com.example.data.datastore.PreferencesManager
 import com.example.data.mediastore.MediaStoreScanner
 import com.example.utils.PermissionCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.*
@@ -86,7 +92,7 @@ class SecureVaultManager(private val context: Context) {
         private const val AES_GCM_NOPADDING = "AES/GCM/NoPadding"
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
-        private const val BUFFER_SIZE = 1024 * 1024 // 1 MB direct block cipher buffer
+        private const val BUFFER_SIZE = 4 * 1024 * 1024 // 4 MB direct block cipher buffer
         private const val RESTORE_SAFETY_MARGIN_BYTES = 1L * 1024L * 1024L // 1 MB margin
         private val KNOWN_VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v", "3gp", "ts", "mts", "m2ts"
@@ -208,13 +214,15 @@ class SecureVaultManager(private val context: Context) {
         cipher: Cipher,
         totalBytes: Long,
         buffers: CipherIoBuffers,
-        onProgress: (Float) -> Unit
+        onProgress: (Float) -> Unit,
+        onBytesProgress: (bytesProcessed: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ) {
         val bufferedIn = BufferedInputStream(inputStream, buffers.blockSize)
         val bufferedOut = BufferedOutputStream(outputStream, buffers.blockSize)
         var bytesRead: Int
         var totalRead = 0L
         var lastReported = -1f
+        var lastReportedTimeMs = 0L
 
         while (bufferedIn.read(buffers.inBuf).also { bytesRead = it } != -1) {
             currentCoroutineContext().ensureActive()
@@ -224,12 +232,18 @@ class SecureVaultManager(private val context: Context) {
                 bufferedOut.write(outBuf, 0, produced)
             }
             totalRead += bytesRead
+            val now = System.currentTimeMillis()
             if (totalBytes > 0) {
                 val progress = (totalRead.toFloat() / totalBytes).coerceIn(0f, 1f)
-                if (progress - lastReported >= 0.01f || progress >= 1f) {
+                if (progress - lastReported >= 0.01f || progress >= 1f || now - lastReportedTimeMs >= 120L) {
                     lastReported = progress
+                    lastReportedTimeMs = now
                     onProgress(progress)
+                    onBytesProgress(totalRead, totalBytes)
                 }
+            } else if (now - lastReportedTimeMs >= 120L) {
+                lastReportedTimeMs = now
+                onBytesProgress(totalRead, totalBytes)
             }
         }
         currentCoroutineContext().ensureActive()
@@ -247,7 +261,8 @@ class SecureVaultManager(private val context: Context) {
         totalBytes: Long,
         buffers: CipherIoBuffers,
         maxProgress: Float = 0.99f,
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        onBytesProgress: (bytesProcessed: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Long {
         val bufferedIn = BufferedInputStream(inputStream, buffers.blockSize)
         val bufferedOut = BufferedOutputStream(outputStream, buffers.blockSize)
@@ -255,6 +270,7 @@ class SecureVaultManager(private val context: Context) {
         var totalRead = 0L
         var totalWritten = 0L
         var lastReported = -1f
+        var lastReportedTimeMs = 0L
 
         while (bufferedIn.read(buffers.inBuf).also { bytesRead = it } != -1) {
             currentCoroutineContext().ensureActive()
@@ -265,12 +281,18 @@ class SecureVaultManager(private val context: Context) {
                 totalWritten += produced
             }
             totalRead += bytesRead
+            val now = System.currentTimeMillis()
             if (totalBytes > 0) {
                 val progress = (totalRead.toFloat() / totalBytes).coerceIn(0f, maxProgress)
-                if (progress - lastReported >= 0.01f) {
+                if (progress - lastReported >= 0.01f || now - lastReportedTimeMs >= 120L) {
                     lastReported = progress
+                    lastReportedTimeMs = now
                     onProgress(progress)
+                    onBytesProgress(totalRead, totalBytes)
                 }
+            } else if (now - lastReportedTimeMs >= 120L) {
+                lastReportedTimeMs = now
+                onBytesProgress(totalRead, totalBytes)
             }
         }
         currentCoroutineContext().ensureActive()
@@ -280,6 +302,9 @@ class SecureVaultManager(private val context: Context) {
             totalWritten += finalBytes.size
         }
         bufferedOut.flush()
+        if (totalBytes > 0L) {
+            onBytesProgress(totalBytes, totalBytes)
+        }
         return totalWritten
     }
 
@@ -314,6 +339,9 @@ class SecureVaultManager(private val context: Context) {
     private val database = ToWatchDatabase.getInstance(context)
     private val videoDao = database.videoDao()
     private val historyDao = database.historyDao()
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playbackBufferMutex = Mutex()
+    private val reusablePlaybackBuffers by lazy { CipherIoBuffers() }
 
     @androidx.annotation.VisibleForTesting
     internal var testMasterKeyOverride: SecretKey? = null
@@ -630,7 +658,8 @@ class SecureVaultManager(private val context: Context) {
         destFile: File,
         totalBytes: Long,
         ioBuffers: CipherIoBuffers = CipherIoBuffers(),
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        onBytesProgress: (bytesProcessed: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Boolean = withContext(Dispatchers.IO) {
         var inputStream: InputStream? = null
         var outputStream: OutputStream? = null
@@ -653,7 +682,8 @@ class SecureVaultManager(private val context: Context) {
                 cipher = cipher,
                 totalBytes = totalBytes,
                 buffers = ioBuffers,
-                onProgress = onProgress
+                onProgress = onProgress,
+                onBytesProgress = onBytesProgress
             )
             true
         } catch (ce: CancellationException) {
@@ -726,27 +756,33 @@ class SecureVaultManager(private val context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, secretKey, spec)
 
             outputStream = FileOutputStream(tempDecrypted)
-            streamCipherDecrypt(
-                inputStream = inputStream,
-                outputStream = outputStream,
-                cipher = cipher,
-                totalBytes = (encryptedFile.length() - GCM_IV_LENGTH_BYTES).coerceAtLeast(0L),
-                buffers = CipherIoBuffers()
-            )
+            playbackBufferMutex.withLock {
+                streamCipherDecrypt(
+                    inputStream = inputStream,
+                    outputStream = outputStream,
+                    cipher = cipher,
+                    totalBytes = (encryptedFile.length() - GCM_IV_LENGTH_BYTES).coerceAtLeast(0L),
+                    buffers = reusablePlaybackBuffers
+                )
+            }
             outputStream.close()
             outputStream = null
 
-            // Backfill encrypted thumbnail if missing from older vault imports
+            // Backfill encrypted thumbnail asynchronously so Vault playback starts without MediaMetadataRetriever stall
             val thumbFile = getEncryptedThumbnailFile(vaultVideo)
             if (!thumbFile.exists()) {
-                val thumbBytes = extractThumbnailJpegBytes(
-                    sourceUri = Uri.fromFile(tempDecrypted),
-                    rawFallbackPath = tempDecrypted.absolutePath,
-                    durationMs = vaultVideo.duration
-                )
-                if (thumbBytes != null && encryptBytesToFile(thumbBytes, thumbFile)) {
-                    runCatching {
-                        videoDao.updateVideo(vaultVideo.copy(customThumbnailUri = Uri.fromFile(thumbFile).toString()))
+                backgroundScope.launch {
+                    if (tempDecrypted.exists() && !thumbFile.exists()) {
+                        val thumbBytes = extractThumbnailJpegBytes(
+                            sourceUri = Uri.fromFile(tempDecrypted),
+                            rawFallbackPath = tempDecrypted.absolutePath,
+                            durationMs = vaultVideo.duration
+                        )
+                        if (thumbBytes != null && encryptBytesToFile(thumbBytes, thumbFile)) {
+                            runCatching {
+                                videoDao.updateVideo(vaultVideo.copy(customThumbnailUri = Uri.fromFile(thumbFile).toString()))
+                            }
+                        }
                     }
                 }
             }
@@ -782,7 +818,9 @@ class SecureVaultManager(private val context: Context) {
     // 6. Move Video into Vault (Encrypt video + thumbnail, atomically handle OS deletion consent)
     suspend fun moveVideoToVault(
         video: VideoEntity,
-        onProgress: (Float) -> Unit = {}
+        ioBuffers: CipherIoBuffers = CipherIoBuffers(),
+        onProgress: (Float) -> Unit = {},
+        onBytesProgress: (bytesProcessed: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): VaultMoveResult = withContext(Dispatchers.IO) {
         val safeId = sanitizeVaultId(video.id.removePrefix("vault_"))
         val destFile = File(vaultDirectory, "vault_${safeId}.enc")
@@ -816,7 +854,9 @@ class SecureVaultManager(private val context: Context) {
                 sourceUri = sourceUri,
                 destFile = destFile,
                 totalBytes = video.fileSize,
-                onProgress = onProgress
+                ioBuffers = ioBuffers,
+                onProgress = onProgress,
+                onBytesProgress = onBytesProgress
             )
         } catch (ce: CancellationException) {
             thumbFile.delete()
@@ -1118,7 +1158,7 @@ class SecureVaultManager(private val context: Context) {
         }.getOrNull()
     }
 
-    // 7. Restore Video from Vault back to Original Folder or Movies (Direct 1 MB block cipher, Zero Restored_Videos, Duplicate-safe, Cancellable)
+    // 7. Restore Video from Vault back to Original Folder or Movies (Direct 4 MB block cipher, Zero Restored_Videos, Duplicate-safe, Cancellable)
     suspend fun restoreVideoToGallery(
         vaultVideo: VideoEntity,
         onProgress: (Float) -> Unit = {}
@@ -1127,7 +1167,8 @@ class SecureVaultManager(private val context: Context) {
     suspend fun restoreVideoToGalleryDetailed(
         vaultVideo: VideoEntity,
         ioBuffers: CipherIoBuffers = CipherIoBuffers(),
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        onBytesProgress: (bytesProcessed: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): VaultRestoreOutcome = withContext(Dispatchers.IO) {
         val originalMeta = readOriginalMetadata(vaultVideo)
         val restoredTitle = originalMeta?.originalTitle?.takeIf { it.isNotBlank() } ?: vaultVideo.title
@@ -1270,7 +1311,8 @@ class SecureVaultManager(private val context: Context) {
                 totalBytes = totalBytes,
                 buffers = ioBuffers,
                 maxProgress = 0.99f,
-                onProgress = onProgress
+                onProgress = onProgress,
+                onBytesProgress = onBytesProgress
             )
             rawOutputStream.close()
             rawOutputStream = null
@@ -1298,8 +1340,6 @@ class SecureVaultManager(private val context: Context) {
             vaultVideo.customThumbnailUri?.let { thumbUriStr ->
                 Uri.parse(thumbUriStr).path?.let { File(it).delete() }
             }
-            videoDao.deleteVideoById(vaultVideo.id)
-            historyDao.deleteHistoryForVideo(vaultVideo.id)
 
             val mediaId = insertedMediaUri?.let { uri ->
                 runCatching { ContentUris.parseId(uri) }.getOrDefault(-1L)
@@ -1356,9 +1396,15 @@ class SecureVaultManager(private val context: Context) {
                 category = restoredCategory,
                 playbackPosition = restoredPlaybackPos,
                 lastPlayed = restoredLastPlayed,
-                isHidden = false
+                isHidden = false,
+                isTrashed = false,
+                trashedAt = 0L
             )
-            videoDao.insertVideo(restoredEntity)
+            database.withTransaction {
+                videoDao.deleteVideoById(vaultVideo.id)
+                historyDao.deleteHistoryForVideo(vaultVideo.id)
+                videoDao.insertVideo(restoredEntity)
+            }
             onProgress(1f)
             VaultRestoreOutcome(
                 status = RestoreStatus.SUCCESS,

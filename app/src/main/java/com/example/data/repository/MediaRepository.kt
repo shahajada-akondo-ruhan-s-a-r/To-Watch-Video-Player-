@@ -141,6 +141,7 @@ class MediaRepository(private val context: Context) {
     val favoriteVideos: Flow<List<VideoEntity>> = videoDao.getFavoriteVideos()
     val watchLaterVideos: Flow<List<VideoEntity>> = videoDao.getWatchLaterVideos()
     val hiddenVideos: Flow<List<VideoEntity>> = videoDao.getHiddenVideos()
+    val trashedVideos: Flow<List<VideoEntity>> = videoDao.getTrashedVideos()
     val recentHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.getRecentHistory()
     val allPlaylists: Flow<List<PlaylistEntity>> = playlistDao.getAllPlaylists()
 
@@ -177,6 +178,8 @@ class MediaRepository(private val context: Context) {
                             isFavorite = prev.isFavorite,
                             isWatchLater = prev.isWatchLater,
                             isHidden = prev.isHidden,
+                            isTrashed = prev.isTrashed,
+                            trashedAt = prev.trashedAt,
                             playbackPosition = prev.playbackPosition,
                             lastPlayed = prev.lastPlayed
                         )
@@ -222,7 +225,7 @@ class MediaRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         videoDao.updatePlaybackPosition(videoId, position, now)
         val video = videoDao.getVideoById(videoId)
-        if (video != null && !video.isHidden && !video.id.startsWith("vault_")) {
+        if (video != null && !video.isHidden && !video.isTrashed && !video.id.startsWith("vault_")) {
             historyDao.upsertHistory(
                 PlaybackHistoryEntity(
                     videoId = videoId,
@@ -252,6 +255,59 @@ class MediaRepository(private val context: Context) {
 
     suspend fun setHidden(videoId: String, isHidden: Boolean) = withContext(Dispatchers.IO) {
         videoDao.setHidden(videoId, isHidden)
+    }
+
+    suspend fun moveVideosToTrash(
+        videos: List<VideoEntity>,
+        trashedAt: Long = System.currentTimeMillis()
+    ): Int = withContext(Dispatchers.IO) {
+        val eligibleIds = videos
+            .filter { !it.isHidden && !it.id.startsWith("vault_") }
+            .map { it.id }
+            .distinct()
+        if (eligibleIds.isEmpty()) return@withContext 0
+        eligibleIds.chunked(500).forEach { chunk ->
+            videoDao.moveVideosToTrash(chunk, trashedAt)
+        }
+        eligibleIds.size
+    }
+
+    suspend fun restoreFromTrash(videos: List<VideoEntity>): Int = withContext(Dispatchers.IO) {
+        val ids = videos.map { it.id }.distinct()
+        if (ids.isEmpty()) return@withContext 0
+        ids.chunked(500).forEach { chunk ->
+            videoDao.restoreVideosFromTrash(chunk)
+        }
+        ids.size
+    }
+
+    suspend fun purgeExpiredTrash(nowMs: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
+        val cutoff = nowMs - TRASH_RETENTION_MS
+        val expired = videoDao.getExpiredTrashedVideos(cutoff)
+        if (expired.isEmpty()) return@withContext 0
+        val result = deleteVideosWithConsent(expired)
+        var purged = result.deletedImmediatelyIds.size
+        // Also prune DB rows for expired MediaStore items whose underlying content no longer exists
+        if (result.pendingVideos.isNotEmpty()) {
+            for (pending in result.pendingVideos) {
+                val stillExists = runCatching {
+                    val uri = Uri.parse(pending.uri)
+                    if (uri.scheme == "content") {
+                        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { c ->
+                            c.moveToFirst()
+                        } ?: false
+                    } else {
+                        val path = uri.path
+                        !path.isNullOrBlank() && File(path).exists()
+                    }
+                }.getOrDefault(true)
+                if (!stillExists) {
+                    finalizeVideoRecordDeletion(pending)
+                    purged++
+                }
+            }
+        }
+        purged
     }
 
     data class DeleteMediaResult(
@@ -947,7 +1003,7 @@ class MediaRepository(private val context: Context) {
             }
         ) { historyRows, visibleVideos ->
             val visibleById = visibleVideos
-                .filter { !it.isHidden && !it.id.startsWith("vault_") }
+                .filter { !it.isHidden && !it.isTrashed && !it.id.startsWith("vault_") }
                 .associateBy { it.id }
 
             // Safety-belt deduplication by videoId keeping most recent entry
@@ -1223,6 +1279,15 @@ class MediaRepository(private val context: Context) {
     }
 
     companion object {
+        const val TRASH_RETENTION_DAYS = 30
+        const val TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24L * 60L * 60L * 1000L
+
+        fun remainingTrashDays(trashedAt: Long, nowMs: Long = System.currentTimeMillis()): Int {
+            if (trashedAt <= 0L) return TRASH_RETENTION_DAYS
+            val remainingMs = (trashedAt + TRASH_RETENTION_MS - nowMs).coerceAtLeast(0L)
+            return ((remainingMs + 86_399_999L) / 86_400_000L).toInt().coerceIn(0, TRASH_RETENTION_DAYS)
+        }
+
         private val EPISODE_SEASON_REGEX = Regex(
             """^(.*?)[\s._-]*\bs(\d{1,2})\s*[._-]?\s*e(\d{1,3})\b.*$""",
             RegexOption.IGNORE_CASE
@@ -1322,7 +1387,7 @@ class MediaRepository(private val context: Context) {
             nowMs: Long = System.currentTimeMillis(),
             limit: Int = 8
         ): List<SmartRecommendation> {
-            val pool = videos.filter { !it.isHidden && !it.id.startsWith("vault_") }
+            val pool = videos.filter { !it.isHidden && !it.isTrashed && !it.id.startsWith("vault_") }
             if (pool.isEmpty()) return emptyList()
 
             val videoById = pool.associateBy { it.id }

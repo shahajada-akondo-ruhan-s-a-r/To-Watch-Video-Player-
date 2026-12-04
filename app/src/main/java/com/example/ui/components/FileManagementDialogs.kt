@@ -290,7 +290,7 @@ fun DeleteConfirmationDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = {
             Icon(
-                Icons.Default.Warning,
+                Icons.Default.DeleteOutline,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(32.dp)
@@ -298,7 +298,7 @@ fun DeleteConfirmationDialog(
         },
         title = {
             Text(
-                text = "Delete Video Permanently?",
+                text = "Move Video to Trash?",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -306,7 +306,7 @@ fun DeleteConfirmationDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Are you sure you want to permanently delete this video? This action cannot be undone.",
+                    text = "Moved videos stay in Library -> Trash for 30 days so you can restore them anytime before permanent deletion.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -343,7 +343,7 @@ fun DeleteConfirmationDialog(
                     .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("delete_confirm_btn")
             ) {
-                Text("Delete Permanently")
+                Text("Move to Trash")
             }
         },
         dismissButton = {
@@ -371,7 +371,7 @@ fun BatchDeleteConfirmationDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = {
             Icon(
-                Icons.Default.DeleteForever,
+                Icons.Default.DeleteSweep,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(36.dp)
@@ -379,7 +379,7 @@ fun BatchDeleteConfirmationDialog(
         },
         title = {
             Text(
-                text = "Delete $count Videos?",
+                text = "Move $count Videos to Trash?",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -387,7 +387,7 @@ fun BatchDeleteConfirmationDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "This will permanently remove the $count selected videos and free up ${MediaRepository.formatBytes(totalSizeBytes)} of storage. This action cannot be undone.",
+                    text = "These $count selected videos (${MediaRepository.formatBytes(totalSizeBytes)}) will move to Library -> Trash for 30 days before permanent deletion.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -404,7 +404,7 @@ fun BatchDeleteConfirmationDialog(
                     .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .testTag("batch_delete_confirm_btn")
             ) {
-                Text("Delete $count Videos")
+                Text("Move $count to Trash")
             }
         },
         dismissButton = {

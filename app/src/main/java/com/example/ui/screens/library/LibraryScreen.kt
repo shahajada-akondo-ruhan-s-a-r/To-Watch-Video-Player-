@@ -109,6 +109,7 @@ fun LibraryScreen(
     val watchLater by viewModel.watchLater.collectAsStateWithLifecycle()
     val groupedHistory by viewModel.groupedWatchHistory.collectAsStateWithLifecycle()
     val historyCount by viewModel.watchHistoryCount.collectAsStateWithLifecycle()
+    val trashedVideos by viewModel.trashedVideos.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
     val duplicates by viewModel.duplicateGroups.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
@@ -117,6 +118,9 @@ fun LibraryScreen(
     val selectedTab by viewModel.librarySelectedTab.collectAsStateWithLifecycle()
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showEmptyTrashDialog by remember { mutableStateOf(false) }
+    var pendingPermanentDeleteVideo by remember { mutableStateOf<VideoEntity?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -238,7 +242,7 @@ fun LibraryScreen(
                                 } while (event.changes.any { it.pressed })
 
                                 if (isHorizontalSwipe) {
-                                    if (totalDx < -swipeThresholdPx && selectedTab < 2) {
+                                    if (totalDx < -swipeThresholdPx && selectedTab < 3) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.setLibrarySelectedTab(selectedTab + 1)
                                     } else if (totalDx > swipeThresholdPx && selectedTab > 0) {
@@ -476,7 +480,7 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Tab Selector: Favorites vs Watch Later vs History (3-Segment Pill Switcher)
+                    // Tab Selector: Favorites vs Watch Later vs History vs Trash (4-Segment Pill Switcher)
                     item(
                         key = "library_favorites_tabs",
                         contentType = "tab_selector",
@@ -493,7 +497,7 @@ fun LibraryScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Surface(
-                                shape = ToWatchGlass.PillShape,
+                                shape = RoundedCornerShape(24.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 border = ToWatchGlass.optionalCardBorder(),
                                 modifier = Modifier
@@ -539,13 +543,197 @@ fun LibraryScreen(
                                             .weight(1f)
                                             .testTag("library_tab_history")
                                     )
+                                    LibrarySegmentPill(
+                                        label = stringResource(R.string.trash_tab),
+                                        count = trashedVideos.size,
+                                        icon = if (selectedTab == 3) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
+                                        selected = selectedTab == 3,
+                                        reducedMotion = reducedMotion,
+                                        onClick = { viewModel.setLibrarySelectedTab(3) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("library_tab_trash")
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
 
-                    if (selectedTab == 2) {
+                    if (selectedTab == 3) {
+                        if (trashedVideos.isEmpty()) {
+                            item(
+                                key = "library_trash_empty_state",
+                                contentType = "empty_state",
+                                span = { GridItemSpan(cols) }
+                            ) {
+                                MinimalEmptyState(
+                                    icon = Icons.Outlined.DeleteOutline,
+                                    title = "Trash Is Empty",
+                                    subtitle = "Deleted videos stay here for 30 days so you can restore them anytime.",
+                                    modifier = Modifier.padding(vertical = 14.dp)
+                                )
+                            }
+                        } else {
+                            item(
+                                key = "library_trash_actions_bar",
+                                contentType = "trash_actions_bar",
+                                span = { GridItemSpan(cols) }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                            vertical = 4.dp
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = ToWatchGlass.CardShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AutoDelete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = if (trashedVideos.size == 1) {
+                                                    "1 item • Auto-deletes after 30 days"
+                                                } else {
+                                                    "${trashedVideos.size} items • Auto-deletes after 30 days"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val restoreAllInteraction = remember { MutableInteractionSource() }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.restoreAllFromTrash { restoredCount ->
+                                                    if (restoredCount > 0) {
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            "Restored $restoredCount video(s)",
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            },
+                                            interactionSource = restoreAllInteraction,
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .applePressScale(restoreAllInteraction, pressedScale = 0.95f)
+                                                .testTag("restore_all_trash_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Restore,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.restore_all),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        val emptyTrashInteraction = remember { MutableInteractionSource() }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showEmptyTrashDialog = true
+                                            },
+                                            interactionSource = emptyTrashInteraction,
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .applePressScale(emptyTrashInteraction, pressedScale = 0.95f)
+                                                .testTag("empty_trash_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteForever,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.empty_trash),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = trashedVideos,
+                                key = { _, video -> "trash_${video.id}" },
+                                contentType = { _, _ -> "trash_row" }
+                            ) { index, trashedVideo ->
+                                TrashVideoRow(
+                                    video = trashedVideo,
+                                    displayConfig = displayConfig,
+                                    onRestoreClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.restoreFromTrash(trashedVideo) { restored ->
+                                            if (restored) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Restored \"${trashedVideo.title}\"",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    onDeleteForeverClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        pendingPermanentDeleteVideo = trashedVideo
+                                    },
+                                    horizontalMargin = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                    verticalMargin = if (cols > 1) 0.dp else 4.dp,
+                                    modifier = Modifier
+                                        .scrollRevealItem(
+                                            key = "lib_trash_${trashedVideo.id}",
+                                            index = index,
+                                            registry = revealedKeys
+                                        )
+                                        .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                )
+                            }
+                        }
+                    } else if (selectedTab == 2) {
                         if (groupedHistory.isEmpty()) {
                             item(
                                 key = "library_history_empty_state",
@@ -775,6 +963,130 @@ fun LibraryScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showClearHistoryDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
+                }
+            }
+        )
+    }
+
+    if (showEmptyTrashDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.empty_trash_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.empty_trash_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEmptyTrashDialog = false
+                        viewModel.emptyTrash { count ->
+                            if (count > 0) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Permanently deleted $count video(s)",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_empty_trash_btn")
+                ) {
+                    Text(stringResource(R.string.empty_trash), maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showEmptyTrashDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
+                }
+            }
+        )
+    }
+
+    pendingPermanentDeleteVideo?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingPermanentDeleteVideo = null },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.delete_forever_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "${target.title}\n\n${stringResource(R.string.delete_forever_desc)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingPermanentDeleteVideo = null
+                        viewModel.permanentlyDeleteFromTrash(target) { deleted ->
+                            if (deleted) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Permanently deleted",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("confirm_delete_forever_btn")
+                ) {
+                    Text(stringResource(R.string.delete_forever), maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingPermanentDeleteVideo = null },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
@@ -1037,6 +1349,113 @@ private fun WatchHistoryRow(
 }
 
 @Composable
+private fun TrashVideoRow(
+    video: VideoEntity,
+    displayConfig: VideoDisplayConfig,
+    onRestoreClick: () -> Unit,
+    onDeleteForeverClick: () -> Unit,
+    horizontalMargin: androidx.compose.ui.unit.Dp,
+    verticalMargin: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    val daysLeft = remember(video.trashedAt) {
+        MediaRepository.remainingTrashDays(video.trashedAt)
+    }
+    val metaLine = remember(video.fileSize, video.format, daysLeft) {
+        val sizeStr = MediaRepository.formatBytes(video.fileSize)
+        val expiryStr = if (daysLeft <= 1) "1 day left" else "$daysLeft days left"
+        "$sizeStr • ${video.format} • $expiryStr"
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalMargin, vertical = verticalMargin)
+            .testTag("trash_row_${video.id}"),
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(),
+        border = ToWatchGlass.optionalCardBorder(),
+        elevation = ToWatchGlass.cardElevation()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(104.dp)
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(14.dp))
+            ) {
+                VideoThumbnail(
+                    video = video,
+                    showDuration = displayConfig.showDuration,
+                    showBadges = false,
+                    cornerShape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFeatureSettings = "tnum")
+                    ),
+                    color = if (daysLeft <= 3) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onRestoreClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("restore_trash_${video.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Restore,
+                    contentDescription = stringResource(R.string.restore_video),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onDeleteForeverClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("delete_trash_forever_${video.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteForever,
+                    contentDescription = stringResource(R.string.delete_forever),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LibrarySegmentPill(
     label: String,
     count: Int,
@@ -1069,49 +1488,54 @@ private fun LibrarySegmentPill(
             onClick()
         },
         interactionSource = interactionSource,
-        shape = ToWatchGlass.PillShape,
+        shape = RoundedCornerShape(20.dp),
         color = bgColor,
         modifier = modifier
-            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+            .defaultMinSize(minHeight = 52.dp)
             .applePressScale(interactionSource, pressedScale = 0.96f)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier
-                    .size(16.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    }
-            )
-            Spacer(modifier = Modifier.width(5.dp))
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+                )
+                if (count > 0) {
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.9f),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = contentColor,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
-            if (count > 0) {
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = 0.85f),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
         }
     }
 }

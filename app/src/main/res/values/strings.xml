@@ -22,11 +22,20 @@
     <string name="favorites">Favorites</string>
     <string name="watch_later">Watch Later</string>
     <string name="watch_history">History</string>
-    <string name="saved_media_and_history">Saved Media &amp; History</string>
-    <string name="saved_media_and_history_subtitle">Favorites, watch later queue &amp; recent timeline</string>
+    <string name="trash_tab">Trash</string>
+    <string name="saved_media_and_history">Saved Media, History &amp; Trash</string>
+    <string name="saved_media_and_history_subtitle">Favorites, watch later, history timeline &amp; 30-day trash</string>
     <string name="clear_history_title">Clear Watch History?</string>
     <string name="clear_history_desc">This clears your recent watch timeline without deleting any video files from your device.</string>
     <string name="remove_history_item">Remove from Watch History</string>
+    <string name="empty_trash">Empty Trash</string>
+    <string name="restore_all">Restore All</string>
+    <string name="restore_video">Restore</string>
+    <string name="delete_forever">Delete Forever</string>
+    <string name="empty_trash_title">Empty Trash Permanently?</string>
+    <string name="empty_trash_desc">This permanently deletes all trashed videos from your device and cannot be undone.</string>
+    <string name="delete_forever_title">Delete Video Forever?</string>
+    <string name="delete_forever_desc">This permanently removes the video file from your device and cannot be undone.</string>
 
     <string name="search_placeholder">Search title, folder, format...</string>
     <string name="play_video">Play Video</string>

@@ -1801,8 +1801,14 @@ private fun VaultOperationProgressBanner(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val telemetrySuffix = if (state.speedBytesPerSec > 0L) {
+                        val mbps = state.speedBytesPerSec / (1024.0 * 1024.0)
+                        val speedLabel = String.format(java.util.Locale.US, "%.1f MB/s", mbps)
+                        val etaLabel = if (state.etaSeconds >= 0L) " • ~${state.etaSeconds}s left" else ""
+                        "$speedLabel$etaLabel • "
+                    } else ""
                     Text(
-                        text = state.subtitle,
+                        text = "$telemetrySuffix${state.subtitle}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

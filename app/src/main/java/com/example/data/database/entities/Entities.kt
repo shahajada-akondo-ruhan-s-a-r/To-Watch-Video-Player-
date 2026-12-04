@@ -28,7 +28,9 @@ data class VideoEntity(
     val isWatchLater: Boolean = false,
     val isHidden: Boolean = false,
     val category: String = "Other",
-    val customThumbnailUri: String? = null
+    val customThumbnailUri: String? = null,
+    val isTrashed: Boolean = false,
+    val trashedAt: Long = 0L
 )
 
 @Immutable

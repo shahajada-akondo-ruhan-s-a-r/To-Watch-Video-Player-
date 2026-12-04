@@ -459,7 +459,7 @@ fun VideoOptionsBottomSheet(
             onConfirmDelete = {
                 showDeleteConfirmDialog = false
                 viewModel.deleteVideo(video) { deleted ->
-                    val msg = if (deleted) "Video deleted" else "Delete cancelled or failed"
+                    val msg = if (deleted) "Moved to Trash" else "Could not move to Trash"
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
                 onDismiss()

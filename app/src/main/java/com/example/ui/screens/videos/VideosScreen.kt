@@ -848,7 +848,7 @@ fun VideosScreen(
                 viewModel.deleteSelectedVideos()
                 isSelectionMode = false
                 showDeleteConfirmDialog = false
-                android.widget.Toast.makeText(context, "Deleted $count videos", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, "Moved $count videos to Trash", android.widget.Toast.LENGTH_SHORT).show()
             }
         )
     }
