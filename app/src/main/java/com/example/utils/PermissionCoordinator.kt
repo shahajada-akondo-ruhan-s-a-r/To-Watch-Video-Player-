@@ -170,9 +170,9 @@ object PermissionCoordinator {
             ),
             ManagedPermissionItem(
                 kind = ManagedPermissionKind.NOTIFICATIONS,
-                title = "Playback Notifications",
-                description = "Media controls during Audio-Only & background playback.",
-                rationaleDetail = "Notification access lets To Watch display lock-screen and notification shade play/pause controls while listening to videos in Background Audio mode.",
+                title = "App & Playback Notifications",
+                description = "Background audio controls, Share transfers, new video scans & app updates.",
+                rationaleDetail = "Notification access lets To Watch display Background Audio playback controls, live file-sharing progress, new video scan alerts, and release update notifications.",
                 badge = if (hasNotifications) AppPermissionBadge.GRANTED else AppPermissionBadge.OPTIONAL,
                 statusText = if (hasNotifications) "Allowed" else "Optional",
                 actionLabel = if (hasNotifications) "Manage" else "Enable",

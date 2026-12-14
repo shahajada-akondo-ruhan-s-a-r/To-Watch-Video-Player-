@@ -138,5 +138,117 @@ object PlayerGestureMath {
         val eased = 1f - kotlin.math.exp(-ratio.toDouble()).toFloat()
         return sign * maxStretchPx * eased
     }
+
+    /**
+     * Resolves Screen Lock button visibility:
+     * - When unlocked: visible only with standard player HUD controls.
+     * - When locked: hidden by default during playback and revealed briefly on screen tap.
+     */
+    fun resolveLockButtonVisibility(
+        isLocked: Boolean,
+        areControlsVisible: Boolean,
+        lockedRevealActive: Boolean,
+        isInPipMode: Boolean = false
+    ): Boolean {
+        if (isInPipMode) return false
+        return if (isLocked) lockedRevealActive else areControlsVisible
+    }
+
+    /**
+     * Computes a responsive maximum list height inside AlertDialogs so tall preset lists
+     * (like Playback Speed 0.25x..3.0x) always stay scrollable on short landscape phones.
+     */
+    fun clampDialogScrollMaxHeightDp(availableHeightDp: Float): Float {
+        if (availableHeightDp <= 0f) return 240f
+        return (availableHeightDp * 0.48f).coerceIn(136f, 360f)
+    }
+
+    /**
+     * Converts pixel drag distance into smooth spherical yaw/pitch rotation degrees for 360° view.
+     */
+    fun compute360TouchDeltaDegrees(
+        deltaPx: Float,
+        viewportSpanPx: Float,
+        degreesPerViewport: Float = 175f
+    ): Float {
+        if (viewportSpanPx <= 1f || abs(deltaPx) < 0.01f) return 0f
+        return ((deltaPx / viewportSpanPx) * degreesPerViewport).coerceIn(-45f, 45f)
+    }
+
+    /**
+     * Smoothly glides long-press boost speed across 1.25x..3.5x in crisp 0.05x increments
+     * as the user slides horizontally while holding.
+     */
+    fun computeFluidBoostSpeed(
+        baseBoostSpeed: Float,
+        dragDeltaX: Float,
+        fullSpanPx: Float = 280f
+    ): Float {
+        val clampedBase = baseBoostSpeed.coerceIn(1.25f, 3.5f)
+        val safeSpan = fullSpanPx.coerceAtLeast(80f)
+        val raw = (clampedBase + (dragDeltaX / safeSpan) * 2.25f).coerceIn(1.25f, 3.5f)
+        val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(1.25f, 3.5f)
+        // Subtle magnetic snap around iconic checkpoints (1.5x, 2.0x, 2.5x, 3.0x)
+        val checkpoints = floatArrayOf(1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f)
+        for (cp in checkpoints) {
+            if (abs(stepped - cp) <= 0.051f) return cp
+        }
+        return stepped
+    }
+
+    /**
+     * Normalized 0..1 fraction for displaying active boost speed on a live gauge track.
+     */
+    fun computeBoostSpeedProgress(speed: Float): Float {
+        return ((speed.coerceIn(1.25f, 3.5f) - 1.25f) / 2.25f).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Maps 100%..200% Volume Boost into LoudnessEnhancer milliBel target gain (0..+1800 mB / +18 dB).
+     */
+    fun computeVolumeBoostGainMilliBel(percent: Int): Int {
+        val clamped = percent.coerceIn(100, 200)
+        return ((clamped - 100) * 18).coerceIn(0, 1800)
+    }
+
+    /**
+     * Computes unified player volume percentage:
+     * - 0..100% controls hardware STREAM_MUSIC volume
+     * - 101..200% engages software LoudnessEnhancer boost when volumeBoostEnabled is true
+     */
+    fun computeUnifiedVolumeDragPercent(
+        baseCombinedPercent: Float,
+        dragDeltaY: Float,
+        fullRangePx: Float,
+        volumeBoostEnabled: Boolean
+    ): Int {
+        val maxPercent = if (volumeBoostEnabled) 200f else 100f
+        val safeSpan = fullRangePx.coerceAtLeast(60f)
+        val deltaPercent = (dragDeltaY / safeSpan) * maxPercent
+        return (baseCombinedPercent + deltaPercent).roundToInt().coerceIn(0, maxPercent.toInt())
+    }
+
+    /**
+     * Enhances and clamps sampled frame RGB components for soft Ambient Glow without
+     * clipping to harsh white or flat gray.
+     */
+    fun normalizeAmbientGlowRgb(r: Int, g: Int, b: Int, fallbackRgb: Triple<Int, Int, Int>): Triple<Int, Int, Int> {
+        val sr = r.coerceIn(0, 255)
+        val sg = g.coerceIn(0, 255)
+        val sb = b.coerceIn(0, 255)
+        val maxChannel = maxOf(sr, maxOf(sg, sb))
+        val minChannel = minOf(sr, minOf(sg, sb))
+        val luma = (0.2126f * sr + 0.7152f * sg + 0.0722f * sb)
+        if (luma < 14f) {
+            return fallbackRgb
+        }
+        val avg = (sr + sg + sb) / 3f
+        val satBoost = if ((maxChannel - minChannel) > 12) 1.28f else 1.0f
+        val scaleToGlow = if (maxChannel > 0 && maxChannel < 110) 110f / maxChannel else 1f
+        val outR = (((sr - avg) * satBoost + avg) * scaleToGlow).roundToInt().coerceIn(18, 235)
+        val outG = (((sg - avg) * satBoost + avg) * scaleToGlow).roundToInt().coerceIn(18, 235)
+        val outB = (((sb - avg) * satBoost + avg) * scaleToGlow).roundToInt().coerceIn(18, 235)
+        return Triple(outR, outG, outB)
+    }
 }
 

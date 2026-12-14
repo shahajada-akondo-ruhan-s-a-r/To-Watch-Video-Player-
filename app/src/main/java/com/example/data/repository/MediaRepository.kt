@@ -145,8 +145,16 @@ class MediaRepository(private val context: Context) {
     val recentHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.getRecentHistory()
     val allPlaylists: Flow<List<PlaylistEntity>> = playlistDao.getAllPlaylists()
 
-    suspend fun refreshMediaLibrary(): Int = withContext(Dispatchers.IO) {
+    data class LibraryRefreshResult(
+        val totalScannedCount: Int,
+        val newlyAddedVideos: List<VideoEntity>
+    )
+
+    suspend fun refreshMediaLibrary(): Int = refreshMediaLibraryDetailed().totalScannedCount
+
+    suspend fun refreshMediaLibraryDetailed(): LibraryRefreshResult = withContext(Dispatchers.IO) {
         val scanned = scanner.scanDeviceVideos()
+        var newlyAdded = emptyList<VideoEntity>()
         database.withTransaction {
             // Purge any lingering demo/mock entries permanently
             videoDao.purgeDemoVideos()
@@ -161,6 +169,7 @@ class MediaRepository(private val context: Context) {
                     .filter { it.id.startsWith("restored_") && !it.isHidden }
                     .associateBy { "${it.filename.lowercase(Locale.ROOT)}|${it.fileSize}" }
                 val toUpsert = ArrayList<VideoEntity>()
+                val discoveredList = ArrayList<VideoEntity>()
                 for (s in scanned) {
                     val signatureKey = "${s.filename.lowercase(Locale.ROOT)}|${s.fileSize}"
                     val prev = existingByUri[s.uri]
@@ -184,6 +193,7 @@ class MediaRepository(private val context: Context) {
                             lastPlayed = prev.lastPlayed
                         )
                     } else {
+                        discoveredList.add(s)
                         s
                     }
                     if (prev != null && prev.id != merged.id && (prev.id.startsWith("restored_") || prev.uri == merged.uri)) {
@@ -192,6 +202,9 @@ class MediaRepository(private val context: Context) {
                     if (prev == null || prev != merged) {
                         toUpsert.add(merged)
                     }
+                }
+                if (allSnapshot.isNotEmpty()) {
+                    newlyAdded = discoveredList
                 }
                 if (toUpsert.isNotEmpty()) {
                     videoDao.insertVideos(toUpsert)
@@ -210,7 +223,7 @@ class MediaRepository(private val context: Context) {
                 }
             }
         }
-        scanned.size
+        LibraryRefreshResult(totalScannedCount = scanned.size, newlyAddedVideos = newlyAdded)
     }
 
     suspend fun getVideoById(id: String): VideoEntity? = withContext(Dispatchers.IO) {
@@ -807,6 +820,22 @@ class MediaRepository(private val context: Context) {
             }
         }
         freed
+    }
+
+    /**
+     * Automatically cleans rebuildable caches (thumbnail cache, ExoPlayer buffers, temporary share staging)
+     * when total cache exceeds [thresholdMb] MB. User-captured frame screenshots are preserved.
+     */
+    suspend fun runAutoCleanCacheIfNeeded(thresholdMb: Int): Long = withContext(Dispatchers.IO) {
+        val thresholdBytes = thresholdMb.coerceAtLeast(50).toLong() * 1024L * 1024L
+        val current = getCacheBreakdown()
+        if (current.totalCacheBytes <= thresholdBytes) return@withContext 0L
+        clearSelectedCaches(
+            thumbnails = true,
+            exoPlayer = true,
+            screenshots = false,
+            tempShare = true
+        )
     }
 
     fun getLibraryLocations(): List<String> {

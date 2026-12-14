@@ -110,13 +110,13 @@ class AppUpdateAndAboutDonateRobolectricTest {
                                   </entry>
                                 </feed>
                             """.trimIndent()
-                            "up_to_date_0_0_1" -> """
+                            "up_to_date_installed" -> """
                                 <?xml version="1.0" encoding="UTF-8"?>
                                 <feed xmlns="http://www.w3.org/2005/Atom">
                                   <entry>
-                                    <id>tag:github.com,2008:Repository/1/v0.0.1</id>
-                                    <link rel="alternate" type="text/html" href="/shahajada-akondo-ruhan-s-a-r/To-Watch-Video-Player-/releases/tag/v0.0.1"/>
-                                    <title>To Watch 0.0.1</title>
+                                    <id>tag:github.com,2008:Repository/1/v${BuildConfig.VERSION_NAME}</id>
+                                    <link rel="alternate" type="text/html" href="/shahajada-akondo-ruhan-s-a-r/To-Watch-Video-Player-/releases/tag/v${BuildConfig.VERSION_NAME}"/>
+                                    <title>To Watch ${BuildConfig.VERSION_NAME}</title>
                                     <updated>2026-11-29T00:00:00Z</updated>
                                     <content type="html">&lt;p&gt;Current release&lt;/p&gt;</content>
                                   </entry>
@@ -234,9 +234,9 @@ class AppUpdateAndAboutDonateRobolectricTest {
     }
 
     @Test
-    fun `AppUpdateChecker checks all releases including pre-releases, reports NoReleases cleanly, and resets from 0_0_1`() = runBlocking {
-        assertEquals("0.0.1", BuildConfig.VERSION_NAME)
-        assertEquals(1, BuildConfig.VERSION_CODE)
+    fun `AppUpdateChecker checks all releases including pre-releases, reports NoReleases cleanly, and compares versions accurately`() = runBlocking {
+        assertTrue(BuildConfig.VERSION_NAME.matches(Regex("\\d+\\.\\d+\\.\\d+")))
+        assertTrue(BuildConfig.VERSION_CODE >= 2)
 
         assertEquals("Just now", AppUpdateChecker.formatCheckedTime(1_000_000L, nowMs = 1_010_000L))
         assertEquals("5m ago", AppUpdateChecker.formatCheckedTime(1_000_000L, nowMs = 1_300_000L))
@@ -249,13 +249,13 @@ class AppUpdateAndAboutDonateRobolectricTest {
         // 1. Empty releases feed reports NoReleases cleanly instead of fake UpToDate
         webMode = "empty_releases"
         apiResponseCode = 403
-        val emptyState = AppUpdateChecker.checkGitHubRelease(installedVersion = "0.0.1")
+        val emptyState = AppUpdateChecker.checkGitHubRelease(installedVersion = BuildConfig.VERSION_NAME)
         assertTrue(emptyState is AppUpdateState.NoReleases)
         assertFalse(requestedPaths.any { it.startsWith("/repos/") })
 
         // 2. Same published release version reports UpToDate genuinely
-        webMode = "up_to_date_0_0_1"
-        val upToDateState = AppUpdateChecker.checkGitHubRelease(installedVersion = "0.0.1")
+        webMode = "up_to_date_installed"
+        val upToDateState = AppUpdateChecker.checkGitHubRelease(installedVersion = BuildConfig.VERSION_NAME)
         assertTrue(upToDateState is AppUpdateState.UpToDate)
 
         // 3. Pre-release v0.0.2-beta is detected via all-releases Atom feed even when /releases/latest is absent
@@ -298,7 +298,7 @@ class AppUpdateAndAboutDonateRobolectricTest {
     }
 
     @Test
-    fun `Language and About shows 0_0_1 Build 1, NoReleases status, Retry recovery, and Nagad card`() {
+    fun `Language and About shows current version and build, NoReleases status, Retry recovery, and Nagad card`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
 
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -313,11 +313,12 @@ class AppUpdateAndAboutDonateRobolectricTest {
             composeRule.onNodeWithTag("settings_cat_language_about").performClick()
             composeRule.waitForIdle()
 
-            // Verify 0.0.1 (Build 1) and hidden repo details
+            // Verify current VERSION_NAME (Build VERSION_CODE) and hidden repo details
             composeRule.onNodeWithTag("language_about_lazy_column")
                 .performScrollToNode(hasTestTag("updates_distribution_card"))
             composeRule.onNodeWithTag("updates_distribution_card").assertIsDisplayed()
-            composeRule.onNodeWithText("0.0.1 (Build 1)").assertIsDisplayed()
+            composeRule.onNodeWithText("${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+                .assertIsDisplayed()
 
             assertEquals(0, composeRule.onAllNodesWithTag("configure_update_repo_row").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("about_app_card").fetchSemanticsNodes().size)
@@ -354,7 +355,7 @@ class AppUpdateAndAboutDonateRobolectricTest {
             }
             composeRule.onNodeWithText("Unable to check updates").assertIsDisplayed()
 
-            webMode = "up_to_date_0_0_1"
+            webMode = "up_to_date_installed"
             composeRule.onNodeWithTag("update_dialog_retry_btn").performClick()
             composeRule.waitForIdle()
 
@@ -404,7 +405,7 @@ class AppUpdateAndAboutDonateRobolectricTest {
         }
         File(app.cacheDir, "updates").deleteRecursively()
 
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             shadowOf(Looper.getMainLooper()).idle()
             composeRule.waitForIdle()
 
@@ -455,8 +456,19 @@ class AppUpdateAndAboutDonateRobolectricTest {
 
             composeRule.onNodeWithTag("update_result_dialog_title").assertIsDisplayed()
             composeRule.onNodeWithText("Verified APK v2.0").assertIsDisplayed()
+            var vmStateDesc = "unknown"
+            var vmCacheDir = "unknown"
+            scenario.onActivity { act ->
+                val vm = androidx.lifecycle.ViewModelProvider(act)[com.example.viewmodel.ToWatchViewModel::class.java]
+                vmStateDesc = vm.updateState.value.toString()
+                vmCacheDir = vm.getApplication<Application>().cacheDir.absolutePath
+            }
             val cachedApk = File(app.cacheDir, "updates/ToWatch-v2.0.apk")
-            assertTrue(cachedApk.exists())
+            val updatesListing = File(app.cacheDir, "updates").listFiles()?.map { "${it.name}:${it.length()}" }
+            assertTrue(
+                "Expected ${cachedApk.absolutePath} to exist; appCache=${app.cacheDir.absolutePath}, vmCache=$vmCacheDir, listing=$updatesListing, vmState=$vmStateDesc",
+                cachedApk.exists()
+            )
         }
     }
 }

@@ -54,6 +54,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
@@ -72,10 +73,10 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LinearScale
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -95,6 +96,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -126,10 +128,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -142,6 +146,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.repository.MediaRepository
+import com.example.player.PlayerGestureMath
 import com.example.ui.components.PermissionRationaleDialog
 import com.example.ui.components.PermissionsManagerCard
 import com.example.ui.theme.AccentColorOptions
@@ -188,6 +193,7 @@ private enum class SettingsCategory(val title: String) {
     GESTURES("Gestures"),
     AUDIO("Audio"),
     SUBTITLES("Subtitles"),
+    NOTIFICATIONS("Notifications"),
     PRIVACY_STORAGE("Privacy & Storage"),
     LANGUAGE_ABOUT("Language & About")
 }
@@ -218,6 +224,8 @@ fun SettingsScreen(
     viewModel: ToWatchViewModel,
     onBack: () -> Unit = {},
     onNavigateToStorageAnalyzer: () -> Unit = {},
+    initialCategoryKey: String? = null,
+    onConsumeInitialCategory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -237,6 +245,14 @@ fun SettingsScreen(
     }
 
     var currentCategory by remember { mutableStateOf(SettingsCategory.HUB) }
+    LaunchedEffect(initialCategoryKey) {
+        if (!initialCategoryKey.isNullOrBlank()) {
+            SettingsCategory.entries.firstOrNull { it.name == initialCategoryKey }?.let { matched ->
+                currentCategory = matched
+            }
+            onConsumeInitialCategory()
+        }
+    }
     val categoryListStates = remember {
         SettingsCategory.entries.associateWith { LazyListState() }
     }
@@ -408,7 +424,13 @@ fun SettingsScreen(
                                 resolveAccentColorLabel(preferences.accentColor)
                             }
                             val motionSummary = resolveMotionStyle(preferences.motionStyle).label
-                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel, updateState, accentSummary, motionSummary) {
+                            val enabledNotificationCount = listOf(
+                                preferences.notifyPlaybackControls,
+                                preferences.notifyAppUpdates,
+                                preferences.notifyShareTransfers,
+                                preferences.notifyNewVideos
+                            ).count { it }
+                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel, permissionAudit.hasNotificationsPermission, updateState, accentSummary, motionSummary, enabledNotificationCount) {
                                 listOf(
                                     SettingsHubEntry(
                                         category = SettingsCategory.APPEARANCE,
@@ -427,7 +449,7 @@ fun SettingsScreen(
                                     SettingsHubEntry(
                                         category = SettingsCategory.PLAYER,
                                         title = "Player",
-                                        subtitle = "${preferences.defaultSpeed}x speed • ${resizeModeLabel(preferences.defaultResizeMode)} • Resume & PiP",
+                                        subtitle = "${preferences.defaultSpeed}x speed • ${resizeModeLabel(preferences.defaultResizeMode)} • Auto-play & Glow",
                                         icon = Icons.Default.PlayCircle,
                                         testTag = "settings_cat_player"
                                     ),
@@ -450,7 +472,11 @@ fun SettingsScreen(
                                     SettingsHubEntry(
                                         category = SettingsCategory.AUDIO,
                                         title = "Audio",
-                                        subtitle = if (preferences.volumeBoostEnabled) "Volume boost enabled • 10-band EQ" else "Standard gain • 10-band EQ",
+                                        subtitle = if (preferences.volumeBoostEnabled) {
+                                            "Volume boost ${preferences.volumeBoostLevelPercent}% • 10-band EQ"
+                                        } else {
+                                            "Standard gain • 10-band EQ"
+                                        },
                                         icon = Icons.Default.GraphicEq,
                                         testTag = "settings_cat_audio"
                                     ),
@@ -460,6 +486,18 @@ fun SettingsScreen(
                                         subtitle = "${preferences.subtitleFontSizeSp.toInt()}sp • ${(preferences.subtitleBgOpacity * 100).toInt()}% backdrop",
                                         icon = Icons.Default.Subtitles,
                                         testTag = "settings_cat_subtitles"
+                                    ),
+                                    SettingsHubEntry(
+                                        category = SettingsCategory.NOTIFICATIONS,
+                                        title = "Notifications",
+                                        subtitle = if (permissionAudit.hasNotificationsPermission) {
+                                            "$enabledNotificationCount of 4 alert channels active"
+                                        } else {
+                                            "System notifications paused • Tap to allow"
+                                        },
+                                        icon = Icons.Default.NotificationsActive,
+                                        testTag = "settings_cat_notifications",
+                                        badgeText = if (!permissionAudit.hasNotificationsPermission) "Paused" else null
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.PRIVACY_STORAGE,
@@ -652,179 +690,11 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 item(key = "appearance_live_preview") {
-                                    Card(
-                                        shape = ToWatchGlass.CardShape,
-                                        colors = ToWatchGlass.cardColors(emphasized = true),
-                                        border = ToWatchGlass.optionalCardBorder(),
-                                        elevation = ToWatchGlass.cardElevation(emphasized = true),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("appearance_live_preview")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(ToWatchGlass.heroBrush())
-                                                .padding(ToWatchGlass.HeroCardPadding),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    ToWatchTonalIconBadge(
-                                                        icon = Icons.Default.Palette,
-                                                        size = 44.dp,
-                                                        iconSize = 22.dp,
-                                                        shape = CircleShape,
-                                                        onTonalCard = true
-                                                    )
-                                                    Spacer(modifier = Modifier.width(12.dp))
-                                                    Column {
-                                                        Text(
-                                                            text = "Live Appearance Studio",
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            fontWeight = FontWeight.Bold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = "${resolveThemeModeLabel(preferences.themeMode)} • ${if (dynamicActive) "Wallpaper Colors" else activeAccentOption.label}",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                                Surface(
-                                                    shape = ToWatchGlass.PillShape,
-                                                    color = MaterialTheme.colorScheme.primaryContainer
-                                                ) {
-                                                    Text(
-                                                        text = activeMotionOption.label,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            // Interactive Mini Player / Card Preview showing primary, secondary, tertiary, and progress morph
-                                            Surface(
-                                                shape = ToWatchGlass.RowShape,
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                                                border = ToWatchGlass.optionalCardBorder(),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(14.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = "Cinema Cut • 4K HDR",
-                                                                style = MaterialTheme.typography.titleSmall,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = "01:14:20 • Dynamic Surface Preview",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                        Surface(
-                                                            shape = CircleShape,
-                                                            color = MaterialTheme.colorScheme.primary
-                                                        ) {
-                                                            Row(
-                                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                                                verticalAlignment = Alignment.CenterVertically
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.PlayArrow,
-                                                                    contentDescription = null,
-                                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                                    modifier = Modifier.size(16.dp)
-                                                                )
-                                                                Spacer(modifier = Modifier.width(4.dp))
-                                                                Text(
-                                                                    text = "Resume",
-                                                                    style = MaterialTheme.typography.labelMedium,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = MaterialTheme.colorScheme.onPrimary
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-
-                                                    // Accent Triad Swatch Strip + Live Progress Bar
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(10.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.primary)
-                                                        )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(10.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.secondary)
-                                                        )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(10.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.tertiary)
-                                                        )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(5.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth(0.64f)
-                                                                    .fillMaxHeight()
-                                                                    .clip(CircleShape)
-                                                                    .background(
-                                                                        Brush.horizontalGradient(
-                                                                            colors = listOf(
-                                                                                MaterialTheme.colorScheme.primary,
-                                                                                MaterialTheme.colorScheme.tertiary
-                                                                            )
-                                                                        )
-                                                                    )
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    LiveAppearanceStudioCard(
+                                        themeModeLabel = resolveThemeModeLabel(preferences.themeMode),
+                                        accentLabel = if (dynamicActive) "Wallpaper Colors" else activeAccentOption.label,
+                                        motionLabel = activeMotionOption.label
+                                    )
                                 }
 
                                 item(key = "appearance_theme") {
@@ -1327,6 +1197,24 @@ fun SettingsScreen(
                                                     }
                                                 }
                                             )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.auto_play_next),
+                                                subtitle = stringResource(R.string.auto_play_next_subtitle),
+                                                icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                                checked = preferences.autoPlayNextEnabled,
+                                                onCheckedChange = { viewModel.setAutoPlayNextEnabled(it) },
+                                                modifier = Modifier.testTag("settings_autoplay_next_switch")
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.ambient_mode),
+                                                subtitle = stringResource(R.string.ambient_mode_subtitle),
+                                                icon = Icons.Default.AutoAwesome,
+                                                checked = preferences.ambientModeEnabled,
+                                                onCheckedChange = { viewModel.setAmbientModeEnabled(it) },
+                                                modifier = Modifier.testTag("settings_ambient_mode_switch")
+                                            )
                                         }
                                     }
                                 }
@@ -1349,99 +1237,7 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 item(key = "gestures_zone_map") {
-                                    Card(
-                                        shape = ToWatchGlass.CardShape,
-                                        colors = ToWatchGlass.cardColors(emphasized = true),
-                                        border = ToWatchGlass.optionalCardBorder(),
-                                        elevation = ToWatchGlass.cardElevation(emphasized = true),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("settings_gesture_guide_card")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(ToWatchGlass.heroBrush())
-                                                .padding(ToWatchGlass.HeroCardPadding),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Player Gesture Studio",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Surface(
-                                                    shape = ToWatchGlass.PillShape,
-                                                    color = if (preferences.gesturesEnabled) {
-                                                        MaterialTheme.colorScheme.primaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                                    }
-                                                ) {
-                                                    Text(
-                                                        text = if (preferences.gesturesEnabled) "Active" else "Paused",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (preferences.gesturesEnabled) {
-                                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                GestureZonePreviewTile(
-                                                    title = "Left 35%",
-                                                    action = "Brightness ↑↓\nTap -${preferences.doubleTapSeekSeconds}s",
-                                                    enabled = preferences.gesturesEnabled && preferences.brightnessGestureEnabled,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                GestureZonePreviewTile(
-                                                    title = "Center",
-                                                    action = "Hold ${preferences.longPressSpeed}x ◄►\n↑ Queue • ↓ Close",
-                                                    enabled = preferences.gesturesEnabled,
-                                                    modifier = Modifier.weight(1.25f)
-                                                )
-                                                GestureZonePreviewTile(
-                                                    title = "Right 35%",
-                                                    action = "Volume ↑↓\nTap +${preferences.doubleTapSeekSeconds}s",
-                                                    enabled = preferences.gesturesEnabled && preferences.volumeGestureEnabled,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                GestureGuideTagChip(
-                                                    label = "Seek Scrubbing ←→",
-                                                    active = preferences.gesturesEnabled && preferences.seekGestureEnabled
-                                                )
-                                                GestureGuideTagChip(
-                                                    label = "Pinch Zoom & Pan",
-                                                    active = preferences.gesturesEnabled && preferences.pinchZoomEnabled
-                                                )
-                                                GestureGuideTagChip(
-                                                    label = "Mini Player & Dock Swipes",
-                                                    active = true
-                                                )
-                                            }
-                                        }
-                                    }
+                                    PlayerGestureStudioCard(preferences = preferences)
                                 }
 
                                 item(key = "gestures_section") {
@@ -1709,13 +1505,133 @@ fun SettingsScreen(
                                         border = ToWatchGlass.optionalCardBorder(),
                                         elevation = ToWatchGlass.cardElevation()
                                     ) {
-                                        SettingsSwitchItem(
-                                            title = stringResource(R.string.volume_boost_title),
-                                            subtitle = stringResource(R.string.volume_boost_subtitle),
-                                            icon = Icons.AutoMirrored.Filled.VolumeUp,
-                                            checked = preferences.volumeBoostEnabled,
-                                            onCheckedChange = { scope.launch { viewModel.preferencesManager.setVolumeBoostEnabled(it) } }
-                                        )
+                                        Column {
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.volume_boost_title),
+                                                subtitle = "Unlocks 101%–200% boost via right-side swipe, Audio settings & EQ",
+                                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                                checked = preferences.volumeBoostEnabled,
+                                                onCheckedChange = { enabled ->
+                                                    viewModel.setVolumeBoostEnabled(enabled)
+                                                },
+                                                modifier = Modifier.testTag("settings_volume_boost_switch")
+                                            )
+                                            AnimatedVisibility(visible = preferences.volumeBoostEnabled) {
+                                                var sliderBoost by remember(preferences.volumeBoostLevelPercent) {
+                                                    mutableIntStateOf(preferences.volumeBoostLevelPercent.coerceIn(100, 200))
+                                                }
+                                                var lastBoostBucket by remember(preferences.volumeBoostLevelPercent) {
+                                                    mutableIntStateOf(
+                                                        PlayerGestureMath.computeSliderDetentBucket(
+                                                            preferences.volumeBoostLevelPercent.toFloat(),
+                                                            100f,
+                                                            200f,
+                                                            10
+                                                        )
+                                                    )
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                                                ) {
+                                                    ToWatchGlass.subtleDivider()
+                                                    Spacer(modifier = Modifier.height(10.dp))
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Boost Level",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            text = "$sliderBoost% (+${PlayerGestureMath.computeVolumeBoostGainMilliBel(sliderBoost) / 100} dB)",
+                                                            style = MaterialTheme.typography.labelMedium.merge(
+                                                                TextStyle(fontFeatureSettings = "tnum")
+                                                            ),
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                    Slider(
+                                                        value = sliderBoost.toFloat(),
+                                                        onValueChange = { raw ->
+                                                            val next = raw.toInt().coerceIn(100, 200)
+                                                            sliderBoost = next
+                                                            val bucket = PlayerGestureMath.computeSliderDetentBucket(raw, 100f, 200f, 10)
+                                                            if (bucket != lastBoostBucket) {
+                                                                lastBoostBucket = bucket
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        },
+                                                        onValueChangeFinished = {
+                                                            viewModel.setVolumeBoostLevelPercent(sliderBoost)
+                                                        },
+                                                        valueRange = 100f..200f,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("settings_volume_boost_slider")
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        listOf(125, 150, 175, 200).forEach { preset ->
+                                                            val isSelected = sliderBoost == preset
+                                                            Surface(
+                                                                selected = isSelected,
+                                                                onClick = {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    sliderBoost = preset
+                                                                    viewModel.setVolumeBoostLevelPercent(preset)
+                                                                },
+                                                                shape = CircleShape,
+                                                                color = if (isSelected) {
+                                                                    MaterialTheme.colorScheme.primaryContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                                                },
+                                                                border = BorderStroke(
+                                                                    width = 1.dp,
+                                                                    color = if (isSelected) {
+                                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                                    }
+                                                                ),
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .defaultMinSize(minHeight = 48.dp)
+                                                                    .testTag("settings_volume_boost_preset_$preset")
+                                                            ) {
+                                                                Box(
+                                                                    contentAlignment = Alignment.Center,
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "$preset%",
+                                                                        style = MaterialTheme.typography.labelMedium.merge(
+                                                                            TextStyle(fontFeatureSettings = "tnum")
+                                                                        ),
+                                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                        color = if (isSelected) {
+                                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                                        },
+                                                                        maxLines = 1,
+                                                                        softWrap = false
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1765,38 +1681,11 @@ fun SettingsScreen(
                             ) {
                                 item(key = "subtitle_preview") {
                                     SettingsSectionHeader("Live Preview")
-                                    Card(
-                                        shape = ToWatchGlass.CardShape,
-                                        colors = ToWatchGlass.cardColors(),
-                                        border = ToWatchGlass.optionalCardBorder()
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(140.dp)
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(Color(0xFF151926), Color(0xFF0A0C12))
-                                                    )
-                                                ),
-                                            contentAlignment = Alignment.BottomCenter
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color.Black.copy(alpha = preferences.subtitleBgOpacity.coerceIn(0f, 1f)),
-                                                modifier = Modifier.padding(16.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Sample subtitle preview text",
-                                                    color = parseSubtitleColorOrWhite(preferences.subtitleFontColor),
-                                                    fontSize = preferences.subtitleFontSizeSp.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    textAlign = TextAlign.Center,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                        }
-                                    }
+                                    SubtitleLivePreviewCard(
+                                        fontSizeSp = preferences.subtitleFontSizeSp,
+                                        bgOpacity = preferences.subtitleBgOpacity,
+                                        fontColor = parseSubtitleColorOrWhite(preferences.subtitleFontColor)
+                                    )
                                 }
 
                                 item(key = "subtitle_style") {
@@ -1927,6 +1816,45 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        SettingsCategory.NOTIFICATIONS -> {
+                            LazyColumn(
+                                state = categoryState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .elasticOverscrollContainer(isVertical = true)
+                                    .testTag("settings_notifications_column"),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding,
+                                    top = 12.dp,
+                                    bottom = listBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                notificationsSettingsItems(
+                                    preferences = preferences,
+                                    hasNotificationPermission = permissionAudit.hasNotificationsPermission,
+                                    onRequestNotificationPermission = {
+                                        activeRationaleItem = permissionAudit.items.firstOrNull {
+                                            it.kind == ManagedPermissionKind.NOTIFICATIONS
+                                        }
+                                    },
+                                    onTogglePlaybackControls = { enabled ->
+                                        viewModel.setNotifyPlaybackControls(enabled)
+                                    },
+                                    onToggleAppUpdates = { enabled ->
+                                        viewModel.setNotifyAppUpdates(enabled)
+                                    },
+                                    onToggleShareTransfers = { enabled ->
+                                        viewModel.setNotifyShareTransfers(enabled)
+                                    },
+                                    onToggleNewVideos = { enabled ->
+                                        viewModel.setNotifyNewVideos(enabled)
+                                    }
+                                )
                             }
                         }
 
@@ -2077,6 +2005,16 @@ fun SettingsScreen(
                                                     }
                                                 }
 
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                CacheBreakdownVisualization(
+                                                    breakdown = cacheBreakdown,
+                                                    autoCleanEnabled = preferences.autoCleanCacheEnabled,
+                                                    autoCleanThresholdMb = preferences.autoCleanThresholdMb,
+                                                    onAutoCleanToggle = { viewModel.setAutoCleanCacheEnabled(it) },
+                                                    onSelectThresholdMb = { viewModel.setAutoCleanThresholdMb(it) }
+                                                )
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                ToWatchGlass.subtleDivider()
                                                 Spacer(modifier = Modifier.height(10.dp))
                                                 Text(
                                                     text = "Select data categories to clean with live space savings preview:",
@@ -2232,6 +2170,10 @@ fun SettingsScreen(
         }
     }
 
+    val maxDialogHeightDp = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+        LocalConfiguration.current.screenHeightDp.toFloat()
+    ).dp
+
     if (showSpeedDialog) {
         val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
         AlertDialog(
@@ -2240,7 +2182,13 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Default Playback Speed") },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                        .testTag("settings_speed_dialog_list")
+                ) {
                     speeds.forEach { speed ->
                         Row(
                             modifier = Modifier
@@ -2277,7 +2225,12 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Long-Press Boost Speed") },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     speeds.forEach { speed ->
                         Row(
                             modifier = Modifier
@@ -2314,7 +2267,12 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Default Aspect Ratio") },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     modes.forEach { modeKey ->
                         val selected = preferences.defaultResizeMode.equals(modeKey, ignoreCase = true)
                         Row(
@@ -2352,7 +2310,12 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Double-Tap Seek Duration") },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     intervals.forEach { sec ->
                         Row(
                             modifier = Modifier
@@ -2388,7 +2351,12 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Select Theme") },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     ThemeModeOptions.forEach { option ->
                         val isSelected = preferences.themeMode == option.key
                         Row(
@@ -2436,7 +2404,13 @@ fun SettingsScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(if (hasExistingPin) "Change Vault PIN" else "Set 4-Digit Vault PIN") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = if (hasExistingPin) {
                             "Verify your current PIN before setting a new 4-digit PIN."
@@ -2566,7 +2540,7 @@ fun SettingsScreen(
             title = { Text(stringResource(R.string.application_language)) },
             text = {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 350.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(max = maxDialogHeightDp)
                 ) {
                     items(
                         items = LocaleHelper.supportedLanguages,
@@ -2617,7 +2591,10 @@ fun SettingsScreen(
             title = { Text(stringResource(R.string.library_locations)) },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
@@ -2674,7 +2651,14 @@ fun SettingsScreen(
             icon = { Icon(Icons.Default.RestartAlt, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Reset All Preferences?") },
             text = {
-                Text("Restores theme, accent, playback, gesture, and subtitle settings back to defaults. Your Private Vault PIN and videos remain untouched.")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text("Restores theme, accent, playback, gesture, and subtitle settings back to defaults. Your Private Vault PIN and videos remain untouched.")
+                }
             },
             confirmButton = {
                 Button(
@@ -2843,7 +2827,7 @@ private fun CacheToggleRow(
 }
 
 @Composable
-private fun SettingsSectionHeader(title: String) {
+internal fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
@@ -2895,7 +2879,7 @@ private fun SettingsItem(
 }
 
 @Composable
-private fun SettingsSwitchItem(
+internal fun SettingsSwitchItem(
     title: String,
     subtitle: String,
     icon: ImageVector,
@@ -2953,88 +2937,6 @@ private fun SettingsSwitchItem(
             checked = checked,
             onCheckedChange = if (enabled) onCheckedChange else null,
             enabled = enabled
-        )
-    }
-}
-
-@Composable
-private fun GestureZonePreviewTile(
-    title: String,
-    action: String,
-    enabled: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = ToWatchGlass.RowShape,
-        color = if (enabled) {
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.38f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-            }
-        ),
-        modifier = modifier
-            .heightIn(min = 78.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.55f }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = action,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                lineHeight = 14.sp
-            )
-        }
-    }
-}
-
-@Composable
-private fun GestureGuideTagChip(
-    label: String,
-    active: Boolean
-) {
-    Surface(
-        shape = CircleShape,
-        color = if (active) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
-        },
-        border = ToWatchGlass.optionalCardBorder()
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (active) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }

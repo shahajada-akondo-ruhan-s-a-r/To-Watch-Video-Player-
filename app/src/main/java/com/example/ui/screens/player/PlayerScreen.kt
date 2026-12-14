@@ -7,10 +7,16 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Rational
+import android.util.TypedValue
+import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -39,6 +45,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlin.math.hypot
@@ -46,6 +54,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
@@ -72,10 +81,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -83,23 +94,30 @@ import androidx.core.graphics.toRect
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.player.*
 import com.example.ui.components.VideoDetailsDialog
 import com.example.ui.components.VideoThumbnail
 import com.example.ui.components.formatCompactResolutionTag
+import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.computeAdaptiveMetrics
 import com.example.utils.LocaleHelper
 import com.example.utils.findActivity
 import com.example.viewmodel.ToWatchViewModel
@@ -118,6 +136,7 @@ fun PlayerScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val playerScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val ownerActivity = LocalActivityResultRegistryOwner.current as? Activity
     val activity = remember(context, ownerActivity) { ownerActivity ?: context.findActivity() }
@@ -145,6 +164,7 @@ fun PlayerScreen(
     val density = LocalDensity.current
     val viewConfiguration = LocalViewConfiguration.current
     val reducedMotion = LocalReducedMotion.current
+    val isAmoledTheme = LocalIsAmoledTheme.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
     // Pinch-to-zoom & pan transformations (Animatable for spring snap-back)
@@ -165,6 +185,23 @@ fun PlayerScreen(
     // Auto-rotate state (active = following device gyroscope, deactive = locked in current mode)
     var isAutoRotateMode by remember { mutableStateOf(false) }
     var videoSurfaceRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var activePlayerView by remember { mutableStateOf<PlayerView?>(null) }
+    var sphericalRecenterNonce by remember { mutableIntStateOf(0) }
+    val hasGyroSensor = remember(context) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) != null ||
+            sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null ||
+            sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
+    }
+
+    // Keep Volume Boost preference synced with ToWatchPlayerManager & EqualizerController
+    LaunchedEffect(preferences.volumeBoostEnabled, preferences.volumeBoostLevelPercent) {
+        playerManager.syncVolumeBoostPreference(
+            enabled = preferences.volumeBoostEnabled,
+            levelPercent = preferences.volumeBoostLevelPercent
+        )
+    }
 
     // Keep screen awake ONLY while actively playing, and restore orientation + system bars on exit
     DisposableEffect(playerState.isPlaying, activity) {
@@ -183,12 +220,65 @@ fun PlayerScreen(
         if (isPrivateVideo && playerState.isAudioOnly) {
             playerManager.setAudioOnly(false)
         }
+        if (playerState.isAudioOnly && playerState.is360ModeEnabled) {
+            playerManager.set360ModeEnabled(false)
+        }
     }
 
-    // Immersive Landscape Fullscreen: hide system bars in landscape, restore in portrait or exit
+    LaunchedEffect(activePlayerView, playerState.is360ModeEnabled, playerState.is360GyroEnabled, hasGyroSensor) {
+        val useGyro = playerState.is360ModeEnabled && playerState.is360GyroEnabled && hasGyroSensor
+        syncSphericalViewSensorState(
+            playerView = activePlayerView,
+            useGyro = useGyro
+        )
+        if (playerState.is360ModeEnabled) {
+            resumeSphericalPlayerView(activePlayerView)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, activePlayerView, playerState.is360ModeEnabled, playerState.is360GyroEnabled, hasGyroSensor) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (playerState.is360ModeEnabled) {
+                        syncSphericalViewSensorState(
+                            playerView = activePlayerView,
+                            useGyro = playerState.is360GyroEnabled && hasGyroSensor
+                        )
+                        resumeSphericalPlayerView(activePlayerView)
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (playerState.is360ModeEnabled) {
+                        pauseSphericalPlayerView(activePlayerView)
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (playerState.is360ModeEnabled) {
+                pauseSphericalPlayerView(activePlayerView)
+            }
+        }
+    }
+
+    // Immersive Landscape Fullscreen: draw across camera cutouts & hide system bars in landscape
     DisposableEffect(isLandscape, isInPipMode, activity) {
         val win = resolveActivity()?.window
         if (win != null) {
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.attributes = win.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                win.attributes = win.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
             val insetsController = WindowCompat.getInsetsController(win, win.decorView)
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -356,22 +446,29 @@ fun PlayerScreen(
                     lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                     win.attributes = lp
                 }
+                playerManager.set360ModeEnabled(false)
                 viewModel.handlePlayerScreenExited()
             }
         }
     }
 
-    BackHandler {
-        viewModel.handlePlayerScreenExited()
-        onBack()
-    }
-
-    // Controls visibility timeout
+    // Controls visibility timeout & Screen Lock auto-hide + tap-to-reveal timer
     var areControlsVisible by remember { mutableStateOf(true) }
+    var isLockedOverlayVisible by remember { mutableStateOf(false) }
+    var lockedRevealNonce by remember { mutableIntStateOf(0) }
     LaunchedEffect(areControlsVisible, playerState.isPlaying) {
         if (areControlsVisible && playerState.isPlaying && !playerState.isLocked) {
             delay(4500L)
             areControlsVisible = false
+        }
+    }
+    LaunchedEffect(playerState.isLocked, lockedRevealNonce) {
+        if (playerState.isLocked) {
+            isLockedOverlayVisible = true
+            delay(2600L)
+            isLockedOverlayVisible = false
+        } else {
+            isLockedOverlayVisible = false
         }
     }
 
@@ -384,6 +481,18 @@ fun PlayerScreen(
             delay(1500L)
             gestureHudText = null
             gestureHudIcon = null
+        }
+    }
+
+    BackHandler {
+        if (playerState.isLocked) {
+            lockedRevealNonce++
+            gestureHudText = "Screen Locked • Tap to unlock"
+            gestureHudIcon = Icons.Default.Lock
+        } else {
+            playerManager.set360ModeEnabled(false)
+            viewModel.handlePlayerScreenExited()
+            onBack()
         }
     }
 
@@ -525,8 +634,8 @@ fun PlayerScreen(
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
-    // Root Full-Screen Canvas
-    Box(
+    // Root Full-Screen Canvas with Responsive Container Metrics
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -543,7 +652,11 @@ fun PlayerScreen(
             .background(Color.Black)
             .testTag("player_screen_root")
     ) {
-        // 1. ExoPlayer Full-Screen Video Surface
+        val metrics = remember(maxWidth, maxHeight) {
+            computeAdaptiveMetrics(maxWidth, maxHeight)
+        }
+
+        // 1. ExoPlayer Full-Screen Video Surface (+ optional Ambient Glow & 360 Spherical Surface)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -560,22 +673,100 @@ fun PlayerScreen(
                 }
         ) {
             if (!playerState.isAudioOnly) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = playerManager.exoPlayer
-                            useController = false
-                            resizeMode = playerState.resizeMode.value
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
+                AmbientGlowLayer(
+                    enabled = preferences.ambientModeEnabled && !isInPipMode,
+                    isPlaying = playerState.isPlaying,
+                    playerView = activePlayerView,
+                    videoId = currentVideo?.id ?: videoId,
+                    modifier = Modifier.fillMaxSize()
+                )
+                key(playerState.is360ModeEnabled, sphericalRecenterNonce) {
+                    AndroidView(
+                        factory = { ctx ->
+                            val view = if (playerState.is360ModeEnabled) {
+                                LayoutInflater.from(ctx).inflate(R.layout.player_view_spherical, null, false) as PlayerView
+                            } else {
+                                PlayerView(ctx)
+                            }
+                            view.apply {
+                                player = playerManager.exoPlayer
+                                useController = false
+                                resizeMode = playerState.resizeMode.value
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                val surfaceBg = if (preferences.ambientModeEnabled) {
+                                    android.graphics.Color.TRANSPARENT
+                                } else {
+                                    android.graphics.Color.BLACK
+                                }
+                                setShutterBackgroundColor(surfaceBg)
+                                setBackgroundColor(surfaceBg)
+                                if (Build.VERSION.SDK_INT >= 34) {
+                                    runCatching { setEnableComposeSurfaceSyncWorkaround(true) }
+                                }
+                                activePlayerView = this
+                                syncSphericalViewSensorState(
+                                    playerView = this,
+                                    useGyro = playerState.is360ModeEnabled && playerState.is360GyroEnabled && hasGyroSensor
+                                )
+                                if (playerState.is360ModeEnabled) {
+                                    resumeSphericalPlayerView(this)
+                                }
+                                applySubtitleAppearanceToPlayerView(
+                                    playerView = this,
+                                    fontSizeSp = preferences.subtitleFontSizeSp,
+                                    fontColorHex = preferences.subtitleFontColor,
+                                    bgOpacity = preferences.subtitleBgOpacity
+                                )
+                            }
+                        },
+                        update = { view ->
+                            if (activePlayerView !== view) activePlayerView = view
+                            if (view.player !== playerManager.exoPlayer) {
+                                view.player = playerManager.exoPlayer
+                            }
+                            view.resizeMode = playerState.resizeMode.value
+                            val surfaceBg = if (preferences.ambientModeEnabled) {
+                                android.graphics.Color.TRANSPARENT
+                            } else {
+                                android.graphics.Color.BLACK
+                            }
+                            view.setShutterBackgroundColor(surfaceBg)
+                            view.setBackgroundColor(surfaceBg)
+                            syncSphericalViewSensorState(
+                                playerView = view,
+                                useGyro = playerState.is360ModeEnabled && playerState.is360GyroEnabled && hasGyroSensor
                             )
-                        }
-                    },
-                    update = { view ->
-                        view.player = playerManager.exoPlayer
-                        view.resizeMode = playerState.resizeMode.value
-                    },
+                            if (playerState.is360ModeEnabled) {
+                                resumeSphericalPlayerView(view)
+                            }
+                            applySubtitleAppearanceToPlayerView(
+                                playerView = view,
+                                fontSizeSp = preferences.subtitleFontSizeSp,
+                                fontColorHex = preferences.subtitleFontColor,
+                                bgOpacity = preferences.subtitleBgOpacity
+                            )
+                        },
+                        onRelease = { view ->
+                            if (playerState.is360ModeEnabled) {
+                                pauseSphericalPlayerView(view)
+                            }
+                            view.player = null
+                            if (activePlayerView === view) activePlayerView = null
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("player_video_surface")
+                    )
+                }
+                SphericalRawGyroFallbackEffect(
+                    enabled = !isInPipMode && playerState.is360ModeEnabled && playerState.is360GyroEnabled && !playerState.isAudioOnly,
+                    playerView = activePlayerView
+                )
+                AmbientPerimeterWash(
+                    enabled = preferences.ambientModeEnabled && !isInPipMode,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -814,6 +1005,8 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .pointerInput(
                     playerState.isLocked,
+                    playerState.is360ModeEnabled,
+                    playerState.isAudioOnly,
                     preferences.gesturesEnabled,
                     preferences.brightnessGestureEnabled,
                     preferences.volumeGestureEnabled,
@@ -823,12 +1016,36 @@ fun PlayerScreen(
                     preferences.gestureSensitivity,
                     preferences.longPressSpeed,
                     preferences.rememberBrightness,
+                    preferences.volumeBoostEnabled,
                     isInPipMode
                 ) {
-                    if (playerState.isLocked || isInPipMode) return@pointerInput
+                    if (isInPipMode) return@pointerInput
+
+                    if (playerState.isLocked) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            var movedTooFar = false
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val active = ev.changes.filter { it.pressed }
+                                if (active.isEmpty()) break
+                                for (change in active) {
+                                    if (hypot(change.position.x - downPos.x, change.position.y - downPos.y) > touchSlop) {
+                                        movedTooFar = true
+                                    }
+                                }
+                            }
+                            if (!movedTooFar) {
+                                lockedRevealNonce++
+                            }
+                        }
+                        return@pointerInput
+                    }
 
                     val sensitivityMult = PlayerGestureMath.resolveGestureSensitivityMultiplier(preferences.gestureSensitivity)
-                    val boostStepThresholdPx = with(density) { 44.dp.toPx() }
+                    val boostGlideSpanPx = with(density) { 260.dp.toPx() }
+                    val preBoostSlopPx = touchSlop * 1.45f
                     val queuePeekTriggerPx = with(density) { 72.dp.toPx() }
 
                     awaitEachGesture {
@@ -845,26 +1062,34 @@ fun PlayerScreen(
                         var isMultiTouch = false
                         var isDragging = false
                         var isZoomPanning = false
+                        var is360Panning = false
+                        var sphericalDownTimeMs = 0L
+                        var lastSphericalPos = startPos
                         var isLongPressActive = false
+                        var lastBoostHapticQuarter = -1
                         var previousPinchDistance = 0f
                         var previousCentroid = startPos
                         var brightnessDragBase = currentBrightnessLevel
                         var brightnessDragDeltaY = 0f
                         var lastBrightnessDetent = -1
                         var volumeDragBase = 0f
+                        var volumeCombinedBasePercent = 50f
+                        var volumeBoostDragDeltaY = 0f
                         var volumeDragMax = 15
                         var volumeLastApplied = -1
+                        var lastVolumeMilestone = -1
                         var dismissDragY = 0f
                         val velocityTracker = VelocityTracker()
 
                         val longPressJob = if (!startsInEdgeZone && preferences.gesturesEnabled) {
                             gestureScope.launch {
-                                delay(400L)
-                                if (!isDragging && !isMultiTouch && !isZoomPanning && !playerState.isLocked && zoomScale.value <= 1.05f) {
+                                delay(260L)
+                                if (!isDragging && !isMultiTouch && !isZoomPanning && !is360Panning && !playerState.isLocked && zoomScale.value <= 1.05f) {
                                     isLongPressActive = true
                                     preBoostSpeed = playerState.playbackSpeed
                                     val baseBoost = preferences.longPressSpeed.coerceIn(1.25f, 3.5f)
                                     activeBoostSpeed = baseBoost
+                                    lastBoostHapticQuarter = (baseBoost * 4f).toInt()
                                     boostDragStartX = lastKnownPosX
                                     playerManager.setPlaybackSpeed(baseBoost)
                                     is2xBoosting = true
@@ -880,6 +1105,17 @@ fun PlayerScreen(
 
                                 if (pressedPointers.size >= 2) {
                                     longPressJob?.cancel()
+                                    if (is360Panning) {
+                                        dispatchTouchToSphericalSurface(
+                                            playerView = activePlayerView,
+                                            downTimeMs = sphericalDownTimeMs,
+                                            eventTimeMs = SystemClock.uptimeMillis(),
+                                            action = MotionEvent.ACTION_CANCEL,
+                                            x = lastSphericalPos.x,
+                                            y = lastSphericalPos.y
+                                        )
+                                        is360Panning = false
+                                    }
                                     if (isLongPressActive) {
                                         playerManager.setPlaybackSpeed(preBoostSpeed)
                                         is2xBoosting = false
@@ -930,24 +1166,41 @@ fun PlayerScreen(
                                     val distance = hypot(deltaFromStart.x, deltaFromStart.y)
 
                                     if (isLongPressActive) {
-                                        val nextBoost = PlayerGestureMath.computeHorizontalSpeedStep(
+                                        val nextBoost = PlayerGestureMath.computeFluidBoostSpeed(
                                             baseBoostSpeed = preferences.longPressSpeed.coerceIn(1.25f, 3.5f),
                                             dragDeltaX = currentChange.position.x - boostDragStartX,
-                                            stepThresholdPx = boostStepThresholdPx
+                                            fullSpanPx = boostGlideSpanPx
                                         )
-                                        if (nextBoost != activeBoostSpeed) {
+                                        if (abs(nextBoost - activeBoostSpeed) >= 0.01f) {
                                             activeBoostSpeed = nextBoost
                                             playerManager.setPlaybackSpeed(nextBoost)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val quarter = (nextBoost * 4f).toInt()
+                                            if (quarter != lastBoostHapticQuarter) {
+                                                lastBoostHapticQuarter = quarter
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
                                         }
                                         currentChange.consume()
                                     } else {
-                                        if (!isDragging && !isZoomPanning && distance > touchSlop) {
+                                        val activeSlop = if (longPressJob?.isActive == true) preBoostSlopPx else touchSlop
+                                        if (!isDragging && !isZoomPanning && !is360Panning && distance > activeSlop) {
                                             longPressJob?.cancel()
 
                                             if (zoomScale.value > 1.05f && preferences.gesturesEnabled && preferences.pinchZoomEnabled) {
                                                 // Single-finger pan when already zoomed in
                                                 isZoomPanning = true
+                                            } else if (playerState.is360ModeEnabled && !playerState.isAudioOnly) {
+                                                is360Panning = true
+                                                sphericalDownTimeMs = SystemClock.uptimeMillis()
+                                                lastSphericalPos = startPos
+                                                dispatchTouchToSphericalSurface(
+                                                    playerView = activePlayerView,
+                                                    downTimeMs = sphericalDownTimeMs,
+                                                    eventTimeMs = sphericalDownTimeMs,
+                                                    action = MotionEvent.ACTION_DOWN,
+                                                    x = startPos.x,
+                                                    y = startPos.y
+                                                )
                                             } else if (preferences.gesturesEnabled) {
                                                 isDragging = true
                                                 dragStartOffset = startPos
@@ -1000,9 +1253,25 @@ fun PlayerScreen(
                                                                     val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                                                                     volumeDragBase = curVol.toFloat()
                                                                     volumeLastApplied = curVol
-                                                                    currentVolumePercent = ((curVol.toFloat() / volumeDragMax) * 100).toInt()
+                                                                    val hwPercent = ((curVol.toFloat() / volumeDragMax) * 100f)
+                                                                    val activeBoost = playerManager.equalizerController.state.volumeBoostPercent.coerceIn(100, 200)
+                                                                    volumeCombinedBasePercent = if (preferences.volumeBoostEnabled && curVol >= volumeDragMax && activeBoost > 100) {
+                                                                        activeBoost.toFloat()
+                                                                    } else {
+                                                                        hwPercent
+                                                                    }
+                                                                    volumeBoostDragDeltaY = 0f
+                                                                    lastVolumeMilestone = when {
+                                                                        volumeCombinedBasePercent >= 198f -> 2
+                                                                        volumeCombinedBasePercent in 98f..102f -> 1
+                                                                        volumeCombinedBasePercent <= 1f -> 0
+                                                                        else -> -1
+                                                                    }
+                                                                    currentVolumePercent = volumeCombinedBasePercent.toInt()
                                                                 } catch (_: Exception) {
                                                                     volumeDragBase = 7f
+                                                                    volumeCombinedBasePercent = 50f
+                                                                    volumeBoostDragDeltaY = 0f
                                                                 }
                                                             } else {
                                                                 dragGestureMode = DragGestureMode.NONE
@@ -1033,7 +1302,18 @@ fun PlayerScreen(
                                             }
                                         }
 
-                                        if (isZoomPanning) {
+                                        if (is360Panning) {
+                                            lastSphericalPos = currentChange.position
+                                            dispatchTouchToSphericalSurface(
+                                                playerView = activePlayerView,
+                                                downTimeMs = sphericalDownTimeMs,
+                                                eventTimeMs = SystemClock.uptimeMillis(),
+                                                action = MotionEvent.ACTION_MOVE,
+                                                x = lastSphericalPos.x,
+                                                y = lastSphericalPos.y
+                                            )
+                                            currentChange.consume()
+                                        } else if (isZoomPanning) {
                                             val changeDelta = currentChange.positionChange()
                                             val (cx, cy) = PlayerGestureMath.clampZoomPanOffset(
                                                 offsetX = zoomOffset.value.x + changeDelta.x,
@@ -1090,17 +1370,43 @@ fun PlayerScreen(
                                                 }
                                                 DragGestureMode.VOLUME -> {
                                                     showVolumeHud = true
-                                                    accumulatedDragY -= changeDelta.y * sensitivityMult
-                                                    val deltaLevels = (accumulatedDragY / (screenHeight * 0.65f)) * volumeDragMax
-                                                    val targetVolFloat = (volumeDragBase + deltaLevels).coerceIn(0f, volumeDragMax.toFloat())
-                                                    val targetVolInt = targetVolFloat.toInt()
-                                                    currentVolumePercent = ((targetVolFloat / volumeDragMax) * 100).toInt().coerceIn(0, 100)
-                                                    if (targetVolInt != volumeLastApplied) {
+                                                    volumeBoostDragDeltaY -= changeDelta.y * sensitivityMult
+                                                    val targetCombined = PlayerGestureMath.computeUnifiedVolumeDragPercent(
+                                                        baseCombinedPercent = volumeCombinedBasePercent,
+                                                        dragDeltaY = volumeBoostDragDeltaY,
+                                                        fullRangePx = screenHeight * 0.65f,
+                                                        volumeBoostEnabled = preferences.volumeBoostEnabled
+                                                    )
+                                                    currentVolumePercent = targetCombined
+                                                    val targetHwInt = if (targetCombined >= 100) {
+                                                        volumeDragMax
+                                                    } else {
+                                                        ((targetCombined / 100f) * volumeDragMax).toInt().coerceIn(0, volumeDragMax)
+                                                    }
+                                                    if (targetHwInt != volumeLastApplied) {
                                                         try {
-                                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolInt, 0)
-                                                            volumeLastApplied = targetVolInt
+                                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetHwInt, 0)
+                                                            volumeLastApplied = targetHwInt
                                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         } catch (_: Exception) {}
+                                                    }
+                                                    if (preferences.volumeBoostEnabled) {
+                                                        val targetBoost = targetCombined.coerceIn(100, 200)
+                                                        playerManager.equalizerController.setVolumeBoost(targetBoost)
+                                                    } else {
+                                                        playerManager.equalizerController.setVolumeBoost(100)
+                                                    }
+                                                    val milestone = when {
+                                                        targetCombined >= 200 -> 2
+                                                        targetCombined in 98..102 -> 1
+                                                        targetCombined <= 0 -> 0
+                                                        else -> -1
+                                                    }
+                                                    if (milestone != -1 && milestone != lastVolumeMilestone) {
+                                                        lastVolumeMilestone = milestone
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    } else if (milestone == -1 && lastVolumeMilestone != -1) {
+                                                        lastVolumeMilestone = -1
                                                     }
                                                 }
                                                 DragGestureMode.DISMISS -> {
@@ -1125,7 +1431,16 @@ fun PlayerScreen(
                         }
 
                         // Finger(s) lifted
-                        if (isMultiTouch || isZoomPanning) {
+                        if (is360Panning) {
+                            dispatchTouchToSphericalSurface(
+                                playerView = activePlayerView,
+                                downTimeMs = sphericalDownTimeMs,
+                                eventTimeMs = SystemClock.uptimeMillis(),
+                                action = MotionEvent.ACTION_UP,
+                                x = lastSphericalPos.x,
+                                y = lastSphericalPos.y
+                            )
+                        } else if (isMultiTouch || isZoomPanning) {
                             val snappedScale = PlayerGestureMath.resolveReleasedZoomScale(zoomScale.value)
                             val (clampedX, clampedY) = PlayerGestureMath.clampZoomPanOffset(
                                 offsetX = zoomOffset.value.x,
@@ -1153,6 +1468,12 @@ fun PlayerScreen(
                             when (dragGestureMode) {
                                 DragGestureMode.SEEK -> {
                                     playerManager.seekTo(seekPreviewPositionMs)
+                                }
+                                DragGestureMode.VOLUME -> {
+                                    if (preferences.volumeBoostEnabled) {
+                                        val finalBoost = currentVolumePercent.coerceIn(100, 200)
+                                        viewModel.setVolumeBoostLevelPercent(finalBoost)
+                                    }
                                 }
                                 DragGestureMode.DISMISS -> {
                                     val velocityY = velocityTracker.calculateVelocity().y
@@ -1232,49 +1553,117 @@ fun PlayerScreen(
                 }
         )
 
-        // 3. Floating Screen Lock / Unlock Button (Top-left directly under the back button)
+        // 3. Floating Screen Lock / Unlock Button (Appearance-synced, auto-hides while locked & reveals briefly on tap)
         val lockInteraction = remember { MutableInteractionSource() }
+        val lockButtonVisible = PlayerGestureMath.resolveLockButtonVisibility(
+            isLocked = playerState.isLocked,
+            areControlsVisible = areControlsVisible,
+            lockedRevealActive = isLockedOverlayVisible,
+            isInPipMode = isInPipMode
+        )
         val lockBgColor by animateColorAsState(
-            targetValue = if (playerState.isLocked) MaterialTheme.colorScheme.error else Color.Black.copy(alpha = 0.65f),
+            targetValue = when {
+                playerState.isLocked -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+                isAmoledTheme -> Color.Black.copy(alpha = 0.78f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+            },
             animationSpec = MotionSpecs.motionTween(reducedMotion, 160),
             label = "player_lock_bg"
         )
+        val lockBorderColor by animateColorAsState(
+            targetValue = if (playerState.isLocked) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            },
+            animationSpec = MotionSpecs.motionTween(reducedMotion, 160),
+            label = "player_lock_border"
+        )
+        val lockIconTint by animateColorAsState(
+            targetValue = if (playerState.isLocked) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            animationSpec = MotionSpecs.motionTween(reducedMotion, 160),
+            label = "player_lock_tint"
+        )
         AnimatedVisibility(
-            visible = !isInPipMode && (areControlsVisible || playerState.isLocked),
+            visible = lockButtonVisible,
             enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(180)) + scaleIn(initialScale = 0.90f, animationSpec = MotionSpecs.CupertinoFloatSpring),
             exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(150)) + scaleOut(targetScale = 0.90f, animationSpec = MotionSpecs.CupertinoFloatSpring),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-                .padding(top = 64.dp, start = 14.dp)
+                .padding(
+                    top = if (metrics.isShortHeight) 50.dp else 64.dp,
+                    start = if (metrics.isNarrowPhone) 10.dp else 14.dp
+                )
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .applePressScale(lockInteraction, pressedScale = 0.88f)
-                    .clickable(
-                        interactionSource = lockInteraction,
-                        indication = ripple(bounded = false, radius = 24.dp)
-                    ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        playerManager.setScreenLocked(!playerState.isLocked)
-                    }
-                    .testTag("player_screen_lock_btn"),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = lockBgColor,
-                    border = BorderStroke(1.dp, if (playerState.isLocked) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.35f)),
-                    modifier = Modifier.size(40.dp)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .applePressScale(lockInteraction, pressedScale = 0.88f)
+                        .clickable(
+                            interactionSource = lockInteraction,
+                            indication = ripple(bounded = false, radius = 24.dp)
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val nextLocked = !playerState.isLocked
+                            playerManager.setScreenLocked(nextLocked)
+                            if (!nextLocked) {
+                                areControlsVisible = true
+                            }
+                        }
+                        .testTag("player_screen_lock_btn"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (playerState.isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                            contentDescription = "Lock Screen",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = lockBgColor,
+                        border = BorderStroke(1.dp, lockBorderColor),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (playerState.isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = if (playerState.isLocked) "Unlock Screen" else "Lock Screen",
+                                tint = lockIconTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (playerState.isLocked) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                playerManager.setScreenLocked(false)
+                                areControlsVisible = true
+                            }
+                            .testTag("player_screen_unlock_hint")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.screen_locked_hint),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
@@ -1303,71 +1692,93 @@ fun PlayerScreen(
             }
         }
 
-        // 5. Long-Press Speed Boost Indicator (Top Center — supports horizontal 1.25x..3.5x stepping)
-        AnimatedVisibility(
-            visible = !isInPipMode && is2xBoosting,
-            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoBounceSpring),
-            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(150)) + scaleOut(targetScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(top = 20.dp)
-        ) {
-            SpeedBoostBadge(boostSpeed = activeBoostSpeed)
-        }
-
-        // 5b. Live Zoom Magnification Reset Pill
+        // 5. Stacked Top-Center Dynamic HUD Pills (Speed Boost, 360° Mode, Zoom Reset — zero overlap)
         val zoomResetInteraction = remember { MutableInteractionSource() }
-        AnimatedVisibility(
-            visible = !isInPipMode && zoomScale.value > 1.04f && !playerState.isLocked,
-            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
-            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + scaleOut(targetScale = 0.88f),
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(top = 66.dp)
+                .padding(top = if (metrics.isShortHeight) 14.dp else 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = Color(0xFF0B0D13).copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .applePressScale(zoomResetInteraction, pressedScale = 0.94f)
-                    .clip(CircleShape)
-                    .clickable(interactionSource = zoomResetInteraction, indication = ripple()) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        gestureScope.launch {
-                            launch { zoomScale.animateTo(1f, MotionSpecs.CupertinoFloatSpring) }
-                            launch { zoomOffset.animateTo(Offset.Zero, spring(dampingRatio = 0.86f, stiffness = 420f)) }
-                        }
-                    }
-                    .testTag("player_zoom_reset_pill")
+            AnimatedVisibility(
+                visible = !isInPipMode && is2xBoosting,
+                enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoBounceSpring),
+                exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(150)) + scaleOut(targetScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                SpeedBoostBadge(boostSpeed = activeBoostSpeed)
+            }
+
+            Mode360StatusPill(
+                visible = !isInPipMode && playerState.is360ModeEnabled && !playerState.isAudioOnly && !playerState.isLocked && (areControlsVisible || !playerState.isPlaying),
+                isGyroEnabled = playerState.is360GyroEnabled,
+                hasGyroSensor = hasGyroSensor,
+                onToggleGyro = {
+                    val nextGyro = !playerState.is360GyroEnabled
+                    playerManager.set360GyroEnabled(nextGyro)
+                    gestureHudText = if (nextGyro && hasGyroSensor) "360° Gyro + Touch On" else "360° Touch Drag Mode"
+                    gestureHudIcon = Icons.Default.Explore
+                },
+                onRecenter = {
+                    sphericalRecenterNonce++
+                    gestureHudText = "360° View Centered"
+                    gestureHudIcon = Icons.Default.CenterFocusStrong
+                },
+                onExit360 = {
+                    playerManager.set360ModeEnabled(false)
+                    gestureHudText = "360° View Off"
+                    gestureHudIcon = Icons.Default.Explore
+                }
+            )
+
+            AnimatedVisibility(
+                visible = !isInPipMode && zoomScale.value > 1.04f && !playerState.isLocked,
+                enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
+                exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + scaleOut(targetScale = 0.88f)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0B0D13).copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .applePressScale(zoomResetInteraction, pressedScale = 0.94f)
+                        .clip(CircleShape)
+                        .clickable(interactionSource = zoomResetInteraction, indication = ripple()) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            gestureScope.launch {
+                                launch { zoomScale.animateTo(1f, MotionSpecs.CupertinoFloatSpring) }
+                                launch { zoomOffset.animateTo(Offset.Zero, spring(dampingRatio = 0.86f, stiffness = 420f)) }
+                            }
+                        }
+                        .testTag("player_zoom_reset_pill")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.ZoomOutMap,
-                        contentDescription = "Reset zoom",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "${String.format(java.util.Locale.US, "%.1f", zoomScale.value)}x",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = "Reset",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ZoomOutMap,
+                            contentDescription = "Reset zoom",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${String.format(java.util.Locale.US, "%.1f", zoomScale.value)}x",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = "Reset",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
         }
@@ -1381,7 +1792,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                .padding(bottom = 32.dp)
+                .padding(bottom = if (metrics.isShortHeight) 20.dp else 32.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -1410,35 +1821,41 @@ fun PlayerScreen(
             }
         }
 
-        // 6. Left Vertical Pill HUD (Screen Brightness)
+        // 6. Opposite-Side Vertical Pill HUDs (Right volume drag -> Left HUD; Left brightness drag -> Right HUD)
+        val sideHudHeight = if (metrics.isShortHeight) 142.dp else 180.dp
         AnimatedVisibility(
-            visible = !isInPipMode && showBrightnessHud,
+            visible = !isInPipMode && showVolumeHud,
             enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(140)) + slideInHorizontally(animationSpec = MotionSpecs.CupertinoOffsetSpring) { -it },
             exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + slideOutHorizontally(animationSpec = MotionSpecs.CupertinoOffsetSpring) { -it },
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 24.dp)
-        ) {
-            VerticalSidePillHud(
-                icon = Icons.Default.BrightnessMedium,
-                percentage = (currentBrightnessLevel * 100).toInt(),
-                isLeft = true
-            )
-        }
-
-        // 7. Right Vertical Pill HUD (Media Volume)
-        AnimatedVisibility(
-            visible = !isInPipMode && showVolumeHud,
-            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(140)) + slideInHorizontally(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it },
-            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + slideOutHorizontally(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it },
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 24.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                .padding(start = if (metrics.isNarrowPhone) 14.dp else 24.dp)
+                .testTag("player_volume_hud")
         ) {
             VerticalSidePillHud(
                 icon = Icons.AutoMirrored.Filled.VolumeUp,
                 percentage = currentVolumePercent,
-                isLeft = false
+                isVolumeHud = true,
+                pillHeight = sideHudHeight
+            )
+        }
+
+        AnimatedVisibility(
+            visible = !isInPipMode && showBrightnessHud,
+            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(140)) + slideInHorizontally(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it },
+            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + slideOutHorizontally(animationSpec = MotionSpecs.CupertinoOffsetSpring) { it },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                .padding(end = if (metrics.isNarrowPhone) 14.dp else 24.dp)
+                .testTag("player_brightness_hud")
+        ) {
+            VerticalSidePillHud(
+                icon = Icons.Default.BrightnessMedium,
+                percentage = (currentBrightnessLevel * 100).toInt(),
+                isVolumeHud = false,
+                pillHeight = sideHudHeight
             )
         }
 
@@ -1486,6 +1903,29 @@ fun PlayerScreen(
                 }
             }
         }
+
+        // 9b. Auto-play Next Video 5s Up-Next Countdown Overlay
+        val upNextBottomClearance by animateDpAsState(
+            targetValue = if (areControlsVisible && !playerState.isLocked) {
+                if (metrics.isShortHeight) 92.dp else 114.dp
+            } else {
+                18.dp
+            },
+            animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.84f, stiffness = 480f),
+            label = "up_next_bottom_clearance"
+        )
+        UpNextCountdownOverlay(
+            visible = !isInPipMode && playerState.isUpNextCountdownActive && !playerState.isAudioOnly,
+            nextVideo = playerState.upNextVideo,
+            secondsRemaining = playerState.upNextSecondsRemaining,
+            isShortHeight = metrics.isShortHeight,
+            onPlayNow = { playerManager.playUpNextNow() },
+            onCancel = { playerManager.cancelUpNextCountdown() },
+            modifier = Modifier
+                .align(if (isLandscape) Alignment.BottomEnd else Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(start = 16.dp, end = 16.dp, bottom = upNextBottomClearance)
+        )
 
         // Interactive Switch-to-Video Pill above Gesture Layer when Audio-Only Mode is active (GPU translationY, zero relayout)
         val switchPillShiftPx by animateFloatAsState(
@@ -1569,13 +2009,17 @@ fun PlayerScreen(
                                 colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.40f), Color.Transparent)
                             )
                         )
-                        .padding(horizontal = 12.dp, vertical = if (isLandscape) 4.dp else 8.dp),
+                        .padding(
+                            horizontal = if (metrics.isNarrowPhone) 6.dp else 12.dp,
+                            vertical = if (metrics.isShortHeight || isLandscape) 4.dp else 8.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val backInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            playerManager.set360ModeEnabled(false)
                             viewModel.handlePlayerScreenExited()
                             onBack()
                         },
@@ -1591,12 +2035,12 @@ fun PlayerScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = if (metrics.isNarrowPhone) 4.dp else 8.dp)
                     ) {
                         Text(
                             text = currentVideo?.title ?: "Video Player",
                             color = Color.White,
-                            style = if (isLandscape) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                            style = if (isLandscape || metrics.isShortHeight) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -1680,6 +2124,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .applePressScale(subtitleInteraction, pressedScale = 0.88f)
+                            .testTag("player_subtitles_btn")
                     ) {
                         Icon(
                             imageVector = if (playerState.isSubtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
@@ -1689,44 +2134,46 @@ fun PlayerScreen(
                         )
                     }
 
-                    // Video Frame Screenshot Capture Button
-                    val cameraInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            showScreenshotFlash = true
-                            viewModel.captureScreenshot(context) { uri ->
-                                showScreenshotFlash = false
-                                capturedScreenshotUri = uri
-                            }
-                        },
-                        interactionSource = cameraInteraction,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .applePressScale(cameraInteraction, pressedScale = 0.88f)
-                    ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = "Capture Frame", tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
+                    if (isLandscape) {
+                        // Video Frame Screenshot Capture Button (landscape / wide top bar)
+                        val cameraInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showScreenshotFlash = true
+                                viewModel.captureScreenshot(context) { uri ->
+                                    showScreenshotFlash = false
+                                    capturedScreenshotUri = uri
+                                }
+                            },
+                            interactionSource = cameraInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(cameraInteraction, pressedScale = 0.88f)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = "Capture Frame", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
 
-                    // Playback Queue Sheet Trigger
-                    val queueInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showQueueSheet = true
-                        },
-                        interactionSource = queueInteraction,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .applePressScale(queueInteraction, pressedScale = 0.88f)
-                            .testTag("player_queue_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = "Playback Queue",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        // Playback Queue Sheet Trigger (landscape / wide top bar)
+                        val queueInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showQueueSheet = true
+                            },
+                            interactionSource = queueInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(queueInteraction, pressedScale = 0.88f)
+                                .testTag("player_queue_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = "Playback Queue",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
                     // 3-Dot Overflow Menu
@@ -1741,6 +2188,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .applePressScale(moreInteraction, pressedScale = 0.88f)
+                                .testTag("player_more_menu_btn")
                         ) {
                             Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
@@ -1749,6 +2197,119 @@ fun PlayerScreen(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false }
                         ) {
+                            if (!isLandscape) {
+                                DropdownMenuItem(
+                                    text = { Text("Playback Queue") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showQueueSheet = true
+                                    },
+                                    modifier = Modifier.testTag("player_menu_queue")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Capture Frame") },
+                                    leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showScreenshotFlash = true
+                                        viewModel.captureScreenshot(context) { uri ->
+                                            showScreenshotFlash = false
+                                            capturedScreenshotUri = uri
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("player_menu_capture_frame")
+                                )
+                                HorizontalDivider()
+                            }
+                            // Auto-play Next Video
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.auto_play_next)) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.PlaylistPlay,
+                                        contentDescription = null,
+                                        tint = if (preferences.autoPlayNextEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                trailingIcon = {
+                                    Text(
+                                        text = if (preferences.autoPlayNextEnabled) "ON" else "OFF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (preferences.autoPlayNextEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    val next = !preferences.autoPlayNextEnabled
+                                    viewModel.setAutoPlayNextEnabled(next)
+                                    showMoreMenu = false
+                                    gestureHudText = if (next) "Auto-play Next: On" else "Auto-play Next: Off"
+                                    gestureHudIcon = Icons.AutoMirrored.Filled.PlaylistPlay
+                                },
+                                modifier = Modifier.testTag("player_menu_autoplay_next")
+                            )
+
+                            // 360° View + Ambient Glow (when video surface is active)
+                            if (!playerState.isAudioOnly) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.view_360)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Explore,
+                                            contentDescription = null,
+                                            tint = if (playerState.is360ModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Text(
+                                            text = if (playerState.is360ModeEnabled) "ON" else "OFF",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (playerState.is360ModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        val next360 = !playerState.is360ModeEnabled
+                                        playerManager.set360ModeEnabled(next360)
+                                        showMoreMenu = false
+                                        gestureHudText = if (next360) "360° View Active" else "360° View Off"
+                                        gestureHudIcon = Icons.Default.Explore
+                                    },
+                                    modifier = Modifier.testTag("player_menu_360_view")
+                                )
+
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ambient_mode)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (preferences.ambientModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Text(
+                                            text = if (preferences.ambientModeEnabled) "ON" else "OFF",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (preferences.ambientModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        val nextAmbient = !preferences.ambientModeEnabled
+                                        viewModel.setAmbientModeEnabled(nextAmbient)
+                                        showMoreMenu = false
+                                        gestureHudText = if (nextAmbient) "Ambient Glow: On" else "Ambient Glow: Off"
+                                        gestureHudIcon = Icons.Default.AutoAwesome
+                                    },
+                                    modifier = Modifier.testTag("player_menu_ambient_mode")
+                                )
+                            }
+
+                            HorizontalDivider()
+
                             // Auto-Rotate Sensor Toggle
                             DropdownMenuItem(
                                 text = { Text(if (isAutoRotateMode) "Auto-Rotate: Active (Sensor)" else "Enable Auto-Rotate (Sensor)") },
@@ -1850,7 +2411,10 @@ fun PlayerScreen(
                     }
                 }
 
-                // Center Transport Controls (Centered with generous vertical space, never overlaps!)
+                // Center Transport Controls (Centered with responsive compact sizing for landscape/small screens)
+                val centerPlaySize = if (metrics.isShortHeight) 50.dp else 58.dp
+                val centerPlayIconSize = if (metrics.isShortHeight) 28.dp else 32.dp
+                val centerGap = if (metrics.isShortHeight) 6.dp else 10.dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1869,7 +2433,10 @@ fun PlayerScreen(
                         border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.20f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (metrics.isShortHeight) 8.dp else 10.dp,
+                                vertical = if (metrics.isShortHeight) 4.dp else 6.dp
+                            ),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1904,7 +2471,7 @@ fun PlayerScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(if (metrics.isShortHeight) 2.dp else 6.dp))
 
                             // Seek -10s
                             IconButton(
@@ -1917,10 +2484,10 @@ fun PlayerScreen(
                                     .size(48.dp)
                                     .applePressScale(rewindInteraction, pressedScale = 0.88f)
                             ) {
-                                Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(centerGap))
 
                             // Big Play / Pause Button
                             Surface(
@@ -1932,7 +2499,7 @@ fun PlayerScreen(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
-                                    .size(58.dp)
+                                    .size(centerPlaySize)
                                     .applePressScale(playInteraction, pressedScale = 0.88f)
                                     .testTag("player_play_pause_btn")
                             ) {
@@ -1950,20 +2517,23 @@ fun PlayerScreen(
                                         label = "player_play_pause_morph"
                                     ) { (buffering, playing) ->
                                         if (buffering) {
-                                            CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(28.dp))
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(centerPlayIconSize - 4.dp)
+                                            )
                                         } else {
                                             Icon(
                                                 imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                                                 contentDescription = if (playing) "Pause" else "Play",
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(32.dp)
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(centerPlayIconSize)
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(centerGap))
 
                             // Seek +10s
                             IconButton(
@@ -1976,10 +2546,10 @@ fun PlayerScreen(
                                     .size(48.dp)
                                     .applePressScale(forwardInteraction, pressedScale = 0.88f)
                             ) {
-                                Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
 
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(if (metrics.isShortHeight) 2.dp else 6.dp))
 
                             // Next Video in Queue
                             IconButton(
@@ -2023,7 +2593,10 @@ fun PlayerScreen(
                                 colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.90f))
                             )
                         )
-                        .padding(horizontal = 16.dp, vertical = if (isLandscape) 4.dp else 8.dp)
+                        .padding(
+                            horizontal = if (metrics.isNarrowPhone) 10.dp else 16.dp,
+                            vertical = if (metrics.isShortHeight || isLandscape) 4.dp else 8.dp
+                        )
                 ) {
                     // Isolated 4Hz progress + seekbar section so parent controls don't recompose 4x/sec
                     PlayerSeekBarWithPreview(
@@ -2080,8 +2653,9 @@ fun PlayerScreen(
                             ),
                             border = if (isCustomSpeed) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                             modifier = Modifier
-                                .height(30.dp)
+                                .heightIn(min = 34.dp)
                                 .applePressScale(speedChipInteraction, pressedScale = 0.92f)
+                                .testTag("player_speed_chip")
                         )
 
                         Row(
@@ -2386,19 +2960,28 @@ fun PlayerScreen(
         }
     }
 
-    // Screenshot Captured Dialog
+    // Screenshot Captured Dialog (scrollable on short landscape screens)
     capturedScreenshotUri?.let { uri ->
+        val screenshotDialogMaxH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+            configuration.screenHeightDp.toFloat()
+        )
         AlertDialog(
             onDismissRequest = { capturedScreenshotUri = null },
             shape = ToWatchGlass.DialogShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Frame Captured") },
             text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = screenshotDialogMaxH.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp)
+                            .height(if (configuration.screenHeightDp < 520) 124.dp else 180.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black)
                     ) {
@@ -2459,6 +3042,11 @@ fun PlayerScreen(
             subtitleTracks = playerState.availableSubtitleTracks,
             isSubtitlesEnabled = playerState.isSubtitlesEnabled,
             syncDelayMs = playerState.subtitleDelayMs,
+            hasExternalSubtitle = playerState.hasExternalSubtitleLoaded,
+            externalSubtitleName = playerState.externalSubtitleName,
+            onToggleSubtitles = { enabled ->
+                playerManager.toggleSubtitlesEnabled(enabled)
+            },
             onSelectTrack = { playerManager.selectSubtitleTrack(it) },
             onImportExternalSubtitle = { uri ->
                 if (currentVideo != null) {
@@ -2474,6 +3062,9 @@ fun PlayerScreen(
     if (showEqualizerSheet) {
         EqualizerBottomSheet(
             equalizerController = playerManager.equalizerController,
+            onVolumeBoostChanged = { boost ->
+                viewModel.setVolumeBoostLevelPercent(boost)
+            },
             onDismiss = { showEqualizerSheet = false }
         )
     }
@@ -2495,42 +3086,64 @@ fun PlayerScreen(
         )
     }
 
-    // Playback Speed Selector Dialog
+    // Playback Speed Selector Dialog (Height-bounded scrollable list for portrait & landscape)
     if (showSpeedDialog) {
         val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
+        val maxListHeightDp = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+            configuration.screenHeightDp.toFloat()
+        )
         AlertDialog(
             onDismissRequest = { showSpeedDialog = false },
             shape = ToWatchGlass.DialogShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Playback Speed") },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxListHeightDp.dp)
+                        .verticalScroll(rememberScrollState())
+                        .testTag("player_speed_dialog_list"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     speeds.forEach { sp ->
+                        val isSelected = abs(playerState.playbackSpeed - sp) < 0.01f
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(ToWatchGlass.RowShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else Color.Transparent
+                                )
                                 .clickable {
                                     playerManager.setPlaybackSpeed(sp)
                                     showSpeedDialog = false
                                 }
-                                .padding(vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("player_speed_option_$sp"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
-                                selected = playerState.playbackSpeed == sp,
+                                selected = isSelected,
                                 onClick = null
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = "${sp}x",
-                                fontWeight = if (playerState.playbackSpeed == sp) FontWeight.Bold else FontWeight.Normal
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSpeedDialog = false }) { Text("Close") }
+                TextButton(
+                    onClick = { showSpeedDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) { Text("Close") }
             }
         )
     }
@@ -2672,27 +3285,105 @@ private fun PlayerSeekBarWithPreview(
 
         val seekHaptic = LocalHapticFeedback.current
         var lastSeekDetentBucket by remember { mutableIntStateOf(-1) }
-        Slider(
-            value = sliderValue.coerceIn(0f, maxDuration),
-            onValueChange = { nextPos ->
-                val bucket = PlayerGestureMath.computeSliderDetentBucket(nextPos, 0f, maxDuration, 10)
-                if (isSliderDragging && bucket != lastSeekDetentBucket) {
-                    lastSeekDetentBucket = bucket
-                    seekHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                } else if (!isSliderDragging) {
-                    lastSeekDetentBucket = bucket
-                }
-                onScrubChange(nextPos)
-            },
-            onValueChangeFinished = onScrubFinished,
-            valueRange = 0f..maxDuration,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-            ),
-            modifier = Modifier.fillMaxWidth().testTag("player_progress_slider")
+        val latestOnScrubChange by rememberUpdatedState(onScrubChange)
+        val latestOnScrubFinished by rememberUpdatedState(onScrubFinished)
+        val motionStyle = LocalMotionStyle.current
+        val trackHeight by animateDpAsState(
+            targetValue = if (isSliderDragging) 8.dp else 5.dp,
+            animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
+            label = "seekbar_track_height"
         )
+        val thumbSize by animateDpAsState(
+            targetValue = if (isSliderDragging) 18.dp else 13.dp,
+            animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
+            label = "seekbar_thumb_size"
+        )
+        val bufferedFraction = (progressState.bufferedPositionMs.coerceAtLeast(0L).toFloat() / maxDuration)
+            .coerceIn(0f, 1f)
+        val progressFraction = (sliderValue / maxDuration).coerceIn(0f, 1f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .pointerInput(maxDuration) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                        fun dispatchFromX(posX: Float, triggerDetent: Boolean) {
+                            val frac = (posX / widthPx).coerceIn(0f, 1f)
+                            val nextPos = frac * maxDuration
+                            val bucket = PlayerGestureMath.computeSliderDetentBucket(nextPos, 0f, maxDuration, 10)
+                            if (triggerDetent && bucket != lastSeekDetentBucket) {
+                                lastSeekDetentBucket = bucket
+                                seekHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!triggerDetent) {
+                                lastSeekDetentBucket = bucket
+                            }
+                            latestOnScrubChange(nextPos)
+                        }
+                        dispatchFromX(down.position.x, triggerDetent = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.pressed } ?: break
+                            active.consume()
+                            dispatchFromX(active.position.x, triggerDetent = true)
+                        } while (event.changes.any { it.pressed })
+                        latestOnScrubFinished()
+                    }
+                }
+                .testTag("player_progress_slider"),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Balanced 5dp -> 8dp background, buffer, and active fill track
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.24f))
+            ) {
+                if (bufferedFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(bufferedFraction)
+                            .background(Color.White.copy(alpha = 0.40f))
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progressFraction)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.tertiary
+                                )
+                            )
+                        )
+                )
+            }
+
+            // Compact circular scrub thumb positioned cleanly along track
+            val trackMaxPx = with(density) { availableWidth.toPx() }
+            val thumbSizePx = with(density) { thumbSize.toPx() }
+            val thumbX = ((trackMaxPx * progressFraction) - (thumbSizePx / 2f))
+                .coerceIn(0f, (trackMaxPx - thumbSizePx).coerceAtLeast(0f))
+            Box(
+                modifier = Modifier
+                    .size(thumbSize)
+                    .graphicsLayer { translationX = thumbX }
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
     }
 }
 
@@ -2711,55 +3402,108 @@ enum class DoubleTapSide {
     CENTER
 }
 
+private fun applySubtitleAppearanceToPlayerView(
+    playerView: PlayerView,
+    fontSizeSp: Float,
+    fontColorHex: String,
+    bgOpacity: Float
+) {
+    val subView = playerView.subtitleView ?: return
+    val spec = SubtitleUtils.buildStyleSpec(
+        fontColorHex = fontColorHex,
+        bgOpacity = bgOpacity,
+        fontSizeSp = fontSizeSp
+    )
+    subView.setApplyEmbeddedStyles(false)
+    subView.setApplyEmbeddedFontSizes(false)
+    subView.setStyle(
+        CaptionStyleCompat(
+            spec.foregroundColorArgb,
+            spec.backgroundColorArgb,
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            android.graphics.Color.BLACK,
+            null
+        )
+    )
+    subView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, spec.fontSizeSp)
+}
+
 @Composable
 private fun VerticalSidePillHud(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     percentage: Int,
-    isLeft: Boolean,
+    isVolumeHud: Boolean,
+    pillHeight: Dp = 180.dp,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
     val motionStyle = LocalMotionStyle.current
+    val clampedPercent = percentage.coerceIn(0, 200)
+    val isBoosted = isVolumeHud && clampedPercent > 100
     val animatedFill by animateFloatAsState(
-        targetValue = (percentage.coerceIn(0, 100) / 100f),
+        targetValue = (clampedPercent.coerceIn(0, 100) / 100f),
         animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
         label = "hud_vertical_fill"
     )
+    val animatedBoostFill by animateFloatAsState(
+        targetValue = ((clampedPercent - 100).coerceIn(0, 100) / 100f),
+        animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
+        label = "hud_vertical_boost_fill"
+    )
+    val trackHeight = (pillHeight - if (isBoosted) 98.dp else 85.dp).coerceAtLeast(58.dp)
+    val borderTint = if (isBoosted) {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.46f)
+    }
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = Color(0xFF0B0D13).copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.46f)),
+        border = BorderStroke(if (isBoosted) 1.4.dp else 1.dp, borderTint),
         shadowElevation = 8.dp,
         modifier = modifier
-            .width(46.dp)
-            .height(180.dp)
+            .width(50.dp)
+            .height(pillHeight)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 12.dp, horizontal = 6.dp),
+                .padding(vertical = 11.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (isBoosted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp)
             )
 
-            Text(
-                text = "$percentage%",
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "$clampedPercent%",
+                    color = if (isBoosted) MaterialTheme.colorScheme.tertiary else Color.White,
+                    style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (isBoosted) {
+                    Text(
+                        text = "BOOST",
+                        color = MaterialTheme.colorScheme.tertiary,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.4.sp
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier
-                    .width(8.dp)
-                    .height(95.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .width(9.dp)
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(Color.White.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.BottomCenter
             ) {
@@ -2767,7 +3511,7 @@ private fun VerticalSidePillHud(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(animatedFill)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
@@ -2778,6 +3522,15 @@ private fun VerticalSidePillHud(
                             )
                         )
                 )
+                if (isBoosted) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(animatedBoostFill)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MaterialTheme.colorScheme.tertiary)
+                    )
+                }
             }
         }
     }
@@ -2889,6 +3642,7 @@ private fun SpeedBoostBadge(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val motionStyle = LocalMotionStyle.current
+    val isAmoled = LocalIsAmoledTheme.current
     val disableAnim = reducedMotion || motionStyle == MotionStyle.REDUCED
     val pulseShift: Float
     val badgeScale: Float
@@ -2918,41 +3672,87 @@ private fun SpeedBoostBadge(
         pulseShift = animatedShift
         badgeScale = animatedScale
     }
-    val speedLabel = if (boostSpeed % 1f == 0f) {
-        "${boostSpeed.toInt()}X SPEED • SLIDE ◄ ►"
+    val formattedSpeed = remember(boostSpeed) {
+        val rounded = kotlin.math.round(boostSpeed * 100f) / 100f
+        when {
+            abs(rounded - rounded.toInt()) < 0.01f -> "${rounded.toInt()}X"
+            abs((rounded * 10f) - (rounded * 10f).toInt()) < 0.05f ->
+                "${String.format(java.util.Locale.US, "%.1f", rounded)}X"
+            else -> "${String.format(java.util.Locale.US, "%.2f", rounded)}X"
+        }
+    }
+    val speedLabel = "$formattedSpeed SPEED • GLIDE ◄ ►"
+    val animatedGlideProgress by animateFloatAsState(
+        targetValue = PlayerGestureMath.computeBoostSpeedProgress(boostSpeed),
+        animationSpec = MotionSpecs.adaptiveFloatSpring(motionStyle, reducedMotion),
+        label = "boost_glide_progress"
+    )
+
+    val containerColor = if (isAmoled) {
+        Color.Black.copy(alpha = 0.92f)
     } else {
-        "${boostSpeed}X SPEED • SLIDE ◄ ►"
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+    }
+    val contentTint = if (isAmoled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF0B0D13).copy(alpha = 0.92f),
-        border = BorderStroke(1.5.dp, Color(0xFFFFB703)),
+        shape = RoundedCornerShape(22.dp),
+        color = containerColor,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
         shadowElevation = 8.dp,
-        modifier = modifier.graphicsLayer {
-            scaleX = badgeScale
-            scaleY = badgeScale
-        }
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = badgeScale
+                scaleY = badgeScale
+            }
+            .testTag("player_speed_boost_badge")
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = Icons.Default.FastForward,
-                contentDescription = null,
-                tint = Color(0xFFFFB703),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.FastForward,
+                    contentDescription = null,
+                    tint = contentTint,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { translationX = pulseShift }
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = speedLabel,
+                    color = contentTint,
+                    style = MaterialTheme.typography.labelLarge.merge(
+                        TextStyle(fontFeatureSettings = "tnum")
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Spacer(modifier = Modifier.height(5.dp))
+            Box(
                 modifier = Modifier
-                    .size(20.dp)
-                    .graphicsLayer { translationX = pulseShift }
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = speedLabel,
-                color = Color(0xFFFFB703),
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
-            )
+                    .width(128.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(contentTint.copy(alpha = 0.22f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animatedGlideProgress.coerceAtLeast(0.06f))
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
         }
     }
 }

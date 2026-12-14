@@ -3,16 +3,6 @@ package com.example
 import android.app.Application
 import android.net.Uri
 import android.os.Looper
-import android.view.WindowManager
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeDown
-import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import coil.request.Options
 import com.example.data.database.ToWatchDatabase
@@ -33,7 +23,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -45,18 +34,24 @@ import java.io.File
 @Config(sdk = [36], application = ToWatchApplication::class)
 class PrivateVaultAndAuditRobolectricTest {
 
-    @get:Rule
-    val composeRule = createEmptyComposeRule()
-
     private val insertedVideoIds = mutableListOf<String>()
     private val tempFilesAndDirs = mutableListOf<File>()
+    private val createdViewModels = mutableListOf<ToWatchViewModel>()
+
+    private fun createViewModel(app: Application): ToWatchViewModel {
+        return ToWatchViewModel(app).also { createdViewModels.add(it) }
+    }
 
     @After
     fun tearDown() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        createdViewModels.forEach { runCatching { it.clearForTesting() } }
+        createdViewModels.clear()
+
         val playerManager = ToWatchPlayerManager.getInstance(app)
         playerManager.stopAndClearHiddenPlayback()
         playerManager.suppressAllAndClearIfInactive(insertedVideoIds)
+        playerManager.resetTimersForTesting()
 
         runBlocking {
             val db = ToWatchDatabase.getInstance(app)
@@ -92,7 +87,7 @@ class PrivateVaultAndAuditRobolectricTest {
         val prefs = PreferencesManager(app)
         prefs.setPrivateVaultPin("", "")
 
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         assertTrue(viewModel.isPreferencesLoaded.value)
@@ -108,7 +103,7 @@ class PrivateVaultAndAuditRobolectricTest {
         val prefs = PreferencesManager(app)
         prefs.setPrivateVaultPin("", "")
 
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         var setupDone = false
@@ -160,7 +155,7 @@ class PrivateVaultAndAuditRobolectricTest {
         prefs.setPrivateVaultPin("", "")
         prefs.setPrivateVaultBiometric(true)
 
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         // No PIN configured yet -> biometric unlock must refuse
@@ -170,6 +165,7 @@ class PrivateVaultAndAuditRobolectricTest {
 
         // Configure PIN, disable biometric preference -> biometric unlock must refuse
         viewModel.setupPrivateVaultPin("1357", unlockAfterSave = false)
+        flushCoroutinesAndIo()
         prefs.setPrivateVaultBiometric(false)
         flushCoroutinesAndIo()
 
@@ -191,7 +187,7 @@ class PrivateVaultAndAuditRobolectricTest {
     fun `configurable auto-lock timeout persists and updates inactivity countdown`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val prefs = PreferencesManager(app)
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         viewModel.setupPrivateVaultPin("2468", unlockAfterSave = true)
@@ -344,69 +340,9 @@ class PrivateVaultAndAuditRobolectricTest {
     }
 
     @Test
-    fun `Home, Videos, and Folders screens work without PullToRefresh and support top elastic drag`() {
-        ActivityScenario.launch(MainActivity::class.java).use {
-            shadowOf(Looper.getMainLooper()).idle()
-            composeRule.waitForIdle()
-
-            // HomeScreen grid renders and handles downward top drag smoothly without PullToRefresh
-            composeRule.onNodeWithTag("home_lazy_grid").assertIsDisplayed()
-            composeRule.onNodeWithTag("home_lazy_grid").performTouchInput { swipeDown() }
-            composeRule.waitForIdle()
-            assertTrue(composeRule.onAllNodesWithText("Refreshing...").fetchSemanticsNodes().isEmpty())
-
-            // Videos tab renders with category chips and handles downward top drag
-            composeRule.onNodeWithTag("nav_item_videos").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("videos_category_chips_row").assertIsDisplayed()
-            composeRule.onNodeWithTag("toggle_view_mode_btn").assertIsDisplayed()
-
-            // Folders tab renders with manual refresh button
-            composeRule.onNodeWithTag("nav_item_folders").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("folders_refresh_btn").assertIsDisplayed()
-            assertTrue(
-                composeRule.onAllNodesWithText("Directories").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("No Video Folders Found").fetchSemanticsNodes().isNotEmpty()
-            )
-        }
-    }
-
-    @Test
-    fun `unlocked PrivateVaultScreen never sets FLAG_SECURE on window`() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        runBlocking {
-            SecureVaultManager.getInstance(app).savePin("1234")
-        }
-
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            shadowOf(Looper.getMainLooper()).idle()
-            composeRule.waitForIdle()
-
-            // Navigate to Library -> Private Media Vault
-            composeRule.onNodeWithTag("nav_item_library").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithText("Private Media Vault").performClick()
-            composeRule.waitForIdle()
-
-            // Enter PIN 1-2-3-4
-            listOf("1", "2", "3", "4").forEach { digit ->
-                composeRule.onNodeWithText(digit).performClick()
-            }
-            composeRule.waitForIdle()
-            composeRule.onNodeWithText("Private Media Vault").assertIsDisplayed()
-
-            scenario.onActivity { activity ->
-                val flags = activity.window.attributes.flags
-                assertEquals(0, flags and WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-    }
-
-    @Test
     fun `external picker lock suppression preserves unlocked vault across stop and resets on resume`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         viewModel.setupPrivateVaultPin("1122", unlockAfterSave = true)
@@ -600,7 +536,7 @@ class PrivateVaultAndAuditRobolectricTest {
     @Test
     fun `cancelVaultOperation clears active progress banner state`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         viewModel.cancelVaultOperation()

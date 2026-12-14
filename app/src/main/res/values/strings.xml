@@ -133,4 +133,17 @@
     <string name="permission_home_banner_desc">Scan device folders automatically for local videos, or use Open File without granting folder access.</string>
     <string name="permission_home_limited_title">Limited Video Access</string>
     <string name="permission_home_limited_desc">Only selected videos appear in your library. Add more or manage access anytime.</string>
+
+    <!-- Immersive Player & Three-Dot Features -->
+    <string name="auto_play_next">Auto-play Next Video</string>
+    <string name="auto_play_next_subtitle">Show a 5s Up Next countdown when a video finishes</string>
+    <string name="view_360">360° View</string>
+    <string name="view_360_gyro_on">Gyro: On</string>
+    <string name="view_360_gyro_off">Gyro: Touch</string>
+    <string name="ambient_mode">Ambient Mode (Glow)</string>
+    <string name="ambient_mode_subtitle">Soft dynamic glow sampled from playing video frames</string>
+    <string name="up_next_label">Up Next</string>
+    <string name="play_now">Play Now</string>
+    <string name="screen_locked_hint">Locked • Tap to unlock</string>
 </resources>
+

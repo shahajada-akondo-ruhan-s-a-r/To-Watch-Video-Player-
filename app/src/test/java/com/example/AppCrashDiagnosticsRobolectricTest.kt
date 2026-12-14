@@ -15,7 +15,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.database.ToWatchDatabase
 import com.example.data.database.entities.VideoEntity
 import com.example.player.ToWatchPlayerManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +32,15 @@ class AppCrashDiagnosticsRobolectricTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @After
+    fun tearDown() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        runBlocking(Dispatchers.IO) {
+            ToWatchDatabase.getInstance(context).clearAllTables()
+        }
+        ToWatchPlayerManager.getInstance(context).resetTimersForTesting()
+    }
 
     @Test
     fun `test MainActivity launches and switches all tabs and subscreens without crashing`() {

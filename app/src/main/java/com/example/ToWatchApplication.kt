@@ -15,6 +15,7 @@ import java.io.File
 class ToWatchApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        com.example.utils.ToWatchNotificationManager.registerChannels(this)
     }
 
     override fun newImageLoader(): ImageLoader {

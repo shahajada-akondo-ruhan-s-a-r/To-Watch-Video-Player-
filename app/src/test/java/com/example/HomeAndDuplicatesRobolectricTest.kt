@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,10 +49,13 @@ class HomeAndDuplicatesRobolectricTest {
 
     private val createdTempFiles = mutableListOf<File>()
     private val insertedIds = mutableListOf<String>()
+    private val createdViewModels = mutableListOf<ToWatchViewModel>()
 
     @After
     fun tearDown() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        createdViewModels.forEach { runCatching { it.clearForTesting() } }
+        createdViewModels.clear()
         runBlocking {
             val db = ToWatchDatabase.getInstance(app)
             insertedIds.forEach { db.videoDao().deleteVideoById(it) }
@@ -84,12 +89,24 @@ class HomeAndDuplicatesRobolectricTest {
             // Navigate to Videos tab and confirm category filter chips remain available there
             composeRule.onNodeWithTag("nav_item_videos").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Movies").assertIsDisplayed()
-            composeRule.onNodeWithText("TV Series").assertIsDisplayed()
             composeRule.onNodeWithTag("videos_category_chips_row")
-                .performScrollToNode(androidx.compose.ui.test.hasText("Downloads"))
+                .performScrollToNode(hasText("Movies"))
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Downloads").assertIsDisplayed()
+            composeRule.onNode(
+                hasText("Movies") and hasAnyAncestor(hasTestTag("videos_category_chips_row"))
+            ).assertIsDisplayed()
+            composeRule.onNodeWithTag("videos_category_chips_row")
+                .performScrollToNode(hasText("TV Series"))
+            composeRule.waitForIdle()
+            composeRule.onNode(
+                hasText("TV Series") and hasAnyAncestor(hasTestTag("videos_category_chips_row"))
+            ).assertIsDisplayed()
+            composeRule.onNodeWithTag("videos_category_chips_row")
+                .performScrollToNode(hasText("Downloads"))
+            composeRule.waitForIdle()
+            composeRule.onNode(
+                hasText("Downloads") and hasAnyAncestor(hasTestTag("videos_category_chips_row"))
+            ).assertIsDisplayed()
         }
         val expectedPackage = if (BuildConfig.DEBUG) "com.towatch.videoplayer.debug" else "com.towatch.videoplayer"
         assertEquals(expectedPackage, app.packageName)
@@ -99,7 +116,7 @@ class HomeAndDuplicatesRobolectricTest {
     fun `real partial file hash detects renamed exact duplicates and bulk cleanup keeps best copy`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val db = ToWatchDatabase.getInstance(app)
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = ToWatchViewModel(app).also { createdViewModels.add(it) }
         flushCoroutines()
 
         val tempDir = File(app.filesDir, "dup_test").apply { mkdirs() }

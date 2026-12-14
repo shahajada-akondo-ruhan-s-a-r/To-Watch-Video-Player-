@@ -1,11 +1,10 @@
 package com.example.ui.screens.library
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -210,6 +209,61 @@ fun LibraryScreen(
                 val cols = metrics.listColumns
                 val currentList = if (selectedTab == 0) favorites else watchLater
                 val tabSwipeNudge = remember { Animatable(0f) }
+                var previousTab by remember { mutableIntStateOf(selectedTab) }
+                val tabTransitionOffsetX = remember { Animatable(0f) }
+                val tabTransitionAlpha = remember { Animatable(1f) }
+                val tabTransitionScale = remember { Animatable(1f) }
+                val tabSlideDistancePx = with(density) { 46.dp.toPx() }
+                LaunchedEffect(selectedTab, motionStyle, reducedMotion) {
+                    if (previousTab != selectedTab) {
+                        val direction = if (selectedTab > previousTab) 1 else -1
+                        previousTab = selectedTab
+                        if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
+                            tabTransitionOffsetX.snapTo(0f)
+                            tabTransitionScale.snapTo(1f)
+                            tabTransitionAlpha.snapTo(0.84f)
+                            tabTransitionAlpha.animateTo(1f, tween(90))
+                        } else {
+                            tabTransitionOffsetX.snapTo(direction * tabSlideDistancePx)
+                            tabTransitionAlpha.snapTo(0.05f)
+                            tabTransitionScale.snapTo(0.976f)
+                            launch {
+                                tabTransitionOffsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = MotionSpecs.adaptiveGlideSpring(
+                                        style = motionStyle,
+                                        reducedMotion = false
+                                    )
+                                )
+                            }
+                            launch {
+                                tabTransitionAlpha.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = MotionSpecs.adaptiveTween(
+                                        style = motionStyle,
+                                        reducedMotion = false,
+                                        fluidDurationMs = 190
+                                    )
+                                )
+                            }
+                            launch {
+                                tabTransitionScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = MotionSpecs.adaptiveFloatSpring(
+                                        style = motionStyle,
+                                        reducedMotion = false
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                val tabBodyTransitionModifier = Modifier.graphicsLayer {
+                    translationX = tabTransitionOffsetX.value
+                    alpha = tabTransitionAlpha.value
+                    scaleX = tabTransitionScale.value
+                    scaleY = tabTransitionScale.value
+                }
                 val swipeThresholdPx = with(density) { 52.dp.toPx() }
                 val maxNudgePx = with(density) { 18.dp.toPx() }
                 val touchSlop = viewConfig.touchSlop
@@ -491,11 +545,13 @@ fun LibraryScreen(
                                 title = stringResource(R.string.saved_media_and_history),
                                 subtitle = stringResource(R.string.saved_media_and_history_subtitle),
                                 modifier = Modifier.padding(
-                                    horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
-                                    vertical = 4.dp
+                                    start = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                    end = if (cols > 1) 0.dp else metrics.horizontalPadding,
+                                    top = 8.dp,
+                                    bottom = 2.dp
                                 )
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Surface(
                                 shape = RoundedCornerShape(24.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -504,56 +560,97 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding)
                             ) {
-                                Row(
+                                val segmentGap = 4.dp
+                                val animatedSegmentIndex by animateFloatAsState(
+                                    targetValue = selectedTab.coerceIn(0, 3).toFloat(),
+                                    animationSpec = MotionSpecs.adaptiveGlideSpring(motionStyle, reducedMotion),
+                                    label = "lib_tab_sliding_index"
+                                )
+                                val indicatorStretchX = if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
+                                    1f
+                                } else {
+                                    MotionSpecs.computeDockPillGlideStretch(animatedSegmentIndex, selectedTab).coerceAtMost(1.08f)
+                                }
+                                val indicatorSquashY = if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
+                                    1f
+                                } else {
+                                    MotionSpecs.computeDockPillSquashY(animatedSegmentIndex, selectedTab)
+                                }
+                                BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        .padding(4.dp)
                                 ) {
-                                    LibrarySegmentPill(
-                                        label = stringResource(R.string.favorites),
-                                        count = favorites.size,
-                                        icon = if (selectedTab == 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                        selected = selectedTab == 0,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { viewModel.setLibrarySelectedTab(0) },
+                                    val segmentWidth = ((maxWidth - segmentGap * 3) / 4f).coerceAtLeast(0.dp)
+                                    val indicatorOffsetX = (segmentWidth + segmentGap) * animatedSegmentIndex
+                                    Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("library_tab_favorites")
-                                    )
-                                    LibrarySegmentPill(
-                                        label = stringResource(R.string.watch_later),
-                                        count = watchLater.size,
-                                        icon = if (selectedTab == 1) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                        selected = selectedTab == 1,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { viewModel.setLibrarySelectedTab(1) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("library_tab_watch_later")
-                                    )
-                                    LibrarySegmentPill(
-                                        label = stringResource(R.string.watch_history),
-                                        count = historyCount,
-                                        icon = if (selectedTab == 2) Icons.Filled.History else Icons.Outlined.History,
-                                        selected = selectedTab == 2,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { viewModel.setLibrarySelectedTab(2) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("library_tab_history")
-                                    )
-                                    LibrarySegmentPill(
-                                        label = stringResource(R.string.trash_tab),
-                                        count = trashedVideos.size,
-                                        icon = if (selectedTab == 3) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
-                                        selected = selectedTab == 3,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { viewModel.setLibrarySelectedTab(3) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("library_tab_trash")
-                                    )
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Min)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = indicatorOffsetX)
+                                                .width(segmentWidth)
+                                                .fillMaxHeight()
+                                                .graphicsLayer {
+                                                    scaleX = indicatorStretchX
+                                                    scaleY = indicatorSquashY
+                                                }
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                                .testTag("library_tab_sliding_indicator")
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(segmentGap)
+                                        ) {
+                                            LibrarySegmentPill(
+                                                label = stringResource(R.string.favorites),
+                                                count = favorites.size,
+                                                icon = if (selectedTab == 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                                selected = selectedTab == 0,
+                                                reducedMotion = reducedMotion,
+                                                onClick = { viewModel.setLibrarySelectedTab(0) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("library_tab_favorites")
+                                            )
+                                            LibrarySegmentPill(
+                                                label = stringResource(R.string.watch_later),
+                                                count = watchLater.size,
+                                                icon = if (selectedTab == 1) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                                selected = selectedTab == 1,
+                                                reducedMotion = reducedMotion,
+                                                onClick = { viewModel.setLibrarySelectedTab(1) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("library_tab_watch_later")
+                                            )
+                                            LibrarySegmentPill(
+                                                label = stringResource(R.string.watch_history),
+                                                count = historyCount,
+                                                icon = if (selectedTab == 2) Icons.Filled.History else Icons.Outlined.History,
+                                                selected = selectedTab == 2,
+                                                reducedMotion = reducedMotion,
+                                                onClick = { viewModel.setLibrarySelectedTab(2) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("library_tab_history")
+                                            )
+                                            LibrarySegmentPill(
+                                                label = stringResource(R.string.trash_tab),
+                                                count = trashedVideos.size,
+                                                icon = if (selectedTab == 3) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
+                                                selected = selectedTab == 3,
+                                                reducedMotion = reducedMotion,
+                                                onClick = { viewModel.setLibrarySelectedTab(3) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("library_tab_trash")
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
@@ -571,7 +668,9 @@ fun LibraryScreen(
                                     icon = Icons.Outlined.DeleteOutline,
                                     title = "Trash Is Empty",
                                     subtitle = "Deleted videos stay here for 30 days so you can restore them anytime.",
-                                    modifier = Modifier.padding(vertical = 14.dp)
+                                    modifier = tabBodyTransitionModifier
+                                        .padding(vertical = 14.dp)
+                                        .testTag("library_tab_content_trash_empty")
                                 )
                             }
                         } else {
@@ -581,7 +680,7 @@ fun LibraryScreen(
                                 span = { GridItemSpan(cols) }
                             ) {
                                 Column(
-                                    modifier = Modifier
+                                    modifier = tabBodyTransitionModifier
                                         .fillMaxWidth()
                                         .padding(
                                             horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
@@ -723,7 +822,7 @@ fun LibraryScreen(
                                     },
                                     horizontalMargin = if (cols > 1) 0.dp else metrics.horizontalPadding,
                                     verticalMargin = if (cols > 1) 0.dp else 4.dp,
-                                    modifier = Modifier
+                                    modifier = tabBodyTransitionModifier
                                         .scrollRevealItem(
                                             key = "lib_trash_${trashedVideo.id}",
                                             index = index,
@@ -744,7 +843,9 @@ fun LibraryScreen(
                                     icon = Icons.Outlined.History,
                                     title = "No Watch History Yet",
                                     subtitle = "Videos you play will appear here grouped by Today, Yesterday, and Earlier.",
-                                    modifier = Modifier.padding(vertical = 14.dp)
+                                    modifier = tabBodyTransitionModifier
+                                        .padding(vertical = 14.dp)
+                                        .testTag("library_tab_content_history_empty")
                                 )
                             }
                         } else {
@@ -754,7 +855,7 @@ fun LibraryScreen(
                                 span = { GridItemSpan(cols) }
                             ) {
                                 Row(
-                                    modifier = Modifier
+                                    modifier = tabBodyTransitionModifier
                                         .fillMaxWidth()
                                         .padding(
                                             horizontal = if (cols > 1) 0.dp else metrics.horizontalPadding,
@@ -809,7 +910,8 @@ fun LibraryScreen(
                                         bucket = group.bucket,
                                         count = group.items.size,
                                         horizontalPadding = if (cols > 1) 0.dp else metrics.horizontalPadding,
-                                        modifier = Modifier.testTag("history_group_${group.bucket.name.lowercase()}")
+                                        modifier = tabBodyTransitionModifier
+                                            .testTag("history_group_${group.bucket.name.lowercase()}")
                                     )
                                 }
                                 itemsIndexed(
@@ -828,7 +930,7 @@ fun LibraryScreen(
                                         onLongClick = { selectedVideoForAction = historyItem.video },
                                         horizontalMargin = if (cols > 1) 0.dp else metrics.horizontalPadding,
                                         verticalMargin = if (cols > 1) 0.dp else 4.dp,
-                                        modifier = Modifier
+                                        modifier = tabBodyTransitionModifier
                                             .scrollRevealItem(
                                                 key = "lib_hist_${historyItem.video.id}",
                                                 index = index,
@@ -841,30 +943,25 @@ fun LibraryScreen(
                         }
                     } else if (currentList.isEmpty()) {
                         item(
-                            key = "library_empty_state",
+                            key = "library_empty_state_$selectedTab",
                             contentType = "empty_state",
                             span = { GridItemSpan(cols) }
                         ) {
-                            AnimatedContent(
-                                targetState = selectedTab,
-                                transitionSpec = {
-                                    val dir = if (targetState > initialState) 1 else -1
-                                    MotionSpecs.directionalTabEnterTransition(dir, motionStyle, reducedMotion) togetherWith
-                                        MotionSpecs.directionalTabExitTransition(dir, motionStyle, reducedMotion)
+                            MinimalEmptyState(
+                                icon = if (selectedTab == 0) Icons.Outlined.FavoriteBorder else Icons.Outlined.BookmarkBorder,
+                                title = if (selectedTab == 0) "No Favorites Yet" else "Watch Later Is Empty",
+                                subtitle = if (selectedTab == 0) {
+                                    "Tap the heart icon on any video to keep your favorites handy."
+                                } else {
+                                    "Save videos from the options menu to watch them later."
                                 },
-                                label = "library_empty_tab_slide"
-                            ) { tab ->
-                                MinimalEmptyState(
-                                    icon = if (tab == 0) Icons.Outlined.FavoriteBorder else Icons.Outlined.BookmarkBorder,
-                                    title = if (tab == 0) "No Favorites Yet" else "Watch Later Is Empty",
-                                    subtitle = if (tab == 0) {
-                                        "Tap the heart icon on any video to keep your favorites handy."
-                                    } else {
-                                        "Save videos from the options menu to watch them later."
-                                    },
-                                    modifier = Modifier.padding(vertical = 14.dp)
-                                )
-                            }
+                                modifier = tabBodyTransitionModifier
+                                    .padding(vertical = 14.dp)
+                                    .testTag(
+                                        if (selectedTab == 0) "library_tab_content_favorites_empty"
+                                        else "library_tab_content_watch_later_empty"
+                                    )
+                            )
                         }
                     } else {
                         itemsIndexed(
@@ -879,7 +976,7 @@ fun LibraryScreen(
                                 displayConfig = displayConfig,
                                 horizontalMargin = if (cols > 1) 0.dp else metrics.horizontalPadding,
                                 verticalMargin = if (cols > 1) 0.dp else 5.dp,
-                                modifier = Modifier
+                                modifier = tabBodyTransitionModifier
                                     .scrollRevealItem(
                                         key = "lib_${selectedTab}_${video.id}",
                                         index = index,
@@ -1467,11 +1564,6 @@ private fun LibrarySegmentPill(
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = MotionSpecs.motionTween(reducedMotion, 180),
-        label = "lib_seg_bg"
-    )
     val contentColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = MotionSpecs.motionTween(reducedMotion, 180),
@@ -1489,7 +1581,7 @@ private fun LibrarySegmentPill(
         },
         interactionSource = interactionSource,
         shape = RoundedCornerShape(20.dp),
-        color = bgColor,
+        color = Color.Transparent,
         modifier = modifier
             .defaultMinSize(minHeight = 52.dp)
             .applePressScale(interactionSource, pressedScale = 0.96f)
@@ -1518,7 +1610,9 @@ private fun LibrarySegmentPill(
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = count.toString(),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.merge(
+                            TextStyle(fontFeatureSettings = "tnum")
+                        ),
                         color = contentColor.copy(alpha = 0.9f),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,

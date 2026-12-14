@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +78,16 @@ fun AudioTrackBottomSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(
+                            max = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+                                LocalConfiguration.current.screenHeightDp.toFloat()
+                            ).dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     items(audioTracks) { track ->
                         Row(
                             modifier = Modifier
@@ -120,6 +130,9 @@ fun SubtitleBottomSheet(
     subtitleTracks: List<SubtitleTrackInfo>,
     isSubtitlesEnabled: Boolean,
     syncDelayMs: Long,
+    hasExternalSubtitle: Boolean = false,
+    externalSubtitleName: String? = null,
+    onToggleSubtitles: (Boolean) -> Unit = {},
     onSelectTrack: (SubtitleTrackInfo?) -> Unit,
     onImportExternalSubtitle: (Uri) -> Unit,
     onAdjustDelay: (Long) -> Unit,
@@ -139,9 +152,12 @@ fun SubtitleBottomSheet(
         shape = ToWatchGlass.SheetShape,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
+        val maxSheetBodyHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).coerceAtLeast(180f).dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxSheetBodyHeight)
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
         ) {
@@ -149,8 +165,80 @@ fun SubtitleBottomSheet(
                 text = "Subtitle Configuration",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 8.dp)
+                modifier = Modifier.padding(bottom = 10.dp)
             )
+
+            // Master Show Subtitles Switch (always re-enables smoothly after disabling)
+            Surface(
+                shape = ToWatchGlass.RowShape,
+                color = if (isSubtitlesEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isSubtitlesEnabled) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleSubtitles(!isSubtitlesEnabled) }
+                    .testTag("subtitle_master_toggle_row")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (isSubtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
+                            contentDescription = null,
+                            tint = if (isSubtitlesEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Show Subtitles",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = when {
+                                    isSubtitlesEnabled && hasExternalSubtitle && !externalSubtitleName.isNullOrBlank() ->
+                                        "Active: $externalSubtitleName"
+                                    isSubtitlesEnabled && subtitleTracks.any { it.isSelected } ->
+                                        "Active: ${subtitleTracks.first { it.isSelected }.label}"
+                                    isSubtitlesEnabled -> "Subtitles enabled"
+                                    else -> "Off — tap to turn subtitles back on"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = isSubtitlesEnabled,
+                        onCheckedChange = { onToggleSubtitles(it) },
+                        modifier = Modifier.testTag("subtitle_master_switch")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Import External Subtitle File button
             OutlinedButton(
@@ -161,7 +249,8 @@ fun SubtitleBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
-                    .padding(vertical = 6.dp)
+                    .padding(vertical = 4.dp)
+                    .testTag("subtitle_import_external_btn")
             ) {
                 Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
@@ -209,6 +298,41 @@ fun SubtitleBottomSheet(
             ToWatchGlass.subtleDivider()
             Spacer(modifier = Modifier.height(10.dp))
 
+            // External subtitle item (if loaded for current video)
+            if (hasExternalSubtitle && !externalSubtitleName.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            onToggleSubtitles(true)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = isSubtitlesEnabled,
+                        onClick = null
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "External: $externalSubtitleName",
+                            fontWeight = if (isSubtitlesEnabled) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Imported subtitle file",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             // Disable option
             Row(
                 modifier = Modifier
@@ -216,7 +340,7 @@ fun SubtitleBottomSheet(
                     .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     .clip(ToWatchGlass.RowShape)
                     .clickable {
-                        onSelectTrack(null)
+                        onToggleSubtitles(false)
                         onDismiss()
                     }
                     .padding(horizontal = 4.dp, vertical = 10.dp),
@@ -230,29 +354,46 @@ fun SubtitleBottomSheet(
                 Text("Disable Subtitles", fontWeight = if (!isSubtitlesEnabled) FontWeight.Bold else FontWeight.Normal)
             }
 
-            // Embedded Subtitle Tracks
-            subtitleTracks.forEach { track ->
-                Row(
+            if (subtitleTracks.isEmpty() && !hasExternalSubtitle) {
+                Surface(
+                    shape = ToWatchGlass.RowShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
-                        .clip(ToWatchGlass.RowShape)
-                        .clickable {
-                            onSelectTrack(track)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 4.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(top = 8.dp)
                 ) {
-                    RadioButton(
-                        selected = isSubtitlesEnabled && track.isSelected,
-                        onClick = null
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "${track.label} (${track.language})",
-                        fontWeight = if (track.isSelected && isSubtitlesEnabled) FontWeight.Bold else FontWeight.Normal
+                        text = "No embedded subtitle tracks in this video. Tap Import External Subtitle above to load .srt, .vtt, or .ass files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
                     )
+                }
+            } else {
+                // Embedded Subtitle Tracks
+                subtitleTracks.forEach { track ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                            .clip(ToWatchGlass.RowShape)
+                            .clickable {
+                                onSelectTrack(track)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSubtitlesEnabled && track.isSelected,
+                            onClick = null
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "${track.label} (${track.language})",
+                            fontWeight = if (track.isSelected && isSubtitlesEnabled) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
                 }
             }
         }
@@ -263,6 +404,7 @@ fun SubtitleBottomSheet(
 @Composable
 fun EqualizerBottomSheet(
     equalizerController: EqualizerController,
+    onVolumeBoostChanged: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val state by equalizerController.stateFlow.collectAsStateWithLifecycle()
@@ -370,7 +512,7 @@ fun EqualizerBottomSheet(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${state.volumeBoostPercent}% (${if (state.volumeBoostPercent > 100) "+${((state.volumeBoostPercent - 100) * 12) / 100} dB" else "Normal"})",
+                            text = "${state.volumeBoostPercent}% (${if (state.volumeBoostPercent > 100) "+${PlayerGestureMath.computeVolumeBoostGainMilliBel(state.volumeBoostPercent) / 100} dB" else "Normal"})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -392,8 +534,11 @@ fun EqualizerBottomSheet(
                             }
                             equalizerController.setVolumeBoost(it.toInt())
                         },
+                        onValueChangeFinished = {
+                            onVolumeBoostChanged?.invoke(state.volumeBoostPercent)
+                        },
                         valueRange = 100f..200f,
-                        enabled = state.isEnabled,
+                        enabled = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -604,7 +749,15 @@ fun SleepTimerDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("Playback Sleep Timer") },
         text = {
-            Column {
+            val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+                LocalConfiguration.current.screenHeightDp.toFloat()
+            ).dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogH)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 if (currentRemainingMinutes > 0) {
                     Text(
                         text = "Current timer: $currentRemainingMinutes minutes remaining",
@@ -707,10 +860,14 @@ fun NowPlayingQueueBottomSheet(
                     modifier = Modifier.padding(vertical = 16.dp)
                 )
             } else {
+                val maxQueueHeight = minOf(
+                    380f,
+                    LocalConfiguration.current.screenHeightDp * 0.56f
+                ).coerceAtLeast(160f).dp
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp),
+                        .heightIn(max = maxQueueHeight),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     itemsIndexed(

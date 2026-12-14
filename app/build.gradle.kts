@@ -1,4 +1,18 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.util.Base64
+import java.util.Properties
+
+val versionPropsText =
+    providers.fileContents(rootProject.layout.projectDirectory.file("version.properties")).asText.orNull
+val versionProps = Properties().apply {
+  if (!versionPropsText.isNullOrBlank()) {
+    load(versionPropsText.reader())
+  }
+}
+val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 2
+val appVersionName =
+    versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.0.2"
 
 plugins {
   alias(libs.plugins.android.application)
@@ -16,8 +30,8 @@ android {
     applicationId = "com.towatch.videoplayer"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.0.1"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -69,6 +83,8 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        it.maxHeapSize = "1536m"
+        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
         it.systemProperty(
           "robolectric.dependency.repo.url",
           "https://maven-central.storage-download.googleapis.com/maven2"
@@ -89,6 +105,10 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("STORE_PASSWORD")
+  ignoreList.add("KEY_PASSWORD")
+  ignoreList.add("KEYSTORE_PATH")
+  ignoreList.add("RELEASE_KEYSTORE_BASE64")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -198,15 +218,205 @@ val syncRootReleaseApk =
     tasks.register<CopyApkToRootTask>("syncRootReleaseApk") {
       sourceApk.set(layout.buildDirectory.file("outputs/apk/release/app-release.apk"))
       targetApk.set(rootProjectDir.file("app-release.apk"))
-      mustRunAfter("packageRelease")
+      mustRunAfter("packageRelease", "assembleRelease")
       onlyIf { sourceApk.orNull?.asFile?.exists() == true }
+    }
+
+val syncBuildOutputsReleaseApk =
+    tasks.register<CopyApkToRootTask>("syncBuildOutputsReleaseApk") {
+      sourceApk.set(layout.buildDirectory.file("outputs/apk/release/app-release.apk"))
+      targetApk.set(rootProjectDir.file(".build-outputs/app-release.apk"))
+      mustRunAfter("packageRelease", "assembleRelease")
+      onlyIf { sourceApk.orNull?.asFile?.exists() == true }
+    }
+
+abstract class RestoreReleaseKeystoreTask : DefaultTask() {
+  @get:Optional
+  @get:Input
+  abstract val keystorePathEnv: Property<String>
+
+  @get:Optional
+  @get:Input
+  abstract val keystoreBase64Env: Property<String>
+
+  @get:Optional
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val dotEnvFile: RegularFileProperty
+
+  @get:Optional
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val releaseSigningEnvFile: RegularFileProperty
+
+  @get:OutputFile
+  abstract val targetKeystore: RegularFileProperty
+
+  @TaskAction
+  fun restoreIfNeeded() {
+    val customPath = keystorePathEnv.orNull?.trim().orEmpty()
+    if (customPath.isNotEmpty() && File(customPath).exists()) return
+
+    val dst = targetKeystore.get().asFile
+    if (dst.exists() && dst.length() > 0L) return
+
+    var b64 = keystoreBase64Env.orNull?.trim().orEmpty()
+    if (b64.isEmpty()) {
+      listOfNotNull(releaseSigningEnvFile.orNull?.asFile, dotEnvFile.orNull?.asFile).forEach { envFile ->
+        if (b64.isEmpty() && envFile.exists()) {
+          val line = envFile.readLines().firstOrNull {
+            it.trimStart().startsWith("RELEASE_KEYSTORE_BASE64=")
+          }
+          if (line != null) {
+            b64 = line.substringAfter("=", "").trim().trim('"', '\'')
+          }
+        }
+      }
+    }
+
+    if (b64.isNotEmpty() && !b64.startsWith("PASTE_") && !b64.startsWith("YOUR_")) {
+      dst.parentFile?.mkdirs()
+      val decoded = Base64.getMimeDecoder().decode(b64)
+      dst.writeBytes(decoded)
+    }
+  }
+}
+
+val restoreReleaseKeystoreFromSecret =
+    tasks.register<RestoreReleaseKeystoreTask>("restoreReleaseKeystoreFromSecret") {
+      keystorePathEnv.set(providers.environmentVariable("KEYSTORE_PATH"))
+      keystoreBase64Env.set(providers.environmentVariable("RELEASE_KEYSTORE_BASE64"))
+      val envCandidate = rootProjectDir.file(".env")
+      if (envCandidate.asFile.exists()) {
+        dotEnvFile.set(envCandidate)
+      }
+      val releaseEnvCandidate = rootProjectDir.file(".release-signing.env")
+      if (releaseEnvCandidate.asFile.exists()) {
+        releaseSigningEnvFile.set(releaseEnvCandidate)
+      }
+      targetKeystore.set(rootProjectDir.file("my-upload-key.jks"))
+      onlyIf {
+        val customPath = keystorePathEnv.orNull?.trim().orEmpty()
+        val hasCustom = customPath.isNotEmpty() && File(customPath).exists()
+        val hasDefault = targetKeystore.get().asFile.exists()
+        !hasCustom && !hasDefault
+      }
+    }
+
+abstract class VerifyReleaseSigningTask : DefaultTask() {
+  @get:Optional
+  @get:Input
+  abstract val storePasswordEnv: Property<String>
+
+  @get:Optional
+  @get:Input
+  abstract val keyPasswordEnv: Property<String>
+
+  @get:Optional
+  @get:Input
+  abstract val keystorePathEnv: Property<String>
+
+  @get:Input
+  abstract val defaultKeystorePath: Property<String>
+
+  @TaskAction
+  fun verify() {
+    val missing = mutableListOf<String>()
+    val customPath = keystorePathEnv.orNull?.trim().orEmpty()
+    val resolvedKeystore =
+        if (customPath.isNotEmpty()) File(customPath) else File(defaultKeystorePath.get())
+    if (!resolvedKeystore.exists() || resolvedKeystore.length() == 0L) {
+      missing +=
+          "Upload keystore (${resolvedKeystore.name} in project root, KEYSTORE_PATH, or RELEASE_KEYSTORE_BASE64)"
+    }
+    if (storePasswordEnv.orNull?.trim().isNullOrEmpty()) {
+      missing += "STORE_PASSWORD"
+    }
+    if (keyPasswordEnv.orNull?.trim().isNullOrEmpty()) {
+      missing += "KEY_PASSWORD"
+    }
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+          "Release signing inputs missing: ${missing.joinToString(", ")}. " +
+              "Add STORE_PASSWORD, KEY_PASSWORD, and RELEASE_KEYSTORE_BASE64 in AI Studio Secrets " +
+              "(or place my-upload-key.jks in the project root) before running a release build."
+      )
+    }
+  }
+}
+
+val verifyReleaseSigningInputs =
+    tasks.register<VerifyReleaseSigningTask>("verifyReleaseSigningInputs") {
+      group = "verification"
+      description = "Fails fast when release keystore or signing password secrets are missing."
+      dependsOn(restoreReleaseKeystoreFromSecret)
+      storePasswordEnv.set(providers.environmentVariable("STORE_PASSWORD"))
+      keyPasswordEnv.set(providers.environmentVariable("KEY_PASSWORD"))
+      keystorePathEnv.set(providers.environmentVariable("KEYSTORE_PATH"))
+      defaultKeystorePath.set(rootProjectDir.file("my-upload-key.jks").asFile.absolutePath)
+      outputs.upToDateWhen { false }
+    }
+
+abstract class BumpAppVersionTask : DefaultTask() {
+  @get:Internal
+  abstract val versionFile: RegularFileProperty
+
+  @TaskAction
+  fun bump() {
+    val file = versionFile.get().asFile
+    val props = Properties()
+    if (file.exists()) {
+      file.inputStream().use { props.load(it) }
+    }
+    val currentCode = props.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 2
+    val currentName =
+        props.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.0.2"
+    val parts = currentName.split(".").toMutableList()
+    while (parts.size < 3) parts.add("0")
+    val nextPatch = (parts.last().toIntOrNull() ?: 0) + 1
+    parts[parts.lastIndex] = nextPatch.toString()
+    val nextCode = currentCode + 1
+    val nextName = parts.joinToString(".")
+    file.writeText("VERSION_CODE=$nextCode\nVERSION_NAME=$nextName\n")
+    logger.lifecycle("Bumped app version: $currentName (Build $currentCode) -> $nextName (Build $nextCode)")
+  }
+}
+
+val bumpAppVersion =
+    tasks.register<BumpAppVersionTask>("bumpAppVersion") {
+      group = "versioning"
+      description = "Increments VERSION_CODE and patch VERSION_NAME in version.properties."
+      versionFile.set(rootProjectDir.file("version.properties"))
+      outputs.upToDateWhen { false }
     }
 
 tasks.matching { it.name == "packageDebug" || it.name == "assembleDebug" }.configureEach {
   finalizedBy(syncRootDebugApk, syncBuildOutputsDebugApk)
 }
 
-tasks.matching { it.name == "packageRelease" || it.name == "assembleRelease" }.configureEach {
-  finalizedBy(syncRootReleaseApk)
+tasks.matching {
+  it.name in
+      setOf(
+          "preReleaseBuild",
+          "validateSigningRelease",
+          "packageRelease",
+          "minifyReleaseWithR8",
+          "lintVitalAnalyzeRelease",
+          "lintVitalRelease",
+          "assembleRelease"
+      )
+}.configureEach {
+  dependsOn(verifyReleaseSigningInputs)
 }
+
+tasks.matching { it.name == "packageRelease" || it.name == "assembleRelease" }.configureEach {
+  finalizedBy(syncRootReleaseApk, syncBuildOutputsReleaseApk)
+}
+
+tasks.register("updateRootReleaseApk") {
+  group = "build"
+  description = "Builds the signed release APK and updates app-release.apk in the project root."
+  dependsOn(verifyReleaseSigningInputs, "assembleRelease", syncRootReleaseApk, syncBuildOutputsReleaseApk)
+}
+
 

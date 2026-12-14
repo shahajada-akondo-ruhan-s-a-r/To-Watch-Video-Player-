@@ -11,11 +11,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -105,6 +108,7 @@ import com.example.ui.theme.ToWatchTheme
 import com.example.ui.theme.applePressScale
 import com.example.utils.LocaleHelper
 import com.example.utils.PermissionCoordinator
+import com.example.utils.ToWatchNotificationManager
 import com.example.utils.findActivity
 import com.example.viewmodel.ToWatchViewModel
 import com.example.widget.ToWatchMiniPlayerWidgetProvider
@@ -147,6 +151,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         if (!pipReceiverRegistered) {
             ContextCompat.registerReceiver(
@@ -318,7 +331,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             ToWatchMiniPlayerWidgetProvider.ACTION_RESUME_PLAYBACK,
-            ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_DIRECTORIES -> {
+            ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_DIRECTORIES,
+            ToWatchNotificationManager.ACTION_OPEN_DESTINATION -> {
                 _pendingShortcutIntent.value = intent
             }
         }
@@ -466,6 +480,30 @@ fun MainAppContent(
         onSyncPipParams()
     }
 
+    var pendingSettingsCategoryKey by remember { mutableStateOf<String?>(null) }
+
+    val openSettingsScreen: () -> Unit = {
+        navController.navigate(Screen.Settings.route) {
+            launchSingleTop = true
+        }
+    }
+
+    val selectTopTab: (Screen) -> Unit = { screen ->
+        if (currentRoute != screen.route) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            navController.navigate(screen.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        } else {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            scrollToTopFlow.tryEmit(screen.route)
+        }
+    }
+
     LaunchedEffect(pendingShortcutIntent) {
         val intent = pendingShortcutIntent ?: return@LaunchedEffect
         when (intent.action) {
@@ -490,29 +528,24 @@ fun MainAppContent(
                     }
                 }
             }
-            else -> onConsumeShortcutIntent()
-        }
-    }
-
-    val openSettingsScreen: () -> Unit = {
-        navController.navigate(Screen.Settings.route) {
-            launchSingleTop = true
-        }
-    }
-
-    val selectTopTab: (Screen) -> Unit = { screen ->
-        if (currentRoute != screen.route) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            navController.navigate(screen.route) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
+            ToWatchNotificationManager.ACTION_OPEN_DESTINATION -> {
+                when (intent.getStringExtra(ToWatchNotificationManager.EXTRA_NAVIGATE_ROUTE)) {
+                    ToWatchNotificationManager.ROUTE_SHARE -> {
+                        navController.navigate(Screen.ROUTE_SHARE) {
+                            launchSingleTop = true
+                        }
+                    }
+                    ToWatchNotificationManager.ROUTE_VIDEOS -> {
+                        selectTopTab(Screen.Videos)
+                    }
+                    ToWatchNotificationManager.ROUTE_SETTINGS_UPDATES -> {
+                        pendingSettingsCategoryKey = "LANGUAGE_ABOUT"
+                        openSettingsScreen()
+                    }
                 }
-                launchSingleTop = true
-                restoreState = true
+                onConsumeShortcutIntent()
             }
-        } else {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            scrollToTopFlow.tryEmit(screen.route)
+            else -> onConsumeShortcutIntent()
         }
     }
 
@@ -543,6 +576,7 @@ fun MainAppContent(
                 Row(modifier = Modifier.fillMaxSize()) {
                     // Left NavigationRail for Medium / Expanded / Landscape Devices (Foldables, Tablets, Landscape Phones)
                     if (useRail) {
+                        val railScrollState = rememberScrollState()
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -552,43 +586,54 @@ fun MainAppContent(
                                 )
                                 .testTag("main_nav_rail")
                         ) {
-                            Spacer(modifier = Modifier.weight(0.2f))
-                            Screen.railNavItems.forEach { screen ->
-                                val isSelected = currentRoute == screen.route
-                                NavigationRailItem(
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
-                                            contentDescription = stringResource(screen.titleRes)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(screen.titleRes),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    selected = isSelected,
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    onClick = {
-                                        if (screen == Screen.Settings) {
-                                            openSettingsScreen()
-                                        } else {
-                                            selectTopTab(screen)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("rail_item_${screen.route}")
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(railScrollState)
+                                    .padding(vertical = if (metrics.isShortHeight) 4.dp else 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = if (metrics.isShortHeight) {
+                                    Arrangement.spacedBy(2.dp, Alignment.Top)
+                                } else {
+                                    Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                                }
+                            ) {
+                                Screen.railNavItems.forEach { screen ->
+                                    val isSelected = currentRoute == screen.route
+                                    NavigationRailItem(
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
+                                                contentDescription = stringResource(screen.titleRes)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(screen.titleRes),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        selected = isSelected,
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        onClick = {
+                                            if (screen == Screen.Settings) {
+                                                openSettingsScreen()
+                                            } else {
+                                                selectTopTab(screen)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("rail_item_${screen.route}")
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.weight(1f))
                         }
                         VerticalDivider(
                             thickness = 0.8.dp,
@@ -880,7 +925,9 @@ fun MainAppContent(
                                             onBack = { navController.popBackStack() },
                                             onNavigateToStorageAnalyzer = {
                                                 navController.navigate(Screen.ROUTE_STORAGE_ANALYZER)
-                                            }
+                                            },
+                                            initialCategoryKey = pendingSettingsCategoryKey,
+                                            onConsumeInitialCategory = { pendingSettingsCategoryKey = null }
                                         )
                                     }
 

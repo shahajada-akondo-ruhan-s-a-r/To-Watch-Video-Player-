@@ -4,8 +4,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -15,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.FolderSummary
 import com.example.data.repository.MediaRepository
+import com.example.player.PlayerGestureMath
 import com.example.ui.theme.ToWatchGlass
 
 @Composable
@@ -45,7 +49,15 @@ fun RenameVideoDialog(
             }
         },
         text = {
-            Column {
+            val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+                LocalConfiguration.current.screenHeightDp.toFloat()
+            ).dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogH)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = "Enter a new title for this video:",
                     style = MaterialTheme.typography.bodyMedium,
@@ -219,9 +231,12 @@ fun MoveCopyFolderPickerDialog(
                     Text("No folders found. Create one above.")
                 }
             } else {
+                val maxSheetListH = (LocalConfiguration.current.screenHeightDp * 0.56f).coerceAtLeast(160f).dp
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(weight = 1f, fill = false)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetListH)
                 ) {
                     items(folders, key = { it.id }) { folder ->
                         val isCurrent = folder.name.equals(currentFolderName, ignoreCase = true)
@@ -304,7 +319,16 @@ fun DeleteConfirmationDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+                LocalConfiguration.current.screenHeightDp.toFloat()
+            ).dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogH)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     text = "Moved videos stay in Library -> Trash for 30 days so you can restore them anytime before permanent deletion.",
                     style = MaterialTheme.typography.bodyMedium
@@ -385,7 +409,16 @@ fun BatchDeleteConfirmationDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
+                LocalConfiguration.current.screenHeightDp.toFloat()
+            ).dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogH)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     text = "These $count selected videos (${MediaRepository.formatBytes(totalSizeBytes)}) will move to Library -> Trash for 30 days before permanent deletion.",
                     style = MaterialTheme.typography.bodyMedium

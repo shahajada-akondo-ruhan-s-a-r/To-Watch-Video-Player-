@@ -5,9 +5,11 @@ import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "to_watch_preferences")
@@ -24,6 +26,8 @@ data class PlayerPreferences(
     val longPressSpeed: Float = 2.0f,
     val rememberBrightness: Boolean = false,
     val autoResume: Boolean = true,
+    val autoPlayNextEnabled: Boolean = true,
+    val ambientModeEnabled: Boolean = false,
     val backgroundPlayback: Boolean = false,
     val gesturesEnabled: Boolean = true,
     val brightnessGestureEnabled: Boolean = true,
@@ -33,6 +37,7 @@ data class PlayerPreferences(
     val swipeDismissEnabled: Boolean = true,
     val gestureSensitivity: String = "balanced", // low, balanced, high
     val volumeBoostEnabled: Boolean = false,
+    val volumeBoostLevelPercent: Int = 135,
     val subtitleFontSizeSp: Float = 18f,
     val subtitleFontColor: String = "#FFFFFF",
     val subtitleBgOpacity: Float = 0.5f,
@@ -50,7 +55,15 @@ data class PlayerPreferences(
     val showFormatBadge: Boolean = true,
     val showFolderLabel: Boolean = true,
     val showProgressBar: Boolean = true,
-    val updateRepoSlug: String = ""
+    val updateRepoSlug: String = "",
+    val notifyPlaybackControls: Boolean = true,
+    val notifyAppUpdates: Boolean = true,
+    val notifyShareTransfers: Boolean = true,
+    val notifyNewVideos: Boolean = true,
+    val lastNotifiedUpdateVersion: String = "",
+    val knownVideoBaselineInitialized: Boolean = false,
+    val autoCleanCacheEnabled: Boolean = false,
+    val autoCleanThresholdMb: Int = 250
 )
 
 class PreferencesManager(private val context: Context) {
@@ -66,6 +79,8 @@ class PreferencesManager(private val context: Context) {
         val LONG_PRESS_SPEED = floatPreferencesKey("long_press_speed")
         val REMEMBER_BRIGHTNESS = booleanPreferencesKey("remember_brightness")
         val AUTO_RESUME = booleanPreferencesKey("auto_resume")
+        val AUTO_PLAY_NEXT_ENABLED = booleanPreferencesKey("auto_play_next_enabled")
+        val AMBIENT_MODE_ENABLED = booleanPreferencesKey("ambient_mode_enabled")
         val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         val GESTURES_ENABLED = booleanPreferencesKey("gestures_enabled")
         val BRIGHTNESS_GESTURE_ENABLED = booleanPreferencesKey("brightness_gesture_enabled")
@@ -75,6 +90,7 @@ class PreferencesManager(private val context: Context) {
         val SWIPE_DISMISS_ENABLED = booleanPreferencesKey("swipe_dismiss_enabled")
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
         val VOLUME_BOOST_ENABLED = booleanPreferencesKey("volume_boost_enabled")
+        val VOLUME_BOOST_LEVEL_PERCENT = intPreferencesKey("volume_boost_level_percent")
         val SUBTITLE_FONT_SIZE_SP = floatPreferencesKey("subtitle_font_size_sp")
         val SUBTITLE_FONT_COLOR = stringPreferencesKey("subtitle_font_color")
         val SUBTITLE_BG_OPACITY = floatPreferencesKey("subtitle_bg_opacity")
@@ -93,6 +109,14 @@ class PreferencesManager(private val context: Context) {
         val SHOW_FOLDER_LABEL = booleanPreferencesKey("show_folder_label")
         val SHOW_PROGRESS_BAR = booleanPreferencesKey("show_progress_bar")
         val UPDATE_REPO_SLUG = stringPreferencesKey("update_repo_slug")
+        val NOTIFY_PLAYBACK_CONTROLS = booleanPreferencesKey("notify_playback_controls")
+        val NOTIFY_APP_UPDATES = booleanPreferencesKey("notify_app_updates")
+        val NOTIFY_SHARE_TRANSFERS = booleanPreferencesKey("notify_share_transfers")
+        val NOTIFY_NEW_VIDEOS = booleanPreferencesKey("notify_new_videos")
+        val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
+        val KNOWN_VIDEO_BASELINE_INITIALIZED = booleanPreferencesKey("known_video_baseline_initialized")
+        val AUTO_CLEAN_CACHE_ENABLED = booleanPreferencesKey("auto_clean_cache_enabled")
+        val AUTO_CLEAN_THRESHOLD_MB = intPreferencesKey("auto_clean_threshold_mb")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data
@@ -115,6 +139,8 @@ class PreferencesManager(private val context: Context) {
                 longPressSpeed = preferences[PreferenceKeys.LONG_PRESS_SPEED] ?: 2.0f,
                 rememberBrightness = preferences[PreferenceKeys.REMEMBER_BRIGHTNESS] ?: false,
                 autoResume = preferences[PreferenceKeys.AUTO_RESUME] ?: true,
+                autoPlayNextEnabled = preferences[PreferenceKeys.AUTO_PLAY_NEXT_ENABLED] ?: true,
+                ambientModeEnabled = preferences[PreferenceKeys.AMBIENT_MODE_ENABLED] ?: false,
                 backgroundPlayback = preferences[PreferenceKeys.BACKGROUND_PLAYBACK] ?: false,
                 gesturesEnabled = preferences[PreferenceKeys.GESTURES_ENABLED] ?: true,
                 brightnessGestureEnabled = preferences[PreferenceKeys.BRIGHTNESS_GESTURE_ENABLED] ?: true,
@@ -124,6 +150,8 @@ class PreferencesManager(private val context: Context) {
                 swipeDismissEnabled = preferences[PreferenceKeys.SWIPE_DISMISS_ENABLED] ?: true,
                 gestureSensitivity = preferences[PreferenceKeys.GESTURE_SENSITIVITY] ?: "balanced",
                 volumeBoostEnabled = preferences[PreferenceKeys.VOLUME_BOOST_ENABLED] ?: false,
+                volumeBoostLevelPercent = (preferences[PreferenceKeys.VOLUME_BOOST_LEVEL_PERCENT] ?: 135)
+                    .coerceIn(100, 200),
                 subtitleFontSizeSp = preferences[PreferenceKeys.SUBTITLE_FONT_SIZE_SP] ?: 18f,
                 subtitleFontColor = preferences[PreferenceKeys.SUBTITLE_FONT_COLOR] ?: "#FFFFFF",
                 subtitleBgOpacity = preferences[PreferenceKeys.SUBTITLE_BG_OPACITY] ?: 0.5f,
@@ -142,23 +170,38 @@ class PreferencesManager(private val context: Context) {
                 showFormatBadge = preferences[PreferenceKeys.SHOW_FORMAT_BADGE] ?: true,
                 showFolderLabel = preferences[PreferenceKeys.SHOW_FOLDER_LABEL] ?: true,
                 showProgressBar = preferences[PreferenceKeys.SHOW_PROGRESS_BAR] ?: true,
-                updateRepoSlug = preferences[PreferenceKeys.UPDATE_REPO_SLUG] ?: ""
+                updateRepoSlug = preferences[PreferenceKeys.UPDATE_REPO_SLUG] ?: "",
+                notifyPlaybackControls = preferences[PreferenceKeys.NOTIFY_PLAYBACK_CONTROLS] ?: true,
+                notifyAppUpdates = preferences[PreferenceKeys.NOTIFY_APP_UPDATES] ?: true,
+                notifyShareTransfers = preferences[PreferenceKeys.NOTIFY_SHARE_TRANSFERS] ?: true,
+                notifyNewVideos = preferences[PreferenceKeys.NOTIFY_NEW_VIDEOS] ?: true,
+                lastNotifiedUpdateVersion = preferences[PreferenceKeys.LAST_NOTIFIED_UPDATE_VERSION] ?: "",
+                knownVideoBaselineInitialized = preferences[PreferenceKeys.KNOWN_VIDEO_BASELINE_INITIALIZED] ?: false,
+                autoCleanCacheEnabled = preferences[PreferenceKeys.AUTO_CLEAN_CACHE_ENABLED] ?: false,
+                autoCleanThresholdMb = (preferences[PreferenceKeys.AUTO_CLEAN_THRESHOLD_MB] ?: 250)
+                    .let { if (it in listOf(100, 250, 500, 1024)) it else 250 }
             )
         }
 
+    private suspend inline fun editPreferences(crossinline block: (MutablePreferences) -> Unit) {
+        withContext(Dispatchers.IO) {
+            context.dataStore.edit { prefs -> block(prefs) }
+        }
+    }
+
     suspend fun setThemeMode(mode: String) {
-        context.dataStore.edit { it[PreferenceKeys.THEME_MODE] = mode }
+        editPreferences { it[PreferenceKeys.THEME_MODE] = mode }
     }
 
     suspend fun setAccentColor(accent: String) {
-        context.dataStore.edit {
+        editPreferences {
             it[PreferenceKeys.ACCENT_COLOR] = accent
             it[PreferenceKeys.USE_DYNAMIC_COLOR] = false
         }
     }
 
     suspend fun setUseDynamicColor(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.USE_DYNAMIC_COLOR] = enabled }
+        editPreferences { it[PreferenceKeys.USE_DYNAMIC_COLOR] = enabled }
     }
 
     suspend fun setMotionStyle(style: String) {
@@ -167,59 +210,67 @@ class PreferencesManager(private val context: Context) {
             "reduced" -> "reduced"
             else -> "fluid"
         }
-        context.dataStore.edit { it[PreferenceKeys.MOTION_STYLE] = normalized }
+        editPreferences { it[PreferenceKeys.MOTION_STYLE] = normalized }
     }
 
     suspend fun setDefaultSpeed(speed: Float) {
-        context.dataStore.edit { it[PreferenceKeys.DEFAULT_SPEED] = speed }
+        editPreferences { it[PreferenceKeys.DEFAULT_SPEED] = speed }
     }
 
     suspend fun setDefaultResizeMode(mode: String) {
-        context.dataStore.edit { it[PreferenceKeys.DEFAULT_RESIZE_MODE] = mode }
+        editPreferences { it[PreferenceKeys.DEFAULT_RESIZE_MODE] = mode }
     }
 
     suspend fun setDoubleTapSeekSeconds(seconds: Int) {
-        context.dataStore.edit { it[PreferenceKeys.DOUBLE_TAP_SEEK_SECONDS] = seconds }
+        editPreferences { it[PreferenceKeys.DOUBLE_TAP_SEEK_SECONDS] = seconds }
     }
 
     suspend fun setLongPressSpeed(speed: Float) {
-        context.dataStore.edit { it[PreferenceKeys.LONG_PRESS_SPEED] = speed }
+        editPreferences { it[PreferenceKeys.LONG_PRESS_SPEED] = speed }
     }
 
     suspend fun setRememberBrightness(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.REMEMBER_BRIGHTNESS] = enabled }
+        editPreferences { it[PreferenceKeys.REMEMBER_BRIGHTNESS] = enabled }
     }
 
     suspend fun setAutoResume(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.AUTO_RESUME] = enabled }
+        editPreferences { it[PreferenceKeys.AUTO_RESUME] = enabled }
+    }
+
+    suspend fun setAutoPlayNextEnabled(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.AUTO_PLAY_NEXT_ENABLED] = enabled }
+    }
+
+    suspend fun setAmbientModeEnabled(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.AMBIENT_MODE_ENABLED] = enabled }
     }
 
     suspend fun setBackgroundPlayback(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.BACKGROUND_PLAYBACK] = enabled }
+        editPreferences { it[PreferenceKeys.BACKGROUND_PLAYBACK] = enabled }
     }
 
     suspend fun setGesturesEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.GESTURES_ENABLED] = enabled }
+        editPreferences { it[PreferenceKeys.GESTURES_ENABLED] = enabled }
     }
 
     suspend fun setBrightnessGestureEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.BRIGHTNESS_GESTURE_ENABLED] = enabled }
+        editPreferences { it[PreferenceKeys.BRIGHTNESS_GESTURE_ENABLED] = enabled }
     }
 
     suspend fun setVolumeGestureEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.VOLUME_GESTURE_ENABLED] = enabled }
+        editPreferences { it[PreferenceKeys.VOLUME_GESTURE_ENABLED] = enabled }
     }
 
     suspend fun setSeekGestureEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SEEK_GESTURE_ENABLED] = enabled }
+        editPreferences { it[PreferenceKeys.SEEK_GESTURE_ENABLED] = enabled }
     }
 
     suspend fun setPinchZoomEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.PINCH_ZOOM_ENABLED] = enabled }
+        editPreferences { it[PreferenceKeys.PINCH_ZOOM_ENABLED] = enabled }
     }
 
     suspend fun setSwipeDismissEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SWIPE_DISMISS_ENABLED] = enabled }
+        editPreferences { it[PreferenceKeys.SWIPE_DISMISS_ENABLED] = enabled }
     }
 
     suspend fun setGestureSensitivity(sensitivity: String) {
@@ -228,27 +279,45 @@ class PreferencesManager(private val context: Context) {
             "high" -> "high"
             else -> "balanced"
         }
-        context.dataStore.edit { it[PreferenceKeys.GESTURE_SENSITIVITY] = normalized }
+        editPreferences { it[PreferenceKeys.GESTURE_SENSITIVITY] = normalized }
     }
 
     suspend fun setVolumeBoostEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.VOLUME_BOOST_ENABLED] = enabled }
+        editPreferences {
+            it[PreferenceKeys.VOLUME_BOOST_ENABLED] = enabled
+            if (enabled) {
+                val cur = it[PreferenceKeys.VOLUME_BOOST_LEVEL_PERCENT] ?: 135
+                if (cur <= 100) {
+                    it[PreferenceKeys.VOLUME_BOOST_LEVEL_PERCENT] = 135
+                }
+            }
+        }
+    }
+
+    suspend fun setVolumeBoostLevelPercent(percent: Int) {
+        val clamped = percent.coerceIn(100, 200)
+        editPreferences {
+            it[PreferenceKeys.VOLUME_BOOST_LEVEL_PERCENT] = clamped
+            if (clamped > 100) {
+                it[PreferenceKeys.VOLUME_BOOST_ENABLED] = true
+            }
+        }
     }
 
     suspend fun setSubtitleFontSize(sizeSp: Float) {
-        context.dataStore.edit { it[PreferenceKeys.SUBTITLE_FONT_SIZE_SP] = sizeSp }
+        editPreferences { it[PreferenceKeys.SUBTITLE_FONT_SIZE_SP] = sizeSp }
     }
 
     suspend fun setSubtitleFontColor(hex: String) {
-        context.dataStore.edit { it[PreferenceKeys.SUBTITLE_FONT_COLOR] = hex }
+        editPreferences { it[PreferenceKeys.SUBTITLE_FONT_COLOR] = hex }
     }
 
     suspend fun setSubtitleBgOpacity(opacity: Float) {
-        context.dataStore.edit { it[PreferenceKeys.SUBTITLE_BG_OPACITY] = opacity }
+        editPreferences { it[PreferenceKeys.SUBTITLE_BG_OPACITY] = opacity }
     }
 
     suspend fun setPrivateVaultPin(pinHash: String, salt: String = "") {
-        context.dataStore.edit {
+        editPreferences {
             it[PreferenceKeys.PRIVATE_VAULT_PIN] = pinHash
             if (salt.isNotEmpty()) {
                 it[PreferenceKeys.PRIVATE_VAULT_SALT] = salt
@@ -259,67 +328,100 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setPrivateVaultBiometric(enabled: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC] = enabled }
+        editPreferences { it[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC] = enabled }
     }
 
     suspend fun setPrivateVaultAutoLockSeconds(seconds: Int) {
         val safeSeconds = if (seconds in listOf(30, 60, 120, 300)) seconds else 60
-        context.dataStore.edit { it[PreferenceKeys.PRIVATE_VAULT_AUTO_LOCK_SECONDS] = safeSeconds }
+        editPreferences { it[PreferenceKeys.PRIVATE_VAULT_AUTO_LOCK_SECONDS] = safeSeconds }
     }
 
     suspend fun setAppLanguage(lang: String) {
-        context.dataStore.edit { it[PreferenceKeys.APP_LANGUAGE] = lang }
+        editPreferences { it[PreferenceKeys.APP_LANGUAGE] = lang }
     }
 
     suspend fun setGridView(isGrid: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.IS_GRID_VIEW] = isGrid }
+        editPreferences { it[PreferenceKeys.IS_GRID_VIEW] = isGrid }
     }
 
     suspend fun toggleGridView() {
-        context.dataStore.edit { prefs ->
+        editPreferences { prefs ->
             val current = prefs[PreferenceKeys.IS_GRID_VIEW] ?: false
             prefs[PreferenceKeys.IS_GRID_VIEW] = !current
         }
     }
 
     suspend fun setSortOrderKey(sortOrderKey: String) {
-        context.dataStore.edit { it[PreferenceKeys.SORT_ORDER_KEY] = sortOrderKey }
+        editPreferences { it[PreferenceKeys.SORT_ORDER_KEY] = sortOrderKey }
     }
 
     suspend fun setShowThumbnails(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_THUMBNAILS] = show }
+        editPreferences { it[PreferenceKeys.SHOW_THUMBNAILS] = show }
     }
 
     suspend fun setShowDurationBadge(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_DURATION_BADGE] = show }
+        editPreferences { it[PreferenceKeys.SHOW_DURATION_BADGE] = show }
     }
 
     suspend fun setShowResolutionBadge(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_RESOLUTION_BADGE] = show }
+        editPreferences { it[PreferenceKeys.SHOW_RESOLUTION_BADGE] = show }
     }
 
     suspend fun setShowSizeBadge(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_SIZE_BADGE] = show }
+        editPreferences { it[PreferenceKeys.SHOW_SIZE_BADGE] = show }
     }
 
     suspend fun setShowFormatBadge(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_FORMAT_BADGE] = show }
+        editPreferences { it[PreferenceKeys.SHOW_FORMAT_BADGE] = show }
     }
 
     suspend fun setShowFolderLabel(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_FOLDER_LABEL] = show }
+        editPreferences { it[PreferenceKeys.SHOW_FOLDER_LABEL] = show }
     }
 
     suspend fun setShowProgressBar(show: Boolean) {
-        context.dataStore.edit { it[PreferenceKeys.SHOW_PROGRESS_BAR] = show }
+        editPreferences { it[PreferenceKeys.SHOW_PROGRESS_BAR] = show }
     }
 
     suspend fun setUpdateRepoSlug(slug: String) {
-        context.dataStore.edit { it[PreferenceKeys.UPDATE_REPO_SLUG] = slug.trim() }
+        editPreferences { it[PreferenceKeys.UPDATE_REPO_SLUG] = slug.trim() }
+    }
+
+    suspend fun setNotifyPlaybackControls(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.NOTIFY_PLAYBACK_CONTROLS] = enabled }
+    }
+
+    suspend fun setNotifyAppUpdates(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.NOTIFY_APP_UPDATES] = enabled }
+    }
+
+    suspend fun setNotifyShareTransfers(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.NOTIFY_SHARE_TRANSFERS] = enabled }
+    }
+
+    suspend fun setNotifyNewVideos(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.NOTIFY_NEW_VIDEOS] = enabled }
+    }
+
+    suspend fun setLastNotifiedUpdateVersion(version: String) {
+        editPreferences { it[PreferenceKeys.LAST_NOTIFIED_UPDATE_VERSION] = version.trim() }
+    }
+
+    suspend fun setKnownVideoBaselineInitialized(initialized: Boolean) {
+        editPreferences { it[PreferenceKeys.KNOWN_VIDEO_BASELINE_INITIALIZED] = initialized }
+    }
+
+    suspend fun setAutoCleanCacheEnabled(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.AUTO_CLEAN_CACHE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoCleanThresholdMb(thresholdMb: Int) {
+        val safeMb = if (thresholdMb in listOf(100, 250, 500, 1024)) thresholdMb else 250
+        editPreferences { it[PreferenceKeys.AUTO_CLEAN_THRESHOLD_MB] = safeMb }
     }
 
     suspend fun resetNonSecuritySettings() {
-        context.dataStore.edit { prefs ->
+        editPreferences { prefs ->
             val vaultPin = prefs[PreferenceKeys.PRIVATE_VAULT_PIN]
             val vaultSalt = prefs[PreferenceKeys.PRIVATE_VAULT_SALT]
             val vaultBio = prefs[PreferenceKeys.PRIVATE_VAULT_BIOMETRIC]

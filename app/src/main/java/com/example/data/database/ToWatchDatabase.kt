@@ -44,7 +44,7 @@ abstract class ToWatchDatabase : RoomDatabase() {
                     ToWatchDatabase::class.java,
                     "to_watch_player.db"
                 ).addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance
                 instance

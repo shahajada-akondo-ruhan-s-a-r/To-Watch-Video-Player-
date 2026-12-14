@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.Immutable
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 @Immutable
 data class AudioTrackInfo(
@@ -81,6 +84,16 @@ data class PlayerUiState(
     val queueItems: List<VideoEntity> = emptyList(),
     val currentQueueIndex: Int = 0,
     val isPreparingVaultVideo: Boolean = false,
+    val autoPlayNextEnabled: Boolean = true,
+    val isUpNextCountdownActive: Boolean = false,
+    val upNextSecondsRemaining: Int = 0,
+    val upNextVideo: VideoEntity? = null,
+    val is360ModeEnabled: Boolean = false,
+    val is360GyroEnabled: Boolean = true,
+    val lastSelectedSubtitleTrackId: String? = null,
+    val hasExternalSubtitleLoaded: Boolean = false,
+    val externalSubtitleName: String? = null,
+    val notifyPlaybackControlsEnabled: Boolean = true,
     val errorMessage: String? = null
 )
 
@@ -167,8 +180,13 @@ class ToWatchPlayerManager private constructor(context: Context) {
     )
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var upNextCountdownJob: Job? = null
 
     val equalizerController = EqualizerController()
+    @Volatile
+    private var preferredVolumeBoostEnabled: Boolean = false
+    @Volatile
+    private var preferredVolumeBoostPercent: Int = 135
     val smartThumbnailManager = SmartThumbnailManager.getInstance(appContext)
     private val fallbackRepository by lazy { MediaRepository(appContext) }
 
@@ -194,6 +212,13 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private val queue = mutableListOf<VideoEntity>()
     private var queueIndex = 0
     var rememberedBrightnessLevel: Float? = null
+
+    private var externalSubtitleVideoId: String? = null
+    private var externalSubtitleSourceUri: Uri? = null
+    private var externalSubtitleRawText: String? = null
+    private var externalSubtitleMimeType: String = MimeTypes.APPLICATION_SUBRIP
+    private var externalSubtitleDisplayName: String? = null
+    private var subtitleShiftJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -235,10 +260,22 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 _uiState.value.currentVideo?.id?.let { vid ->
                     dispatchPositionSave(vid, duration, duration, true)
                 }
-                if (hasNextInQueue()) {
-                    playNextInQueue()
+                val state = _uiState.value
+                val nextVideo = peekNextInQueue()
+                if (state.autoPlayNextEnabled && nextVideo != null) {
+                    if (state.isAudioOnly) {
+                        playNextInQueue()
+                    } else {
+                        startUpNextCountdown(nextVideo)
+                    }
                 } else if (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.isNotEmpty()) {
-                    playQueueIndexInternal(0)
+                    if (state.autoPlayNextEnabled) {
+                        playQueueIndexInternal(0)
+                    }
+                }
+            } else {
+                if (upNextCountdownJob?.isActive == true) {
+                    cancelUpNextCountdownInternal()
                 }
             }
         }
@@ -251,6 +288,10 @@ class ToWatchPlayerManager private constructor(context: Context) {
             if (audioSessionId > 0) {
                 try {
                     equalizerController.attachAudioSession(audioSessionId)
+                    equalizerController.syncVolumeBoostPreference(
+                        enabled = preferredVolumeBoostEnabled,
+                        preferredPercent = preferredVolumeBoostPercent
+                    )
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
@@ -376,6 +417,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private fun clearLoadedMediaInternal() {
         vaultPrepareToken++
         queueSwitchJob?.cancel()
+        cancelUpNextCountdownInternal()
         stopProgressTracker()
         sleepTimerJob?.cancel()
         cleanupVaultTempFile(_uiState.value.currentVideo)
@@ -397,8 +439,20 @@ class ToWatchPlayerManager private constructor(context: Context) {
             hasPrevious = false,
             queueItems = emptyList(),
             currentQueueIndex = 0,
+            isUpNextCountdownActive = false,
+            upNextSecondsRemaining = 0,
+            upNextVideo = null,
+            is360ModeEnabled = false,
+            is360GyroEnabled = true,
+            lastSelectedSubtitleTrackId = null,
+            hasExternalSubtitleLoaded = false,
+            externalSubtitleName = null,
             errorMessage = null
         )
+        externalSubtitleVideoId = null
+        externalSubtitleSourceUri = null
+        externalSubtitleRawText = null
+        externalSubtitleDisplayName = null
         _progressState.value = PlaybackProgressState()
         try {
             exoPlayer.stop()
@@ -450,9 +504,93 @@ class ToWatchPlayerManager private constructor(context: Context) {
         queueIndex > 0 || (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1)
     )
 
+    fun peekNextInQueue(): VideoEntity? {
+        if (queue.isEmpty()) return null
+        val nextIdx = when {
+            queueIndex < queue.size - 1 -> queueIndex + 1
+            exoPlayer.repeatMode == Player.REPEAT_MODE_ALL && queue.size > 1 -> 0
+            else -> return null
+        }
+        return queue.getOrNull(nextIdx)
+    }
+
+    private fun startUpNextCountdown(nextVideo: VideoEntity) {
+        upNextCountdownJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            isUpNextCountdownActive = true,
+            upNextSecondsRemaining = 5,
+            upNextVideo = nextVideo
+        )
+        upNextCountdownJob = scope.launch {
+            var remaining = 5
+            while (remaining > 0 && isActive) {
+                delay(1000L)
+                remaining--
+                _uiState.value = _uiState.value.copy(upNextSecondsRemaining = remaining)
+            }
+            if (isActive && _uiState.value.isUpNextCountdownActive) {
+                _uiState.value = _uiState.value.copy(
+                    isUpNextCountdownActive = false,
+                    upNextSecondsRemaining = 0,
+                    upNextVideo = null
+                )
+                playNextInQueue()
+            }
+        }
+    }
+
+    private fun cancelUpNextCountdownInternal() {
+        upNextCountdownJob?.cancel()
+        upNextCountdownJob = null
+        if (_uiState.value.isUpNextCountdownActive || _uiState.value.upNextVideo != null) {
+            _uiState.value = _uiState.value.copy(
+                isUpNextCountdownActive = false,
+                upNextSecondsRemaining = 0,
+                upNextVideo = null
+            )
+        }
+    }
+
+    fun playUpNextNow() {
+        cancelUpNextCountdownInternal()
+        playNextInQueue()
+    }
+
+    fun cancelUpNextCountdown() {
+        cancelUpNextCountdownInternal()
+    }
+
+    fun setAutoPlayNextEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(autoPlayNextEnabled = enabled)
+        if (!enabled) {
+            cancelUpNextCountdownInternal()
+        }
+    }
+
+    fun set360ModeEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            is360ModeEnabled = enabled,
+            is360GyroEnabled = if (enabled) _uiState.value.is360GyroEnabled else true
+        )
+    }
+
+    fun set360GyroEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(is360GyroEnabled = enabled)
+    }
+
+    fun syncVolumeBoostPreference(enabled: Boolean, levelPercent: Int) {
+        preferredVolumeBoostEnabled = enabled
+        preferredVolumeBoostPercent = levelPercent.coerceIn(100, 200)
+        equalizerController.syncVolumeBoostPreference(
+            enabled = enabled,
+            preferredPercent = preferredVolumeBoostPercent
+        )
+    }
+
     fun reportPlaybackError(message: String) {
         vaultPrepareToken++
         queueSwitchJob?.cancel()
+        cancelUpNextCountdownInternal()
         stopProgressTracker()
         try {
             exoPlayer.stop()
@@ -468,6 +606,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
     private fun playQueueIndexInternal(targetIdx: Int) {
         if (targetIdx !in queue.indices) return
+        cancelUpNextCountdownInternal()
         val previousVideo = _uiState.value.currentVideo
         queueIndex = targetIdx
         val item = queue[targetIdx]
@@ -602,6 +741,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
     }
 
     fun playVideo(video: VideoEntity, startPositionMs: Long = 0L) {
+        cancelUpNextCountdownInternal()
         if (video.uri.endsWith(".enc", ignoreCase = true)) {
             _uiState.value = _uiState.value.copy(currentVideo = video)
             reportPlaybackError("Encrypted vault video must be decrypted before playback")
@@ -616,13 +756,27 @@ class ToWatchPlayerManager private constructor(context: Context) {
         val safeStart = startPositionMs.coerceAtLeast(0L)
         val isPrivateVideo = video.isHidden || video.id.startsWith("vault_")
         val effectiveAudioOnly = if (isPrivateVideo) false else _uiState.value.isAudioOnly
+        val isDifferentVideo = previousVideo?.id != video.id
+        if (isDifferentVideo) {
+            externalSubtitleVideoId = video.id
+            externalSubtitleSourceUri = null
+            externalSubtitleRawText = null
+            externalSubtitleDisplayName = null
+        }
         _uiState.value = _uiState.value.copy(
             currentVideo = video,
             currentPositionMs = safeStart,
             isAudioOnly = effectiveAudioOnly,
             isPreparingVaultVideo = false,
             errorMessage = null,
-            isEnded = false
+            isEnded = false,
+            hasExternalSubtitleLoaded = if (isDifferentVideo) false else _uiState.value.hasExternalSubtitleLoaded,
+            externalSubtitleName = if (isDifferentVideo) null else _uiState.value.externalSubtitleName,
+            lastSelectedSubtitleTrackId = if (isDifferentVideo) null else _uiState.value.lastSelectedSubtitleTrackId,
+            subtitleDelayMs = if (isDifferentVideo) 0L else _uiState.value.subtitleDelayMs,
+            isUpNextCountdownActive = false,
+            upNextSecondsRemaining = 0,
+            upNextVideo = null
         )
         _progressState.value = PlaybackProgressState(
             positionMs = safeStart,
@@ -665,6 +819,10 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
         try {
             equalizerController.attachAudioSession(exoPlayer.audioSessionId)
+            equalizerController.syncVolumeBoostPreference(
+                enabled = preferredVolumeBoostEnabled,
+                preferredPercent = preferredVolumeBoostPercent
+            )
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -674,14 +832,103 @@ class ToWatchPlayerManager private constructor(context: Context) {
         ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
     }
 
-    fun playWithExternalSubtitle(video: VideoEntity, subtitleUri: Uri, mimeType: String = MimeTypes.APPLICATION_SUBRIP) {
-        val subtitle = MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+    fun setNotifyPlaybackControlsEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(notifyPlaybackControlsEnabled = enabled)
+    }
+
+    private fun resolveSubtitleDisplayName(uri: Uri): String {
+        val queried = runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return queried?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "External Subtitle"
+    }
+
+    private fun detectSubtitleMimeType(uri: Uri, displayName: String, explicitMime: String?): String {
+        val lower = displayName.lowercase(Locale.ROOT)
+        return when {
+            lower.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            lower.endsWith(".ass") || lower.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            lower.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            explicitMime != null && explicitMime.isNotBlank() -> explicitMime
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
+    fun playWithExternalSubtitle(
+        video: VideoEntity,
+        subtitleUri: Uri,
+        mimeType: String = MimeTypes.APPLICATION_SUBRIP
+    ) {
+        subtitleShiftJob?.cancel()
+        subtitleShiftJob = scope.launch {
+            val displayName = withContext(Dispatchers.IO) { resolveSubtitleDisplayName(subtitleUri) }
+            val resolvedMime = detectSubtitleMimeType(subtitleUri, displayName, mimeType)
+            val isTextShiftable = resolvedMime == MimeTypes.APPLICATION_SUBRIP || resolvedMime == MimeTypes.TEXT_VTT
+            val rawText = if (isTextShiftable) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        appContext.contentResolver.openInputStream(subtitleUri)?.use { input ->
+                            val bytes = input.readBytes()
+                            if (bytes.size <= 4 * 1024 * 1024) String(bytes, Charsets.UTF_8) else null
+                        }
+                    }.getOrNull()
+                }
+            } else null
+
+            externalSubtitleVideoId = video.id
+            externalSubtitleSourceUri = subtitleUri
+            externalSubtitleRawText = rawText
+            externalSubtitleMimeType = resolvedMime
+            externalSubtitleDisplayName = displayName
+
+            applyExternalSubtitleInternal(
+                video = video,
+                sourceUri = subtitleUri,
+                rawText = rawText,
+                mimeType = resolvedMime,
+                displayName = displayName,
+                delayMs = _uiState.value.subtitleDelayMs
+            )
+        }
+    }
+
+    private suspend fun applyExternalSubtitleInternal(
+        video: VideoEntity,
+        sourceUri: Uri,
+        rawText: String?,
+        mimeType: String,
+        displayName: String,
+        delayMs: Long
+    ) {
+        val effectiveUri: Uri = if (delayMs != 0L && !rawText.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val shifted = SubtitleUtils.shiftSubtitleTimestamps(rawText, delayMs)
+                    val ext = if (mimeType == MimeTypes.TEXT_VTT) "vtt" else "srt"
+                    val dir = File(appContext.cacheDir, "subtitles").apply { mkdirs() }
+                    dir.listFiles()?.forEach { old -> old.delete() }
+                    val shiftedFile = File(dir, "shifted_${System.currentTimeMillis()}.$ext")
+                    shiftedFile.writeText(shifted, Charsets.UTF_8)
+                    Uri.fromFile(shiftedFile)
+                }.getOrDefault(sourceUri)
+            }
+        } else {
+            sourceUri
+        }
+
+        val subtitle = MediaItem.SubtitleConfiguration.Builder(effectiveUri)
             .setMimeType(mimeType)
             .setLanguage("Custom")
+            .setLabel(displayName)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
 
         val isPrivateVideo = video.isHidden || video.id.startsWith("vault_")
+        val effectiveAudioOnly = if (isPrivateVideo) false else _uiState.value.isAudioOnly
         val metadata = if (isPrivateVideo) {
             MediaMetadata.Builder()
                 .setTitle("Private Video")
@@ -690,7 +937,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
         } else {
             MediaMetadata.Builder()
                 .setTitle(video.title)
-                .setArtist(video.folderName)
+                .setArtist(video.folderName.ifBlank { "To Watch" })
                 .build()
         }
 
@@ -702,21 +949,35 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
             .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, effectiveAudioOnly)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .build()
 
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
         _uiState.value = _uiState.value.copy(
             currentVideo = video,
+            isAudioOnly = effectiveAudioOnly,
             isSubtitlesEnabled = true,
+            hasExternalSubtitleLoaded = true,
+            externalSubtitleName = displayName,
             errorMessage = null
         )
-        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        exoPlayer.setMediaItem(mediaItem, pos)
+        exoPlayer.setMediaItem(mediaItem, resumePos)
         exoPlayer.prepare()
-        exoPlayer.play()
+        if (wasPlaying) exoPlayer.play() else exoPlayer.pause()
+
+        runCatching {
+            equalizerController.attachAudioSession(exoPlayer.audioSessionId)
+            equalizerController.syncVolumeBoostPreference(
+                enabled = preferredVolumeBoostEnabled,
+                preferredPercent = preferredVolumeBoostPercent
+            )
+        }
     }
 
     fun togglePlayPause() {
+        cancelUpNextCountdownInternal()
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
         } else {
@@ -852,6 +1113,22 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
     fun setSubtitleDelay(delayMs: Long) {
         _uiState.value = _uiState.value.copy(subtitleDelayMs = delayMs)
+        val video = _uiState.value.currentVideo
+        val extUri = externalSubtitleSourceUri
+        val extName = externalSubtitleDisplayName
+        if (video != null && extUri != null && extName != null && _uiState.value.isSubtitlesEnabled) {
+            subtitleShiftJob?.cancel()
+            subtitleShiftJob = scope.launch {
+                applyExternalSubtitleInternal(
+                    video = video,
+                    sourceUri = extUri,
+                    rawText = externalSubtitleRawText,
+                    mimeType = externalSubtitleMimeType,
+                    displayName = extName,
+                    delayMs = delayMs
+                )
+            }
+        }
     }
 
     fun setSleepTimer(minutes: Int) {
@@ -981,13 +1258,56 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
     }
 
-    fun selectSubtitleTrack(subtitleTrack: SubtitleTrackInfo?) {
-        if (subtitleTrack == null) {
+    fun toggleSubtitlesEnabled(enabled: Boolean) {
+        if (!enabled) {
+            val activeTrackId = _uiState.value.availableSubtitleTracks.firstOrNull { it.isSelected }?.id
+                ?: _uiState.value.lastSelectedSubtitleTrackId
             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
-            _uiState.value = _uiState.value.copy(isSubtitlesEnabled = false)
+            _uiState.value = _uiState.value.copy(
+                isSubtitlesEnabled = false,
+                lastSelectedSubtitleTrackId = activeTrackId
+            )
+            return
+        }
+
+        val currentVideo = _uiState.value.currentVideo
+        val extUri = externalSubtitleSourceUri
+        val extName = externalSubtitleDisplayName
+        if (_uiState.value.hasExternalSubtitleLoaded && currentVideo != null && extUri != null && extName != null) {
+            subtitleShiftJob?.cancel()
+            subtitleShiftJob = scope.launch {
+                applyExternalSubtitleInternal(
+                    video = currentVideo,
+                    sourceUri = extUri,
+                    rawText = externalSubtitleRawText,
+                    mimeType = externalSubtitleMimeType,
+                    displayName = extName,
+                    delayMs = _uiState.value.subtitleDelayMs
+                )
+            }
+            return
+        }
+
+        val tracks = _uiState.value.availableSubtitleTracks
+        val preferredTrack = tracks.firstOrNull { it.id == _uiState.value.lastSelectedSubtitleTrackId }
+            ?: tracks.firstOrNull()
+        if (preferredTrack != null) {
+            selectSubtitleTrack(preferredTrack)
+        } else {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+            _uiState.value = _uiState.value.copy(isSubtitlesEnabled = true)
+        }
+    }
+
+    fun selectSubtitleTrack(subtitleTrack: SubtitleTrackInfo?) {
+        if (subtitleTrack == null) {
+            toggleSubtitlesEnabled(false)
         } else {
             val tracks = exoPlayer.currentTracks
             if (subtitleTrack.groupIndex < tracks.groups.size) {
@@ -998,7 +1318,10 @@ class ToWatchPlayerManager private constructor(context: Context) {
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .setOverrideForType(override)
                     .build()
-                _uiState.value = _uiState.value.copy(isSubtitlesEnabled = true)
+                _uiState.value = _uiState.value.copy(
+                    isSubtitlesEnabled = true,
+                    lastSelectedSubtitleTrackId = subtitleTrack.id
+                )
             }
         }
     }
@@ -1036,9 +1359,21 @@ class ToWatchPlayerManager private constructor(context: Context) {
         progressJob = null
     }
 
-    fun release() {
+    @VisibleForTesting
+    fun resetTimersForTesting() {
+        upNextCountdownJob?.cancel()
+        upNextCountdownJob = null
         stopProgressTracker()
         sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        subtitleShiftJob?.cancel()
+        subtitleShiftJob = null
+        queueSwitchJob?.cancel()
+        queueSwitchJob = null
+    }
+
+    fun release() {
+        resetTimersForTesting()
         equalizerController.release()
         try {
             activeMediaSession?.release()

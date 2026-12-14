@@ -146,13 +146,14 @@ class EqualizerController {
             Log.w("EqualizerController", "Virtualizer unavailable: ${e.message}")
         }
 
-        // 4. LoudnessEnhancer (Volume Boost up to 200%)
+        // 4. LoudnessEnhancer (Volume Boost up to 200%, +18 dB max gain)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 val le = LoudnessEnhancer(audioSessionId)
-                le.enabled = _stateFlow.value.isEnabled
-                val gainMb = ((_stateFlow.value.volumeBoostPercent - 100) * 12).coerceAtLeast(0)
+                val boostPercent = _stateFlow.value.volumeBoostPercent.coerceIn(100, 200)
+                val gainMb = PlayerGestureMath.computeVolumeBoostGainMilliBel(boostPercent)
                 le.setTargetGain(gainMb)
+                le.enabled = _stateFlow.value.isEnabled || boostPercent > 100
                 loudnessEnhancer = le
             }
         } catch (e: Exception) {
@@ -183,7 +184,7 @@ class EqualizerController {
             equalizer?.enabled = enabled
             bassBoost?.enabled = enabled
             virtualizer?.enabled = enabled
-            loudnessEnhancer?.enabled = enabled
+            loudnessEnhancer?.enabled = enabled || _stateFlow.value.volumeBoostPercent > 100
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -252,12 +253,30 @@ class EqualizerController {
     fun setVolumeBoost(percent: Int) {
         val clamped = percent.coerceIn(100, 200)
         try {
-            val gainMb = ((clamped - 100) * 12).coerceAtLeast(0) // up to 1200 mB (+12 dB)
-            loudnessEnhancer?.setTargetGain(gainMb)
+            val gainMb = PlayerGestureMath.computeVolumeBoostGainMilliBel(clamped)
+            loudnessEnhancer?.let { le ->
+                le.setTargetGain(gainMb)
+                le.enabled = _stateFlow.value.isEnabled || clamped > 100
+            }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("EqualizerController", "setVolumeBoost failed: ${e.message}")
         }
         _stateFlow.value = _stateFlow.value.copy(volumeBoostPercent = clamped)
+    }
+
+    fun syncVolumeBoostPreference(enabled: Boolean, preferredPercent: Int) {
+        val targetPercent = if (enabled) preferredPercent.coerceIn(100, 200) else 100
+        if (_stateFlow.value.volumeBoostPercent != targetPercent) {
+            setVolumeBoost(targetPercent)
+        } else {
+            try {
+                val gainMb = PlayerGestureMath.computeVolumeBoostGainMilliBel(targetPercent)
+                loudnessEnhancer?.let { le ->
+                    le.setTargetGain(gainMb)
+                    le.enabled = _stateFlow.value.isEnabled || targetPercent > 100
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     fun resetToFlat() {

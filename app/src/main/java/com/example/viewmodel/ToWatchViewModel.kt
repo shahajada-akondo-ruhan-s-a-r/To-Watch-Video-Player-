@@ -19,10 +19,13 @@ import com.example.share.*
 import com.example.utils.ApkUpdateInstaller
 import com.example.utils.AppUpdateChecker
 import com.example.utils.AppUpdateState
+import com.example.utils.ToWatchNotificationManager
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -54,6 +57,30 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
         playerManager.onPrepareVaultVideo = { video ->
             prepareVaultVideoForPlayback(video)
+        }
+        viewModelScope.launch {
+            preferencesManager.preferencesFlow
+                .map { it.autoPlayNextEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    playerManager.setAutoPlayNextEnabled(enabled)
+                }
+        }
+        viewModelScope.launch {
+            preferencesManager.preferencesFlow
+                .map { it.volumeBoostEnabled to it.volumeBoostLevelPercent }
+                .distinctUntilChanged()
+                .collect { (enabled, percent) ->
+                    playerManager.syncVolumeBoostPreference(enabled, percent)
+                }
+        }
+        viewModelScope.launch {
+            preferencesManager.preferencesFlow
+                .map { it.notifyPlaybackControls }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    playerManager.setNotifyPlaybackControlsEnabled(enabled)
+                }
         }
     }
 
@@ -345,11 +372,63 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var lastRefreshTimestampMs: Long = 0L
 
+    private var lastObservedShareState: TransferSessionState = TransferSessionState.Idle
+
+    private fun observeShareNotifications() {
+        viewModelScope.launch {
+            shareManager.sessionState.collect { state ->
+                val enabled = preferences.value.notifyShareTransfers
+                val app = getApplication<Application>()
+                when (state) {
+                    is TransferSessionState.Transferring -> {
+                        ToWatchNotificationManager.notifyShareTransferProgress(
+                            context = app,
+                            progress = state.progress,
+                            channelEnabled = enabled
+                        )
+                    }
+                    is TransferSessionState.Completed -> {
+                        if (lastObservedShareState !is TransferSessionState.Completed) {
+                            ToWatchNotificationManager.notifyShareTransferCompleted(
+                                context = app,
+                                isSender = state.isSender,
+                                fileCount = state.transferredVideos.size,
+                                totalBytes = state.totalBytes,
+                                channelEnabled = enabled
+                            )
+                        }
+                    }
+                    is TransferSessionState.Error -> {
+                        if (lastObservedShareState !is TransferSessionState.Error) {
+                            ToWatchNotificationManager.notifyShareTransferError(
+                                context = app,
+                                errorMessage = state.message,
+                                channelEnabled = enabled
+                            )
+                        }
+                    }
+                    TransferSessionState.Idle -> {
+                        if (lastObservedShareState is TransferSessionState.Transferring) {
+                            ToWatchNotificationManager.cancelShareTransferNotification(app)
+                        }
+                    }
+                    else -> {}
+                }
+                lastObservedShareState = state
+            }
+        }
+    }
+
     init {
+        observeShareNotifications()
         refreshLibrary(force = false)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.purgeExpiredTrash() }
             delay(250L)
+            val currentPrefs = preferencesManager.preferencesFlow.first()
+            if (currentPrefs.autoCleanCacheEnabled) {
+                runCatching { repository.runAutoCleanCacheIfNeeded(currentPrefs.autoCleanThresholdMb) }
+            }
             _cacheBreakdown.value = repository.getCacheBreakdown()
         }
     }
@@ -367,8 +446,18 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                 }
                 _isRefreshing.value = true
                 try {
-                    repository.refreshMediaLibrary()
+                    val result = repository.refreshMediaLibraryDetailed()
                     lastRefreshTimestampMs = System.currentTimeMillis()
+                    val currentPrefs = preferences.value
+                    if (!currentPrefs.knownVideoBaselineInitialized) {
+                        preferencesManager.setKnownVideoBaselineInitialized(true)
+                    } else if (result.newlyAddedVideos.isNotEmpty()) {
+                        ToWatchNotificationManager.notifyNewVideosScanned(
+                            context = getApplication(),
+                            newVideos = result.newlyAddedVideos,
+                            channelEnabled = currentPrefs.notifyNewVideos
+                        )
+                    }
                     // Videos directly display native embedded artwork / MediaStore thumbnails like VLC & MX Player
                     launch(Dispatchers.IO) {
                         com.example.player.SmartThumbnailManager.getInstance(getApplication())
@@ -479,6 +568,67 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
 
     fun setGestureSensitivity(sensitivity: String) {
         viewModelScope.launch { preferencesManager.setGestureSensitivity(sensitivity) }
+    }
+
+    fun setAutoPlayNextEnabled(enabled: Boolean) {
+        playerManager.setAutoPlayNextEnabled(enabled)
+        viewModelScope.launch { preferencesManager.setAutoPlayNextEnabled(enabled) }
+    }
+
+    fun setAmbientModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setAmbientModeEnabled(enabled) }
+    }
+
+    fun setVolumeBoostEnabled(enabled: Boolean) {
+        val level = preferences.value.volumeBoostLevelPercent
+        playerManager.syncVolumeBoostPreference(enabled, if (enabled && level <= 100) 135 else level)
+        viewModelScope.launch { preferencesManager.setVolumeBoostEnabled(enabled) }
+    }
+
+    fun setVolumeBoostLevelPercent(percent: Int) {
+        val clamped = percent.coerceIn(100, 200)
+        playerManager.syncVolumeBoostPreference(enabled = clamped > 100 || preferences.value.volumeBoostEnabled, levelPercent = clamped)
+        viewModelScope.launch { preferencesManager.setVolumeBoostLevelPercent(clamped) }
+    }
+
+    fun setNotifyPlaybackControls(enabled: Boolean) {
+        playerManager.setNotifyPlaybackControlsEnabled(enabled)
+        viewModelScope.launch { preferencesManager.setNotifyPlaybackControls(enabled) }
+    }
+
+    fun setNotifyAppUpdates(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setNotifyAppUpdates(enabled) }
+    }
+
+    fun setNotifyShareTransfers(enabled: Boolean) {
+        if (!enabled) {
+            ToWatchNotificationManager.cancelShareTransferNotification(getApplication())
+        }
+        viewModelScope.launch { preferencesManager.setNotifyShareTransfers(enabled) }
+    }
+
+    fun setNotifyNewVideos(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setNotifyNewVideos(enabled) }
+    }
+
+    fun setAutoCleanCacheEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setAutoCleanCacheEnabled(enabled)
+            if (enabled) {
+                repository.runAutoCleanCacheIfNeeded(preferences.value.autoCleanThresholdMb)
+                _cacheBreakdown.value = repository.getCacheBreakdown()
+            }
+        }
+    }
+
+    fun setAutoCleanThresholdMb(thresholdMb: Int) {
+        viewModelScope.launch {
+            preferencesManager.setAutoCleanThresholdMb(thresholdMb)
+            if (preferences.value.autoCleanCacheEnabled) {
+                repository.runAutoCleanCacheIfNeeded(thresholdMb)
+                _cacheBreakdown.value = repository.getCacheBreakdown()
+            }
+        }
     }
 
     fun resetSettingsToDefaults() {
@@ -1729,6 +1879,9 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                 if (result !is AppUpdateState.Error) {
                     _updateState.value = result
                     _lastUpdateCheckedAtMs.value = System.currentTimeMillis()
+                    if (result is AppUpdateState.UpdateAvailable) {
+                        maybeNotifyAppUpdate(result)
+                    }
                 }
             }
             return
@@ -1744,6 +1897,28 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             )
             _updateState.value = result
             _lastUpdateCheckedAtMs.value = System.currentTimeMillis()
+            if (result is AppUpdateState.UpdateAvailable) {
+                maybeNotifyAppUpdate(result)
+            }
+        }
+    }
+
+    private suspend fun maybeNotifyAppUpdate(update: AppUpdateState.UpdateAvailable) {
+        val currentPrefs = preferences.value
+        if (ToWatchNotificationManager.shouldNotifyForUpdate(
+                latestVersion = update.latestVersion,
+                lastNotifiedVersion = currentPrefs.lastNotifiedUpdateVersion,
+                notifyUpdatesEnabled = currentPrefs.notifyAppUpdates
+            )
+        ) {
+            val dispatched = ToWatchNotificationManager.notifyAppUpdateAvailable(
+                context = getApplication(),
+                update = update,
+                channelEnabled = currentPrefs.notifyAppUpdates
+            )
+            if (dispatched) {
+                preferencesManager.setLastNotifiedUpdateVersion(update.latestVersion)
+            }
         }
     }
 
@@ -1807,10 +1982,28 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    @VisibleForTesting
+    fun clearForTesting() {
+        onCleared()
+        viewModelScope.coroutineContext[Job]?.cancelChildren()
+        playerManager.resetTimersForTesting()
+    }
+
     override fun onCleared() {
         super.onCleared()
+        inactivityTimerJob?.cancel()
+        inactivityTimerJob = null
+        pinLockoutJob?.cancel()
+        pinLockoutJob = null
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        activeVaultOperationJob?.cancel()
+        activeVaultOperationJob = null
         playerManager.onSavePositionRequest = null
         playerManager.onVideoPlaybackStarted = null
+        playerManager.onPrepareVaultVideo = null
         val state = playerManager.uiState.value
         if (!state.isAudioOnly) {
             playerManager.pausePlayback(resetAudioOnly = false, saveProgress = false)

@@ -573,7 +573,6 @@ fun HomeScreen(
                                             video = rec.video,
                                             reasonTag = rec.reasonTag,
                                             onClick = { onVideoClick(rec.video) },
-                                            onMoreClick = { selectedVideoForAction = rec.video },
                                             modifier = Modifier
                                                 .width(metrics.carouselCardWidth)
                                                 .horizontalRevealItem(
@@ -1056,7 +1055,6 @@ fun RecommendationCard(
     video: VideoEntity,
     reasonTag: String = "",
     onClick: () -> Unit,
-    onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1098,36 +1096,6 @@ fun RecommendationCard(
                     cornerShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 )
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(48.dp)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onMoreClick()
-                        }
-                        .testTag("recommended_more_${video.id}"),
-                    contentAlignment = Alignment.TopEnd
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .padding(top = 6.dp, end = 6.dp)
-                            .size(26.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More options for ${video.title}",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
             }
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(

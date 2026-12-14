@@ -88,8 +88,8 @@ object LocaleHelper {
     private fun resolveLocale(languageCode: String): Locale {
         return when (languageCode) {
             "zh" -> Locale.SIMPLIFIED_CHINESE
-            "in" -> Locale("in", "ID")
-            else -> Locale(languageCode)
+            "in" -> Locale.Builder().setLanguage("in").setRegion("ID").build()
+            else -> Locale.forLanguageTag(languageCode)
         }
     }
 

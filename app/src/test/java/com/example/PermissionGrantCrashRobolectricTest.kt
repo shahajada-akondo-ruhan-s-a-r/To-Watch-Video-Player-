@@ -25,7 +25,9 @@ import com.example.ui.components.VideoNativeThumbnailFetcher
 import com.example.utils.MediaAccessLevel
 import com.example.utils.PermissionCoordinator
 import com.example.widget.ToWatchMiniPlayerWidgetProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -175,7 +177,12 @@ class PermissionGrantCrashRobolectricTest {
             }
         } finally {
             runBlocking {
-                PreferencesManager(app).setThemeMode("system")
+                val prefs = PreferencesManager(app)
+                prefs.setThemeMode("system")
+                prefs.setGridView(false)
+                withContext(Dispatchers.IO) {
+                    ToWatchDatabase.getInstance(app).clearAllTables()
+                }
             }
         }
     }

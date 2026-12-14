@@ -44,11 +44,20 @@ class ContinueWatchingRemovalRobolectricTest {
         category = "Movies"
     )
 
+    private val createdViewModels = mutableListOf<ToWatchViewModel>()
+
+    private fun createViewModel(app: Application): ToWatchViewModel {
+        return ToWatchViewModel(app).also { createdViewModels.add(it) }
+    }
+
     @After
     fun cleanupDatabaseAndPlayer() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        createdViewModels.forEach { runCatching { it.clearForTesting() } }
+        createdViewModels.clear()
         val playerManager = ToWatchPlayerManager.getInstance(app)
         playerManager.suppressAllAndClearIfInactive(listOf("cw_vid_1", "cw_vid_2"))
+        playerManager.resetTimersForTesting()
         runBlocking {
             val db = ToWatchDatabase.getInstance(app)
             db.videoDao().deleteVideoById("cw_vid_1")
@@ -68,7 +77,7 @@ class ContinueWatchingRemovalRobolectricTest {
     fun `removeFromContinueWatching stays removed after app backgrounding and exit`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val db = ToWatchDatabase.getInstance(app)
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         val video = sampleVideo("cw_vid_1", playbackPosition = 45_000L)
@@ -100,7 +109,7 @@ class ContinueWatchingRemovalRobolectricTest {
     fun `clearAllContinueWatching stays cleared after app backgrounding`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val db = ToWatchDatabase.getInstance(app)
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         val vid1 = sampleVideo("cw_vid_1", playbackPosition = 45_000L)
@@ -126,7 +135,7 @@ class ContinueWatchingRemovalRobolectricTest {
     fun `replaying removed video clears suppression and persists new progress`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val db = ToWatchDatabase.getInstance(app)
-        val viewModel = ToWatchViewModel(app)
+        val viewModel = createViewModel(app)
         flushCoroutinesAndIo()
 
         val video = sampleVideo("cw_vid_1", playbackPosition = 45_000L)
