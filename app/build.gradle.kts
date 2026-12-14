@@ -306,6 +306,10 @@ val restoreReleaseKeystoreFromSecret =
 abstract class VerifyReleaseSigningTask : DefaultTask() {
   @get:Optional
   @get:Input
+  abstract val injectedStoreFileProp: Property<String>
+
+  @get:Optional
+  @get:Input
   abstract val storePasswordEnv: Property<String>
 
   @get:Optional
@@ -321,6 +325,9 @@ abstract class VerifyReleaseSigningTask : DefaultTask() {
 
   @TaskAction
   fun verify() {
+    val injectedStore = injectedStoreFileProp.orNull?.trim().orEmpty()
+    if (injectedStore.isNotEmpty() && File(injectedStore).exists()) return
+
     val missing = mutableListOf<String>()
     val customPath = keystorePathEnv.orNull?.trim().orEmpty()
     val resolvedKeystore =
@@ -338,8 +345,8 @@ abstract class VerifyReleaseSigningTask : DefaultTask() {
     if (missing.isNotEmpty()) {
       throw GradleException(
           "Release signing inputs missing: ${missing.joinToString(", ")}. " +
-              "Add STORE_PASSWORD, KEY_PASSWORD, and RELEASE_KEYSTORE_BASE64 in AI Studio Secrets " +
-              "(or place my-upload-key.jks in the project root) before running a release build."
+              "Provide STORE_PASSWORD, KEY_PASSWORD, and KEYSTORE_PATH/RELEASE_KEYSTORE_BASE64 in the build environment " +
+              "(or generate the signed APK via AI Studio Settings)."
       )
     }
   }
@@ -350,6 +357,7 @@ val verifyReleaseSigningInputs =
       group = "verification"
       description = "Fails fast when release keystore or signing password secrets are missing."
       dependsOn(restoreReleaseKeystoreFromSecret)
+      injectedStoreFileProp.set(providers.gradleProperty("android.injected.signing.store.file"))
       storePasswordEnv.set(providers.environmentVariable("STORE_PASSWORD"))
       keyPasswordEnv.set(providers.environmentVariable("KEY_PASSWORD"))
       keystorePathEnv.set(providers.environmentVariable("KEYSTORE_PATH"))
