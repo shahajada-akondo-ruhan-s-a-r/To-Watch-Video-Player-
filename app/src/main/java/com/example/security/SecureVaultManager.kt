@@ -8,13 +8,14 @@ import android.content.Context
 import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.CancellationSignal
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
@@ -23,7 +24,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Size
-import androidx.annotation.RequiresApi
 import androidx.room.withTransaction
 import com.example.data.database.ToWatchDatabase
 import com.example.data.database.entities.VideoEntity
@@ -425,54 +425,63 @@ class SecureVaultManager(private val context: Context) {
         return true
     }
 
-    // 3. Biometric Support
+    // 3. Modern AndroidX Biometric Support (API 24–36, no deprecated FingerprintManager)
     fun isBiometricSupported(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val bm = context.getSystemService(BiometricManager::class.java)
-            bm?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            @Suppress("DEPRECATION")
-            val fm = context.getSystemService(Context.FINGERPRINT_SERVICE) as? android.hardware.fingerprint.FingerprintManager
-            fm?.isHardwareDetected == true && fm.hasEnrolledFingerprints()
-        } else {
-            false
-        }
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        return BiometricManager.from(context).canAuthenticate(authenticators) ==
+            BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    @RequiresApi(Build.VERSION_CODES.P)
     fun showBiometricPrompt(
         activity: Activity,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val fragmentActivity = activity as? FragmentActivity
+        if (fragmentActivity == null) {
+            onError("Biometric authentication unavailable on this screen.")
+            return
+        }
         try {
-            val prompt = BiometricPrompt.Builder(activity)
-                .setTitle("Unlock Private Vault")
-                .setSubtitle("Verify identity to access hidden videos")
-                .setDescription("Use fingerprint or facial recognition")
-                .setNegativeButton("Use PIN", activity.mainExecutor) { _, _ ->
-                    onError("Cancelled by user")
-                }
-                .build()
-
-            prompt.authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+            val executor = ContextCompat.getMainExecutor(fragmentActivity)
+            val callback = object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
                     onSuccess()
                 }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    onError(errString?.toString() ?: "Authentication failed")
+                    val isCancelled = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED
+                    if (!isCancelled) {
+                        onError(errString.toString().ifBlank { "Authentication failed" })
+                    }
                 }
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
                     onError("Recognition failed. Please try again.")
                 }
-            })
+            }
+
+            val prompt = BiometricPrompt(fragmentActivity, executor, callback)
+            val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock Private Vault")
+                .setSubtitle("Verify identity to access hidden videos")
+                .setDescription("Use fingerprint or face recognition")
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                )
+                .setNegativeButtonText("Use PIN")
+                .build()
+
+            prompt.authenticate(promptInfo)
         } catch (e: Exception) {
-            onError("Biometric authentication unavailable: ${e.localizedMessage}")
+            onError("Biometric authentication unavailable: ${e.localizedMessage ?: "Unsupported"}")
         }
     }
 

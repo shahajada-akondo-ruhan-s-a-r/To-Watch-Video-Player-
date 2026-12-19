@@ -75,6 +75,10 @@ data class PlayerUiState(
     val isLocked: Boolean = false,
     val isAudioOnly: Boolean = false,
     val sleepTimerMinutesRemaining: Int = 0,
+    val sleepTimerSecondsRemaining: Int = 0,
+    val sleepTimerModeEndOfVideo: Boolean = false,
+    val abLoopStartMs: Long? = null,
+    val abLoopEndMs: Long? = null,
     val availableAudioTracks: List<AudioTrackInfo> = emptyList(),
     val availableSubtitleTracks: List<SubtitleTrackInfo> = emptyList(),
     val isSubtitlesEnabled: Boolean = true,
@@ -171,6 +175,49 @@ class ToWatchPlayerManager private constructor(context: Context) {
         ): Boolean {
             return !isAudioOnly && !isInPipMode
         }
+
+        /**
+         * Formats remaining sleep timer seconds as `mm:ss` (or `h:mm:ss` if >= 1 hour).
+         */
+        fun formatSleepTimerCountdown(secondsRemaining: Int): String {
+            val safe = secondsRemaining.coerceAtLeast(0)
+            val hrs = safe / 3600
+            val mins = (safe % 3600) / 60
+            val secs = safe % 60
+            return if (hrs > 0) {
+                String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+            } else {
+                String.format(Locale.US, "%02d:%02d", mins, secs)
+            }
+        }
+
+        /**
+         * Computes the next A-B loop state pair (startMs, endMs) when cycling:
+         * none -> set A at currentPos -> set B at currentPos (if >= A + 500ms) -> clear.
+         */
+        fun computeNextAbLoopStep(
+            currentStartMs: Long?,
+            currentEndMs: Long?,
+            currentPositionMs: Long,
+            durationMs: Long
+        ): Pair<Long?, Long?> {
+            val safePos = currentPositionMs.coerceAtLeast(0L)
+            val clampedPos = if (durationMs > 0L) safePos.coerceAtMost(durationMs) else safePos
+            return when {
+                currentStartMs == null -> clampedPos to null
+                currentEndMs == null -> {
+                    val minEnd = currentStartMs + 500L
+                    val effectiveEnd = clampedPos.coerceAtLeast(minEnd)
+                        .let { if (durationMs > 0L) it.coerceAtMost(durationMs) else it }
+                    if (effectiveEnd <= currentStartMs) {
+                        null to null
+                    } else {
+                        currentStartMs to effectiveEnd
+                    }
+                }
+                else -> null to null
+            }
+        }
     }
 
     private val scope = CoroutineScope(
@@ -261,6 +308,15 @@ class ToWatchPlayerManager private constructor(context: Context) {
                     dispatchPositionSave(vid, duration, duration, true)
                 }
                 val state = _uiState.value
+                if (state.sleepTimerModeEndOfVideo) {
+                    exoPlayer.pause()
+                    _uiState.value = state.copy(
+                        sleepTimerModeEndOfVideo = false,
+                        sleepTimerMinutesRemaining = 0,
+                        sleepTimerSecondsRemaining = 0
+                    )
+                    return
+                }
                 val nextVideo = peekNextInQueue()
                 if (state.autoPlayNextEnabled && nextVideo != null) {
                     if (state.isAudioOnly) {
@@ -435,6 +491,10 @@ class ToWatchPlayerManager private constructor(context: Context) {
             bufferedPositionMs = 0L,
             isAudioOnly = false,
             sleepTimerMinutesRemaining = 0,
+            sleepTimerSecondsRemaining = 0,
+            sleepTimerModeEndOfVideo = false,
+            abLoopStartMs = null,
+            abLoopEndMs = null,
             hasNext = false,
             hasPrevious = false,
             queueItems = emptyList(),
@@ -774,6 +834,8 @@ class ToWatchPlayerManager private constructor(context: Context) {
             externalSubtitleName = if (isDifferentVideo) null else _uiState.value.externalSubtitleName,
             lastSelectedSubtitleTrackId = if (isDifferentVideo) null else _uiState.value.lastSelectedSubtitleTrackId,
             subtitleDelayMs = if (isDifferentVideo) 0L else _uiState.value.subtitleDelayMs,
+            abLoopStartMs = if (isDifferentVideo) null else _uiState.value.abLoopStartMs,
+            abLoopEndMs = if (isDifferentVideo) null else _uiState.value.abLoopEndMs,
             isUpNextCountdownActive = false,
             upNextSecondsRemaining = 0,
             upNextVideo = null
@@ -1134,21 +1196,74 @@ class ToWatchPlayerManager private constructor(context: Context) {
     fun setSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
         if (minutes <= 0) {
-            _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = 0)
+            _uiState.value = _uiState.value.copy(
+                sleepTimerMinutesRemaining = 0,
+                sleepTimerSecondsRemaining = 0,
+                sleepTimerModeEndOfVideo = false
+            )
             return
         }
 
-        _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = minutes)
+        val totalSeconds = minutes * 60
+        _uiState.value = _uiState.value.copy(
+            sleepTimerMinutesRemaining = minutes,
+            sleepTimerSecondsRemaining = totalSeconds,
+            sleepTimerModeEndOfVideo = false
+        )
         sleepTimerJob = scope.launch {
-            var remaining = minutes
-            while (remaining > 0) {
-                delay(60_000L)
-                remaining--
-                _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = remaining)
+            var remainingSec = totalSeconds
+            while (remainingSec > 0) {
+                delay(1_000L)
+                remainingSec--
+                val remainingMins = (remainingSec + 59) / 60
+                _uiState.value = _uiState.value.copy(
+                    sleepTimerSecondsRemaining = remainingSec,
+                    sleepTimerMinutesRemaining = remainingMins
+                )
             }
             exoPlayer.pause()
-            _uiState.value = _uiState.value.copy(sleepTimerMinutesRemaining = 0)
+            _uiState.value = _uiState.value.copy(
+                sleepTimerMinutesRemaining = 0,
+                sleepTimerSecondsRemaining = 0,
+                sleepTimerModeEndOfVideo = false
+            )
         }
+    }
+
+    fun setSleepTimerEndOfVideo() {
+        sleepTimerJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            sleepTimerModeEndOfVideo = true,
+            sleepTimerMinutesRemaining = 0,
+            sleepTimerSecondsRemaining = 0
+        )
+    }
+
+    fun extendSleepTimer(extraMinutes: Int) {
+        if (extraMinutes <= 0) return
+        val currentSec = _uiState.value.sleepTimerSecondsRemaining
+        val nextMinutes = ((currentSec / 60) + extraMinutes).coerceAtLeast(extraMinutes)
+        setSleepTimer(nextMinutes)
+    }
+
+    fun stepAbLoop(): String {
+        val state = _uiState.value
+        val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val duration = exoPlayer.duration.takeIf { it > 0L } ?: state.currentVideo?.duration ?: 0L
+        val (nextA, nextB) = computeNextAbLoopStep(state.abLoopStartMs, state.abLoopEndMs, currentPos, duration)
+        _uiState.value = state.copy(abLoopStartMs = nextA, abLoopEndMs = nextB)
+        return when {
+            nextA != null && nextB == null -> "A-B Loop: A set (${MediaRepository.formatDuration(nextA)})"
+            nextA != null && nextB != null -> {
+                exoPlayer.seekTo(nextA)
+                "A-B Loop: ${MediaRepository.formatDuration(nextA)} – ${MediaRepository.formatDuration(nextB)}"
+            }
+            else -> "A-B Loop: Off"
+        }
+    }
+
+    fun clearAbLoop() {
+        _uiState.value = _uiState.value.copy(abLoopStartMs = null, abLoopEndMs = null)
     }
 
     /**
@@ -1334,6 +1449,11 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it > 0L } ?: _uiState.value.currentVideo?.duration ?: 0L
                 val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                val loopA = _uiState.value.abLoopStartMs
+                val loopB = _uiState.value.abLoopEndMs
+                if (loopA != null && loopB != null && loopB > loopA && pos >= loopB) {
+                    exoPlayer.seekTo(loopA)
+                }
                 _progressState.value = PlaybackProgressState(
                     positionMs = pos,
                     durationMs = dur,
@@ -1349,7 +1469,8 @@ class ToWatchPlayerManager private constructor(context: Context) {
                         isPlaying = exoPlayer.isPlaying
                     )
                 }
-                delay(250L)
+                val hasActiveLoop = loopA != null && loopB != null && loopB > loopA
+                delay(if (hasActiveLoop) 100L else 250L)
             }
         }
     }

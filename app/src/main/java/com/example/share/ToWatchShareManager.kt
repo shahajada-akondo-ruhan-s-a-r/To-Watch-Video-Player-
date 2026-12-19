@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,9 +94,16 @@ class ToWatchShareManager(
         private const val PROGRESS_EMIT_INTERVAL_MS = 280L
         private const val MAX_HEADER_BYTES = 5 * 1024 * 1024
         private const val PROTOCOL_REQ_V2 = "REQ_V2"
+        private const val PROTOCOL_REQ_V3 = "REQ_V3"
+        private const val PROTOCOL_RESUME_V3 = "RESUME_V3"
         private const val PROTOCOL_ACCEPTED = "ACCEPTED"
         private const val PROTOCOL_DECLINED = "DECLINED"
         private const val PROTOCOL_READY = "READY"
+        private const val PROTOCOL_RESUME_OK = "RESUME_OK"
+        private const val PROTOCOL_RESUME_EXPIRED = "RESUME_EXPIRED"
+        private const val STREAM_SOCKET_TIMEOUT_MS = 20_000
+        private const val RESUME_WINDOW_MS = 35_000
+        private const val MAX_RECONNECT_ATTEMPTS = SHARE_MAX_RECONNECT_ATTEMPTS
 
         private val unsafeFilenameCharsRegex = Regex("""[:*?"<>|\\/\u0000-\u001F]""")
 
@@ -251,6 +259,13 @@ class ToWatchShareManager(
             totalBytes = totalBytes
         )
 
+        val sessionId = UUID.randomUUID().toString()
+        val sessionStateHolder = SenderResumeSessionState(
+            sessionId = sessionId,
+            videos = selectedVideos,
+            startTimeMs = System.currentTimeMillis()
+        )
+
         transferJob = coroutineScope.launch {
             try {
                 serverSocket = ServerSocket().apply {
@@ -259,17 +274,26 @@ class ToWatchShareManager(
                 }
 
                 while (isActive) {
+                    val srv = serverSocket ?: break
                     val socket = try {
-                        serverSocket?.accept() ?: break
+                        srv.accept()
+                    } catch (_: java.net.SocketTimeoutException) {
+                        if (sessionStateHolder.transferStarted && isActive && _sessionState.value !is TransferSessionState.Idle) {
+                            _sessionState.value = TransferSessionState.Error("Receiver did not reconnect in time.")
+                        }
+                        break
                     } catch (_: Exception) {
                         break
                     }
 
                     activeTransferSocket = socket
-                    val handledTransfer = handleSenderConnection(socket, selectedVideos)
+                    val handledTransfer = handleSenderConnection(socket, sessionStateHolder)
                     activeTransferSocket = null
                     if (handledTransfer) {
                         break
+                    }
+                    if (sessionStateHolder.transferStarted && isActive) {
+                        runCatching { srv.soTimeout = RESUME_WINDOW_MS }
                     }
                 }
             } catch (e: Exception) {
@@ -285,14 +309,20 @@ class ToWatchShareManager(
         }
     }
 
-    private suspend fun handleSenderConnection(
-        socket: Socket,
-        videos: List<VideoEntity>
-    ): Boolean = withContext(Dispatchers.IO) {
-        val startTime = System.currentTimeMillis()
-        var totalBytesSent = 0L
-        var effectiveTotalBytes = videos.sumOf { it.fileSize }.coerceAtLeast(1L)
-        val queueItems = videos.map { v ->
+    private class SenderResumeSessionState(
+        val sessionId: String,
+        val videos: List<VideoEntity>,
+        val startTimeMs: Long
+    ) {
+        var transferStarted: Boolean = false
+        var supportsResume: Boolean = false
+        var peerName: String = "Nearby Receiver"
+        var peerIp: String = ""
+        var effectiveTotalBytes: Long = videos.sumOf { it.fileSize }.coerceAtLeast(1L)
+        var resumedBytes: Long = 0L
+        var reconnectWaitCount: Int = 0
+        val completedBytesByIndex = LongArray(videos.size)
+        val queueItems: MutableList<ShareQueueItem> = videos.map { v ->
             ShareQueueItem(
                 id = v.id,
                 title = v.title,
@@ -304,6 +334,25 @@ class ToWatchShareManager(
         }.toMutableList()
         val sentVideos = mutableListOf<VideoEntity>()
 
+        fun totalCompletedBytesBefore(index: Int): Long {
+            var sum = 0L
+            for (i in 0 until index.coerceIn(0, completedBytesByIndex.size)) {
+                sum += completedBytesByIndex[i]
+            }
+            return sum
+        }
+    }
+
+    private suspend fun handleSenderConnection(
+        socket: Socket,
+        session: SenderResumeSessionState
+    ): Boolean = withContext(Dispatchers.IO) {
+        val videos = session.videos
+        var startFileIndex = 0
+        var startByteOffset = 0L
+        var isResumeConnection = false
+        var totalBytesSent = 0L
+
         try {
             socket.soTimeout = 50_000
             socket.tcpNoDelay = true
@@ -312,116 +361,191 @@ class ToWatchShareManager(
             val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE))
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
 
-            // 1. Read REQ_V2 connection handshake from Receiver
+            // 1. Read REQ_V3, legacy REQ_V2, or RESUME_V3 handshake from Receiver
             val protocolTag = input.readUTF()
-            if (protocolTag != PROTOCOL_REQ_V2) {
-                return@withContext false
-            }
-            val reqJson = JSONObject(input.readUTF())
-            val requesterName = reqJson.optString("name", "Nearby Receiver").ifBlank { "Nearby Receiver" }
-            val source = reqJson.optString("source", "radar")
             val requesterIp = socket.inetAddress?.hostAddress ?: ""
-
-            val isAccepted = if (source == "qr") {
-                true
-            } else {
-                val decisionDeferred = CompletableDeferred<Boolean>()
-                pendingApprovalDeferred?.cancel()
-                pendingApprovalDeferred = decisionDeferred
-                _incomingRequest.value = IncomingTransferRequest(
-                    requestId = UUID.randomUUID().toString(),
-                    requesterName = requesterName,
-                    requesterIp = requesterIp,
-                    fileCount = videos.size,
-                    totalBytes = videos.sumOf { it.fileSize }
-                )
-                withTimeoutOrNull(45_000L) { decisionDeferred.await() } ?: false
-            }
-
-            _incomingRequest.value = null
-            pendingApprovalDeferred = null
-
-            if (!isAccepted) {
-                runCatching {
-                    out.writeUTF(PROTOCOL_DECLINED)
-                    out.flush()
-                }
-                return@withContext false
-            }
-
-            out.writeUTF(PROTOCOL_ACCEPTED)
-            out.flush()
-
-            // Stop discovery once transfer is accepted so Wi-Fi radio bandwidth goes 100% to streaming
-            discoveryEngine.stopDiscovery(keepP2pGroup = true)
-            acquireWifiLock()
-
-            // 2. Send Handshake Header JSON
-            val headerArray = JSONArray()
-            videos.forEach { v ->
-                val obj = JSONObject().apply {
-                    put("id", v.id)
-                    put("title", v.title)
-                    put("filename", v.filename)
-                    put("fileSize", v.fileSize)
-                    put("format", v.format)
-                    put("mimeType", v.mimeType)
-                    put("duration", v.duration)
-                }
-                headerArray.put(obj)
-            }
-
-            val headerBytes = headerArray.toString().toByteArray(Charsets.UTF_8)
-            out.writeInt(headerBytes.size)
-            out.write(headerBytes)
-            out.flush()
-
-            // Wait for receiver acknowledgment
-            val ack = input.readUTF()
-            if (ack != PROTOCOL_READY) {
-                _sessionState.value = TransferSessionState.Error("Receiver declined transfer: $ack")
-                return@withContext true
-            }
-
-            // 3. Emit initial Transferring state immediately
-            emitTransferProgress(
-                isSender = true,
-                currentFileName = videos.first().title,
-                fileIndex = 1,
-                totalFiles = videos.size,
-                bytesTransferred = 0L,
-                totalBytes = effectiveTotalBytes,
-                speedMBps = 0f,
-                currentFileBytes = 0L,
-                currentFileTotal = videos.first().fileSize,
-                queueItems = queueItems.also {
-                    if (it.isNotEmpty()) it[0] = it[0].copy(status = ShareQueueFileStatus.ACTIVE)
-                }
-            )
-
-            // 4. Stream Each Video
             val buffer = ByteArray(BUFFER_SIZE)
+            var preOpenedResumeStream: InputStream? = null
+
+            when (protocolTag) {
+                PROTOCOL_RESUME_V3 -> {
+                    val resumeJson = JSONObject(input.readUTF())
+                    val reqSessionId = resumeJson.optString("sessionId")
+                    val reqFileIndex = resumeJson.optInt("fileIndex", -1)
+                    val reqByteOffset = resumeJson.optLong("byteOffset", -1L)
+
+                    if (!session.transferStarted ||
+                        reqSessionId != session.sessionId ||
+                        reqFileIndex !in videos.indices ||
+                        reqByteOffset < 0L
+                    ) {
+                        runCatching {
+                            out.writeUTF(PROTOCOL_RESUME_EXPIRED)
+                            out.flush()
+                        }
+                        return@withContext false
+                    }
+
+                    val targetVideo = videos[reqFileIndex]
+                    if (reqByteOffset > 0L) {
+                        val candidateStream = openVideoInputStream(targetVideo)
+                        val skipped = if (candidateStream != null) {
+                            skipFullyInputStream(candidateStream, reqByteOffset, buffer)
+                        } else {
+                            -1L
+                        }
+                        if (candidateStream == null || skipped < reqByteOffset) {
+                            runCatching { candidateStream?.close() }
+                            runCatching {
+                                out.writeUTF(PROTOCOL_RESUME_EXPIRED)
+                                out.flush()
+                            }
+                            return@withContext false
+                        }
+                        preOpenedResumeStream = candidateStream
+                    }
+
+                    isResumeConnection = true
+                    startFileIndex = reqFileIndex
+                    startByteOffset = reqByteOffset
+                    totalBytesSent = session.totalCompletedBytesBefore(reqFileIndex) + reqByteOffset
+                    session.resumedBytes = totalBytesSent
+                    session.peerIp = requesterIp.ifBlank { session.peerIp }
+                    session.reconnectWaitCount = 0
+
+                    out.writeUTF(PROTOCOL_RESUME_OK)
+                    out.flush()
+                    acquireWifiLock()
+                }
+
+                PROTOCOL_REQ_V2, PROTOCOL_REQ_V3 -> {
+                    if (session.transferStarted) {
+                        runCatching {
+                            out.writeUTF(PROTOCOL_DECLINED)
+                            out.flush()
+                        }
+                        return@withContext false
+                    }
+                    val reqJson = JSONObject(input.readUTF())
+                    val requesterName = reqJson.optString("name", "Nearby Receiver").ifBlank { "Nearby Receiver" }
+                    val source = reqJson.optString("source", "radar")
+                    session.peerName = requesterName
+                    session.peerIp = requesterIp
+                    session.supportsResume = (protocolTag == PROTOCOL_REQ_V3)
+
+                    val isAccepted = if (source == "qr") {
+                        true
+                    } else {
+                        val decisionDeferred = CompletableDeferred<Boolean>()
+                        pendingApprovalDeferred?.cancel()
+                        pendingApprovalDeferred = decisionDeferred
+                        _incomingRequest.value = IncomingTransferRequest(
+                            requestId = UUID.randomUUID().toString(),
+                            requesterName = requesterName,
+                            requesterIp = requesterIp,
+                            fileCount = videos.size,
+                            totalBytes = videos.sumOf { it.fileSize }
+                        )
+                        withTimeoutOrNull(45_000L) { decisionDeferred.await() } ?: false
+                    }
+
+                    _incomingRequest.value = null
+                    pendingApprovalDeferred = null
+
+                    if (!isAccepted) {
+                        runCatching {
+                            out.writeUTF(PROTOCOL_DECLINED)
+                            out.flush()
+                        }
+                        return@withContext false
+                    }
+
+                    out.writeUTF(PROTOCOL_ACCEPTED)
+                    if (session.supportsResume) {
+                        out.writeUTF(session.sessionId)
+                    }
+                    out.flush()
+
+                    // Stop discovery once transfer is accepted so Wi-Fi radio bandwidth goes 100% to streaming
+                    discoveryEngine.stopDiscovery(keepP2pGroup = true)
+                    acquireWifiLock()
+
+                    // 2. Send Handshake Header JSON
+                    val headerArray = JSONArray()
+                    videos.forEach { v ->
+                        val obj = JSONObject().apply {
+                            put("id", v.id)
+                            put("title", v.title)
+                            put("filename", v.filename)
+                            put("fileSize", v.fileSize)
+                            put("format", v.format)
+                            put("mimeType", v.mimeType)
+                            put("duration", v.duration)
+                        }
+                        headerArray.put(obj)
+                    }
+
+                    val headerBytes = headerArray.toString().toByteArray(Charsets.UTF_8)
+                    out.writeInt(headerBytes.size)
+                    out.write(headerBytes)
+                    out.flush()
+
+                    // Wait for receiver acknowledgment
+                    val ack = input.readUTF()
+                    if (ack != PROTOCOL_READY) {
+                        _sessionState.value = TransferSessionState.Error("Receiver declined transfer: $ack")
+                        return@withContext true
+                    }
+
+                    session.transferStarted = true
+                    session.resumedBytes = 0L
+                    session.sentVideos.clear()
+                    if (session.queueItems.isNotEmpty()) {
+                        session.queueItems[0] = session.queueItems[0].copy(status = ShareQueueFileStatus.ACTIVE)
+                    }
+                    emitTransferProgress(
+                        isSender = true,
+                        currentFileName = videos.first().title,
+                        fileIndex = 1,
+                        totalFiles = videos.size,
+                        bytesTransferred = 0L,
+                        totalBytes = session.effectiveTotalBytes,
+                        speedMBps = 0f,
+                        currentFileBytes = 0L,
+                        currentFileTotal = videos.first().fileSize,
+                        queueItems = session.queueItems,
+                        resumedBytes = 0L
+                    )
+                }
+
+                else -> return@withContext false
+            }
+
+            // Use tighter timeout once actively streaming so dropped Wi-Fi triggers resume quickly
+            socket.soTimeout = STREAM_SOCKET_TIMEOUT_MS
+
+            // 4. Stream Each Video from startFileIndex (and startByteOffset for resumed file)
             var lastSpeedCalcTime = System.currentTimeMillis()
             var bytesSinceLastCalc = 0L
             var smoothedSpeedMBps = 0f
 
-            videos.forEachIndexed { index, video ->
-                val inputStream: InputStream? = try {
-                    if (video.uri.startsWith("content://")) {
-                        context.contentResolver.openInputStream(Uri.parse(video.uri))
-                    } else {
-                        val file = File(video.folderPath, video.filename)
-                        if (file.exists()) FileInputStream(file) else null
-                    }
-                } catch (_: Exception) {
-                    null
+            for (index in startFileIndex until videos.size) {
+                val video = videos[index]
+                val fileStartOffset = if (isResumeConnection && index == startFileIndex) startByteOffset else 0L
+                val inputStream: InputStream? = if (isResumeConnection && index == startFileIndex && preOpenedResumeStream != null) {
+                    val s = preOpenedResumeStream
+                    preOpenedResumeStream = null
+                    s
+                } else {
+                    openVideoInputStream(video)
                 }
 
                 if (inputStream == null) {
                     out.writeLong(0L)
                     out.flush()
-                    effectiveTotalBytes = (effectiveTotalBytes - video.fileSize).coerceAtLeast(1L)
-                    queueItems[index] = queueItems[index].copy(
+                    session.effectiveTotalBytes = (session.effectiveTotalBytes - video.fileSize).coerceAtLeast(1L)
+                    session.completedBytesByIndex[index] = 0L
+                    session.queueItems[index] = session.queueItems[index].copy(
                         status = ShareQueueFileStatus.SKIPPED,
                         fileProgress = 0f
                     )
@@ -431,21 +555,23 @@ class ToWatchShareManager(
                         fileIndex = index + 1,
                         totalFiles = videos.size,
                         bytesTransferred = totalBytesSent,
-                        totalBytes = effectiveTotalBytes,
+                        totalBytes = session.effectiveTotalBytes,
                         speedMBps = smoothedSpeedMBps,
                         currentFileBytes = 0L,
                         currentFileTotal = video.fileSize,
-                        queueItems = queueItems
+                        queueItems = session.queueItems,
+                        resumedBytes = session.resumedBytes
                     )
-                    return@forEachIndexed
+                    continue
                 }
 
-                queueItems[index] = queueItems[index].copy(
-                    status = ShareQueueFileStatus.ACTIVE,
-                    fileProgress = 0f
-                )
                 val fileTotal = video.fileSize.coerceAtLeast(1L)
-                var currentFileSent = 0L
+                var currentFileSent = fileStartOffset
+                val initialFileProg = (currentFileSent.toFloat() / fileTotal.toFloat()).coerceIn(0f, 1f)
+                session.queueItems[index] = session.queueItems[index].copy(
+                    status = ShareQueueFileStatus.ACTIVE,
+                    fileProgress = initialFileProg
+                )
 
                 emitTransferProgress(
                     isSender = true,
@@ -453,11 +579,12 @@ class ToWatchShareManager(
                     fileIndex = index + 1,
                     totalFiles = videos.size,
                     bytesTransferred = totalBytesSent,
-                    totalBytes = effectiveTotalBytes,
+                    totalBytes = session.effectiveTotalBytes,
                     speedMBps = smoothedSpeedMBps,
-                    currentFileBytes = 0L,
+                    currentFileBytes = currentFileSent,
                     currentFileTotal = fileTotal,
-                    queueItems = queueItems
+                    queueItems = session.queueItems,
+                    resumedBytes = session.resumedBytes
                 )
 
                 out.writeLong(video.fileSize)
@@ -484,7 +611,7 @@ class ToWatchShareManager(
                             bytesSinceLastCalc = 0L
 
                             val fileProg = (currentFileSent.toFloat() / fileTotal.toFloat()).coerceIn(0f, 1f)
-                            queueItems[index] = queueItems[index].copy(
+                            session.queueItems[index] = session.queueItems[index].copy(
                                 status = ShareQueueFileStatus.ACTIVE,
                                 fileProgress = fileProg
                             )
@@ -494,11 +621,12 @@ class ToWatchShareManager(
                                 fileIndex = index + 1,
                                 totalFiles = videos.size,
                                 bytesTransferred = totalBytesSent,
-                                totalBytes = effectiveTotalBytes,
+                                totalBytes = session.effectiveTotalBytes,
                                 speedMBps = smoothedSpeedMBps,
                                 currentFileBytes = currentFileSent,
                                 currentFileTotal = fileTotal,
-                                queueItems = queueItems
+                                queueItems = session.queueItems,
+                                resumedBytes = session.resumedBytes
                             )
                         }
                     }
@@ -509,8 +637,11 @@ class ToWatchShareManager(
                     throw CancellationException("Sender stopped transfer")
                 }
 
-                sentVideos.add(video)
-                queueItems[index] = queueItems[index].copy(
+                session.completedBytesByIndex[index] = currentFileSent
+                if (session.sentVideos.none { it.id == video.id }) {
+                    session.sentVideos.add(video)
+                }
+                session.queueItems[index] = session.queueItems[index].copy(
                     status = ShareQueueFileStatus.COMPLETED,
                     fileProgress = 1f
                 )
@@ -520,18 +651,19 @@ class ToWatchShareManager(
                     fileIndex = index + 1,
                     totalFiles = videos.size,
                     bytesTransferred = totalBytesSent,
-                    totalBytes = effectiveTotalBytes,
+                    totalBytes = session.effectiveTotalBytes,
                     speedMBps = smoothedSpeedMBps,
                     currentFileBytes = currentFileSent,
                     currentFileTotal = fileTotal,
-                    queueItems = queueItems
+                    queueItems = session.queueItems,
+                    resumedBytes = session.resumedBytes
                 )
             }
 
-            val durationSeconds = ((System.currentTimeMillis() - startTime) / 1000L).coerceAtLeast(1L)
+            val durationSeconds = ((System.currentTimeMillis() - session.startTimeMs) / 1000L).coerceAtLeast(1L)
             _sessionState.value = TransferSessionState.Completed(
                 isSender = true,
-                transferredVideos = sentVideos.ifEmpty { videos },
+                transferredVideos = session.sentVideos.ifEmpty { videos },
                 totalBytes = totalBytesSent,
                 durationSeconds = durationSeconds
             )
@@ -539,6 +671,25 @@ class ToWatchShareManager(
         } catch (_: CancellationException) {
             _incomingRequest.value = null
             pendingApprovalDeferred = null
+            true
+        } catch (e: IOException) {
+            _incomingRequest.value = null
+            pendingApprovalDeferred = null
+            if (session.transferStarted && session.supportsResume && isActive && _sessionState.value !is TransferSessionState.Idle) {
+                session.reconnectWaitCount++
+                _sessionState.value = TransferSessionState.Reconnecting(
+                    peerName = session.peerName,
+                    ip = session.peerIp,
+                    attempt = session.reconnectWaitCount,
+                    maxAttempts = MAX_RECONNECT_ATTEMPTS,
+                    bytesPreserved = totalBytesSent,
+                    reason = "Wi-Fi dropped briefly. Keeping session open to resume automatically."
+                )
+                return@withContext false
+            }
+            if (isActive && _sessionState.value !is TransferSessionState.Idle) {
+                _sessionState.value = TransferSessionState.Error("Transfer interrupted: ${e.message ?: "Connection lost"}")
+            }
             true
         } catch (e: Exception) {
             _incomingRequest.value = null
@@ -548,9 +699,22 @@ class ToWatchShareManager(
             }
             true
         } finally {
-            releaseWifiLock()
+            if (!session.transferStarted || !session.supportsResume || _sessionState.value !is TransferSessionState.Reconnecting) {
+                releaseWifiLock()
+            }
             runCatching { socket.close() }
         }
+    }
+
+    private fun openVideoInputStream(video: VideoEntity): InputStream? = try {
+        if (video.uri.startsWith("content://")) {
+            context.contentResolver.openInputStream(Uri.parse(video.uri))
+        } else {
+            val file = File(video.folderPath, video.filename)
+            if (file.exists()) FileInputStream(file) else null
+        }
+    } catch (_: Exception) {
+        null
     }
 
     /**
@@ -577,7 +741,11 @@ class ToWatchShareManager(
             var socket: Socket? = null
             val receivedVideosList = mutableListOf<VideoEntity>()
             val startTime = System.currentTimeMillis()
+            var completedFilesBytes = 0L
             var grandTotalReceived = 0L
+            var resumedBytesTotal = 0L
+            var activePartFile: File? = null
+            var shouldDeleteActivePart = false
 
             try {
                 val resolvedIp = if (peer.ipAddress.isNotBlank()) {
@@ -600,11 +768,11 @@ class ToWatchShareManager(
                 clientSocket = socket
                 activeTransferSocket = socket
 
-                val input = DataInputStream(BufferedInputStream(socket.getInputStream(), BUFFER_SIZE))
-                val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                var input = DataInputStream(BufferedInputStream(socket.getInputStream(), BUFFER_SIZE))
+                var out = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
 
-                // 1. Send REQ_V2 handshake request
-                out.writeUTF(PROTOCOL_REQ_V2)
+                // 1. Send REQ_V3 handshake request (supports resume session ID)
+                out.writeUTF(PROTOCOL_REQ_V3)
                 val reqObj = JSONObject().apply {
                     put("name", deviceName)
                     put("id", discoveryEngine.localDeviceId)
@@ -624,6 +792,8 @@ class ToWatchShareManager(
                     startScanning()
                     return@launch
                 }
+
+                val sessionId = input.readUTF()
 
                 // 2. Read Handshake Header JSON safely
                 val headerLength = input.readInt()
@@ -658,6 +828,7 @@ class ToWatchShareManager(
 
                 out.writeUTF(PROTOCOL_READY)
                 out.flush()
+                socket.soTimeout = STREAM_SOCKET_TIMEOUT_MS
 
                 // 3. Prepare Destination Folder
                 val moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
@@ -670,6 +841,10 @@ class ToWatchShareManager(
                     (context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir).apply {
                         if (!exists()) mkdirs()
                     }
+                }
+
+                val targetFiles = fileMetas.map { meta ->
+                    resolveSafeUniqueTargetFile(destDir, meta.filename, meta.format)
                 }
 
                 val queueItems = fileMetas.map { m ->
@@ -694,153 +869,272 @@ class ToWatchShareManager(
                     speedMBps = 0f,
                     currentFileBytes = 0L,
                     currentFileTotal = fileMetas.first().fileSize,
-                    queueItems = queueItems
+                    queueItems = queueItems,
+                    resumedBytes = 0L
                 )
 
-                // 4. Receive Stream for Each File
+                // 4. Receive Stream for Each File with .part staging & auto-reconnect resume
                 val buffer = ByteArray(BUFFER_SIZE)
                 var lastSpeedCalcTime = System.currentTimeMillis()
                 var bytesSinceLastCalc = 0L
                 var smoothedSpeedMBps = 0f
+                var reconnectAttemptsUsed = 0
+                var fileIndex = 0
 
-                fileMetas.forEachIndexed { index, meta ->
-                    val fileLength = input.readLong()
-                    if (fileLength <= 0L) {
-                        expectedGrandTotalBytes = (expectedGrandTotalBytes - meta.fileSize).coerceAtLeast(1L)
-                        queueItems[index] = queueItems[index].copy(
-                            status = ShareQueueFileStatus.SKIPPED,
-                            fileProgress = 0f
-                        )
-                        emitTransferProgress(
-                            isSender = false,
-                            currentFileName = meta.title,
-                            fileIndex = index + 1,
-                            totalFiles = fileMetas.size,
-                            bytesTransferred = grandTotalReceived,
-                            totalBytes = expectedGrandTotalBytes,
-                            speedMBps = smoothedSpeedMBps,
-                            currentFileBytes = 0L,
-                            currentFileTotal = meta.fileSize,
-                            queueItems = queueItems
-                        )
-                        return@forEachIndexed
-                    }
+                while (fileIndex < fileMetas.size && isActive) {
+                    val meta = fileMetas[fileIndex]
+                    val targetFile = targetFiles[fileIndex]
+                    val partFile = resolvePartialTransferFile(targetFile)
+                    activePartFile = partFile
 
-                    queueItems[index] = queueItems[index].copy(
-                        status = ShareQueueFileStatus.ACTIVE,
-                        fileProgress = 0f
-                    )
-                    emitTransferProgress(
-                        isSender = false,
-                        currentFileName = meta.title,
-                        fileIndex = index + 1,
-                        totalFiles = fileMetas.size,
-                        bytesTransferred = grandTotalReceived,
-                        totalBytes = expectedGrandTotalBytes,
-                        speedMBps = smoothedSpeedMBps,
-                        currentFileBytes = 0L,
-                        currentFileTotal = fileLength,
-                        queueItems = queueItems
-                    )
+                    var currentFileReceived = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
+                    var fileCompleted = false
 
-                    val targetFile = resolveSafeUniqueTargetFile(destDir, meta.filename, meta.format)
-                    var currentFileReceived = 0L
-                    var transferCompleted = false
-                    try {
-                        FileOutputStream(targetFile).use { fileOut ->
-                            var remaining = fileLength
-                            while (remaining > 0 && isActive) {
-                                val toRead = remaining.coerceAtMost(BUFFER_SIZE.toLong()).toInt()
-                                val read = input.read(buffer, 0, toRead)
-                                if (read == -1) break
-                                fileOut.write(buffer, 0, read)
-                                remaining -= read
-                                currentFileReceived += read
-                                grandTotalReceived += read
-                                bytesSinceLastCalc += read
+                    while (!fileCompleted && isActive) {
+                        try {
+                            val fileLength = input.readLong()
+                            if (fileLength <= 0L) {
+                                expectedGrandTotalBytes = (expectedGrandTotalBytes - meta.fileSize).coerceAtLeast(1L)
+                                if (partFile.exists()) runCatching { partFile.delete() }
+                                activePartFile = null
+                                queueItems[fileIndex] = queueItems[fileIndex].copy(
+                                    status = ShareQueueFileStatus.SKIPPED,
+                                    fileProgress = 0f
+                                )
+                                emitTransferProgress(
+                                    isSender = false,
+                                    currentFileName = meta.title,
+                                    fileIndex = fileIndex + 1,
+                                    totalFiles = fileMetas.size,
+                                    bytesTransferred = completedFilesBytes,
+                                    totalBytes = expectedGrandTotalBytes,
+                                    speedMBps = smoothedSpeedMBps,
+                                    currentFileBytes = 0L,
+                                    currentFileTotal = meta.fileSize,
+                                    queueItems = queueItems,
+                                    resumedBytes = resumedBytesTotal
+                                )
+                                fileCompleted = true
+                                continue
+                            }
 
-                                val now = System.currentTimeMillis()
-                                val elapsed = now - lastSpeedCalcTime
-                                if (elapsed >= PROGRESS_EMIT_INTERVAL_MS) {
-                                    val instantSpeed = ((bytesSinceLastCalc / (1024f * 1024f)) / (elapsed / 1000f)).coerceAtLeast(0.1f)
-                                    smoothedSpeedMBps = if (smoothedSpeedMBps <= 0.01f) {
-                                        instantSpeed
-                                    } else {
-                                        smoothedSpeedMBps * 0.65f + instantSpeed * 0.35f
+                            if (currentFileReceived > fileLength) {
+                                currentFileReceived = 0L
+                                if (partFile.exists()) runCatching { partFile.delete() }
+                            }
+                            grandTotalReceived = completedFilesBytes + currentFileReceived
+
+                            val fileProgStart = (currentFileReceived.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
+                            queueItems[fileIndex] = queueItems[fileIndex].copy(
+                                status = ShareQueueFileStatus.ACTIVE,
+                                fileProgress = fileProgStart
+                            )
+                            emitTransferProgress(
+                                isSender = false,
+                                currentFileName = meta.title,
+                                fileIndex = fileIndex + 1,
+                                totalFiles = fileMetas.size,
+                                bytesTransferred = grandTotalReceived,
+                                totalBytes = expectedGrandTotalBytes,
+                                speedMBps = smoothedSpeedMBps,
+                                currentFileBytes = currentFileReceived,
+                                currentFileTotal = fileLength,
+                                queueItems = queueItems,
+                                resumedBytes = resumedBytesTotal
+                            )
+
+                            val appendMode = currentFileReceived > 0L
+                            FileOutputStream(partFile, appendMode).use { fileOut ->
+                                var remaining = (fileLength - currentFileReceived).coerceAtLeast(0L)
+                                while (remaining > 0L && isActive) {
+                                    val toRead = remaining.coerceAtMost(BUFFER_SIZE.toLong()).toInt()
+                                    val read = input.read(buffer, 0, toRead)
+                                    if (read == -1) {
+                                        throw IOException("Connection closed with $remaining bytes left")
                                     }
-                                    lastSpeedCalcTime = now
-                                    bytesSinceLastCalc = 0L
+                                    fileOut.write(buffer, 0, read)
+                                    remaining -= read
+                                    currentFileReceived += read
+                                    grandTotalReceived = completedFilesBytes + currentFileReceived
+                                    bytesSinceLastCalc += read
 
-                                    val fileProg = (currentFileReceived.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
-                                    queueItems[index] = queueItems[index].copy(
-                                        status = ShareQueueFileStatus.ACTIVE,
-                                        fileProgress = fileProg
-                                    )
-                                    emitTransferProgress(
-                                        isSender = false,
-                                        currentFileName = meta.title,
-                                        fileIndex = index + 1,
-                                        totalFiles = fileMetas.size,
-                                        bytesTransferred = grandTotalReceived,
-                                        totalBytes = expectedGrandTotalBytes,
-                                        speedMBps = smoothedSpeedMBps,
-                                        currentFileBytes = currentFileReceived,
-                                        currentFileTotal = fileLength,
-                                        queueItems = queueItems
-                                    )
+                                    val now = System.currentTimeMillis()
+                                    val elapsed = now - lastSpeedCalcTime
+                                    if (elapsed >= PROGRESS_EMIT_INTERVAL_MS) {
+                                        val instantSpeed = ((bytesSinceLastCalc / (1024f * 1024f)) / (elapsed / 1000f)).coerceAtLeast(0.1f)
+                                        smoothedSpeedMBps = if (smoothedSpeedMBps <= 0.01f) {
+                                            instantSpeed
+                                        } else {
+                                            smoothedSpeedMBps * 0.65f + instantSpeed * 0.35f
+                                        }
+                                        lastSpeedCalcTime = now
+                                        bytesSinceLastCalc = 0L
+
+                                        val fileProg = (currentFileReceived.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
+                                        queueItems[fileIndex] = queueItems[fileIndex].copy(
+                                            status = ShareQueueFileStatus.ACTIVE,
+                                            fileProgress = fileProg
+                                        )
+                                        emitTransferProgress(
+                                            isSender = false,
+                                            currentFileName = meta.title,
+                                            fileIndex = fileIndex + 1,
+                                            totalFiles = fileMetas.size,
+                                            bytesTransferred = grandTotalReceived,
+                                            totalBytes = expectedGrandTotalBytes,
+                                            speedMBps = smoothedSpeedMBps,
+                                            currentFileBytes = currentFileReceived,
+                                            currentFileTotal = fileLength,
+                                            queueItems = queueItems,
+                                            resumedBytes = resumedBytesTotal
+                                        )
+                                    }
+                                }
+                                fileOut.flush()
+                                if (remaining != 0L) {
+                                    throw IOException("Incomplete transfer for ${meta.title}: $remaining bytes remaining")
                                 }
                             }
-                            fileOut.flush()
-                            if (remaining != 0L) {
-                                throw IOException("Incomplete transfer for ${meta.title}: $remaining bytes remaining")
+
+                            if (!partFile.renameTo(targetFile)) {
+                                partFile.copyTo(targetFile, overwrite = true)
+                                partFile.delete()
                             }
-                            transferCompleted = true
-                        }
-                    } finally {
-                        if (!transferCompleted && targetFile.exists()) {
-                            targetFile.delete()
+                            activePartFile = null
+                            completedFilesBytes += currentFileReceived
+                            grandTotalReceived = completedFilesBytes
+                            reconnectAttemptsUsed = 0
+
+                            val importedVideo = mediaRepository.importReceivedVideo(
+                                file = targetFile,
+                                title = meta.title,
+                                mimeType = meta.mimeType,
+                                duration = meta.duration
+                            )
+                            receivedVideosList.add(importedVideo)
+                            queueItems[fileIndex] = queueItems[fileIndex].copy(
+                                status = ShareQueueFileStatus.COMPLETED,
+                                fileProgress = 1f
+                            )
+                            emitTransferProgress(
+                                isSender = false,
+                                currentFileName = meta.title,
+                                fileIndex = fileIndex + 1,
+                                totalFiles = fileMetas.size,
+                                bytesTransferred = grandTotalReceived,
+                                totalBytes = expectedGrandTotalBytes,
+                                speedMBps = smoothedSpeedMBps,
+                                currentFileBytes = currentFileReceived,
+                                currentFileTotal = fileLength,
+                                queueItems = queueItems,
+                                resumedBytes = resumedBytesTotal
+                            )
+                            fileCompleted = true
+                        } catch (ioEx: IOException) {
+                            if (!isActive || _sessionState.value is TransferSessionState.Idle) {
+                                shouldDeleteActivePart = true
+                                throw CancellationException("Receiver cancelled")
+                            }
+                            runCatching { socket?.close() }
+                            clientSocket = null
+                            activeTransferSocket = null
+
+                            currentFileReceived = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
+                            grandTotalReceived = completedFilesBytes + currentFileReceived
+
+                            var reconnected = false
+                            while (reconnectAttemptsUsed < MAX_RECONNECT_ATTEMPTS && isActive && !reconnected) {
+                                reconnectAttemptsUsed++
+                                _sessionState.value = TransferSessionState.Reconnecting(
+                                    peerName = peer.deviceName,
+                                    ip = resolvedIp,
+                                    attempt = reconnectAttemptsUsed,
+                                    maxAttempts = MAX_RECONNECT_ATTEMPTS,
+                                    bytesPreserved = grandTotalReceived,
+                                    reason = "Wi-Fi connection dropped. Retrying automatically..."
+                                )
+                                delay(computeReconnectDelayMs(reconnectAttemptsUsed))
+                                if (!isActive || _sessionState.value is TransferSessionState.Idle) {
+                                    shouldDeleteActivePart = true
+                                    throw CancellationException("Receiver cancelled during reconnect")
+                                }
+
+                                val retrySocket = Socket().apply {
+                                    soTimeout = 15_000
+                                    tcpNoDelay = true
+                                    keepAlive = true
+                                    receiveBufferSize = BUFFER_SIZE * 2
+                                }
+                                try {
+                                    retrySocket.connect(InetSocketAddress(resolvedIp, peer.port), 8_000)
+                                    val retryIn = DataInputStream(BufferedInputStream(retrySocket.getInputStream(), BUFFER_SIZE))
+                                    val retryOut = DataOutputStream(BufferedOutputStream(retrySocket.getOutputStream()))
+
+                                    retryOut.writeUTF(PROTOCOL_RESUME_V3)
+                                    val resumeObj = JSONObject().apply {
+                                        put("sessionId", sessionId)
+                                        put("fileIndex", fileIndex)
+                                        put("byteOffset", currentFileReceived)
+                                    }
+                                    retryOut.writeUTF(resumeObj.toString())
+                                    retryOut.flush()
+
+                                    val resumeResp = retryIn.readUTF()
+                                    if (resumeResp == PROTOCOL_RESUME_OK) {
+                                        retrySocket.soTimeout = STREAM_SOCKET_TIMEOUT_MS
+                                        socket = retrySocket
+                                        clientSocket = retrySocket
+                                        activeTransferSocket = retrySocket
+                                        input = retryIn
+                                        out = retryOut
+                                        resumedBytesTotal = grandTotalReceived
+                                        lastSpeedCalcTime = System.currentTimeMillis()
+                                        bytesSinceLastCalc = 0L
+                                        reconnected = true
+                                    } else {
+                                        runCatching { retrySocket.close() }
+                                        if (resumeResp == PROTOCOL_RESUME_EXPIRED) {
+                                            shouldDeleteActivePart = true
+                                            throw IOException("Sender resume session expired. Please retry.")
+                                        }
+                                    }
+                                } catch (connectErr: IOException) {
+                                    runCatching { retrySocket.close() }
+                                    if (connectErr.message?.contains("expired", ignoreCase = true) == true) {
+                                        throw connectErr
+                                    }
+                                }
+                            }
+
+                            if (!reconnected) {
+                                shouldDeleteActivePart = true
+                                throw IOException("Lost Wi-Fi connection after $MAX_RECONNECT_ATTEMPTS retries: ${ioEx.message ?: "Peer unreachable"}")
+                            }
                         }
                     }
-
-                    val importedVideo = mediaRepository.importReceivedVideo(
-                        file = targetFile,
-                        title = meta.title,
-                        mimeType = meta.mimeType,
-                        duration = meta.duration
-                    )
-                    receivedVideosList.add(importedVideo)
-                    queueItems[index] = queueItems[index].copy(
-                        status = ShareQueueFileStatus.COMPLETED,
-                        fileProgress = 1f
-                    )
-                    emitTransferProgress(
-                        isSender = false,
-                        currentFileName = meta.title,
-                        fileIndex = index + 1,
-                        totalFiles = fileMetas.size,
-                        bytesTransferred = grandTotalReceived,
-                        totalBytes = expectedGrandTotalBytes,
-                        speedMBps = smoothedSpeedMBps,
-                        currentFileBytes = currentFileReceived,
-                        currentFileTotal = fileLength,
-                        queueItems = queueItems
-                    )
+                    fileIndex++
                 }
 
-                val durationSeconds = ((System.currentTimeMillis() - startTime) / 1000L).coerceAtLeast(1L)
-                _sessionState.value = TransferSessionState.Completed(
-                    isSender = false,
-                    transferredVideos = receivedVideosList,
-                    totalBytes = grandTotalReceived,
-                    durationSeconds = durationSeconds
-                )
+                if (isActive) {
+                    val durationSeconds = ((System.currentTimeMillis() - startTime) / 1000L).coerceAtLeast(1L)
+                    _sessionState.value = TransferSessionState.Completed(
+                        isSender = false,
+                        transferredVideos = receivedVideosList,
+                        totalBytes = grandTotalReceived,
+                        durationSeconds = durationSeconds
+                    )
+                }
             } catch (_: CancellationException) {
-                // Cancelled cleanly by user
+                shouldDeleteActivePart = true
             } catch (e: Exception) {
+                shouldDeleteActivePart = true
                 if (isActive && _sessionState.value !is TransferSessionState.Idle) {
                     _sessionState.value = TransferSessionState.Error("Connection failed: ${e.message ?: "Peer unreachable"}")
                 }
             } finally {
+                if (shouldDeleteActivePart) {
+                    activePartFile?.takeIf { it.exists() }?.let { runCatching { it.delete() } }
+                }
                 releaseWifiLock()
                 activeTransferSocket = null
                 clientSocket = null
@@ -859,7 +1153,8 @@ class ToWatchShareManager(
         speedMBps: Float,
         currentFileBytes: Long,
         currentFileTotal: Long,
-        queueItems: List<ShareQueueItem>
+        queueItems: List<ShareQueueItem>,
+        resumedBytes: Long = 0L
     ) {
         val safeTotal = totalBytes.coerceAtLeast(1L)
         val overallProgress = (bytesTransferred.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
@@ -879,7 +1174,8 @@ class ToWatchShareManager(
                 currentFileBytesTransferred = currentFileBytes,
                 currentFileTotalBytes = currentFileTotal.coerceAtLeast(1L),
                 etaSeconds = etaSeconds,
-                queueItems = queueItems.toList()
+                queueItems = queueItems.toList(),
+                resumedBytes = resumedBytes
             )
         )
     }

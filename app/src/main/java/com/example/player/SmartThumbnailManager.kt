@@ -224,6 +224,40 @@ class SmartThumbnailManager(private val context: Context) {
     }
 
     /**
+     * Returns the quantized previous, active, and next frame timestamps for a 3-frame filmstrip preview.
+     */
+    fun computeFilmstripBucketsMs(positionMs: Long, durationMs: Long): Triple<Long, Long, Long> {
+        val stepMs = computeBucketIntervalMs(durationMs)
+        val center = quantizeSeekTimestampMs(positionMs, durationMs)
+        val maxBound = if (durationMs > 0L) durationMs else center + stepMs
+        val prev = (center - stepMs).coerceAtLeast(0L)
+        val next = (center + stepMs).coerceAtMost(maxBound)
+        return Triple(prev, center, next)
+    }
+
+    /**
+     * Synchronous RAM lookup for previous, active, and next scrub preview frames.
+     */
+    fun getCachedScrubbingFilmstrip(
+        uriString: String,
+        positionMs: Long,
+        durationMs: Long = 0L,
+        widthPx: Int = 280,
+        heightPx: Int = 158
+    ): Triple<Bitmap?, Bitmap?, Bitmap?> {
+        if (uriString.isBlank()) return Triple(null, null, null)
+        val (prevMs, centerMs, nextMs) = computeFilmstripBucketsMs(positionMs, durationMs)
+        val prev = if (prevMs < centerMs) {
+            memoryCache.get(buildScrubKey(uriString, prevMs, widthPx, heightPx))
+        } else null
+        val center = getCachedScrubbingThumbnail(uriString, centerMs, durationMs, widthPx, heightPx)
+        val next = if (nextMs > centerMs) {
+            memoryCache.get(buildScrubKey(uriString, nextMs, widthPx, heightPx))
+        } else null
+        return Triple(prev, center, next)
+    }
+
+    /**
      * Pre-warms a dedicated MediaMetadataRetriever session for the currently playing video
      * so subsequent seek previews skip container initialization overhead.
      */

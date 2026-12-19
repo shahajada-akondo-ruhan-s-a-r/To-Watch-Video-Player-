@@ -144,6 +144,104 @@ fun ConnectingView(
 }
 
 @Composable
+fun ReconnectingView(
+    state: TransferSessionState.Reconnecting,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val preservedText = remember(state.bytesPreserved) {
+        MediaRepository.formatBytes(state.bytesPreserved)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp)
+            .testTag("share_reconnecting_view"),
+        contentAlignment = Alignment.Center
+    ) {
+        OutlinedCard(
+            shape = ToWatchGlass.CardShape,
+            colors = ToWatchGlass.outlinedCardColors(emphasized = true),
+            border = ToWatchGlass.cardBorder(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 480.dp)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(50.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = if (state.maxAttempts > 0) {
+                            "ATTEMPT ${state.attempt.coerceAtLeast(1)} OF ${state.maxAttempts}"
+                        } else {
+                            "WAITING FOR PEER"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+                Text(
+                    text = "Reconnecting to ${state.peerName}...",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = state.reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                if (state.bytesPreserved > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = "Progress saved: $preservedText (resuming automatically)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .testTag("share_reconnecting_cancel_btn")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Cancel Transfer", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun TransferringView(
     progress: ShareTransferProgress,
     onCancel: () -> Unit,
@@ -188,18 +286,39 @@ fun TransferringView(
                     fontWeight = FontWeight.Bold
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "FILE ${progress.fileIndex} OF ${progress.totalFiles}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "FILE ${progress.fileIndex} OF ${progress.totalFiles}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                    if (progress.resumedBytes > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.testTag("transfer_resumed_pill")
+                        ) {
+                            Text(
+                                text = "Resumed (+${MediaRepository.formatBytes(progress.resumedBytes)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Speed + ETA Telemetry Strip

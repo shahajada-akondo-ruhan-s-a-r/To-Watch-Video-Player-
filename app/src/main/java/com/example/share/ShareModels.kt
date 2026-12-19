@@ -1,7 +1,11 @@
 package com.example.share
 
 import com.example.data.database.entities.VideoEntity
+import java.io.File
+import java.io.InputStream
 import kotlin.math.roundToLong
+
+const val SHARE_MAX_RECONNECT_ATTEMPTS = 4
 
 enum class PeerTransportType(val label: String, val badge: String) {
     LAN_UDP("Wi-Fi / Hotspot", "Wi-Fi"),
@@ -89,7 +93,8 @@ data class ShareTransferProgress(
     val currentFileBytesTransferred: Long = 0L,
     val currentFileTotalBytes: Long = 0L,
     val etaSeconds: Long? = null,
-    val queueItems: List<ShareQueueItem> = emptyList()
+    val queueItems: List<ShareQueueItem> = emptyList(),
+    val resumedBytes: Long = 0L
 )
 
 sealed class ShareRetryAction {
@@ -121,6 +126,35 @@ fun formatShareEtaLabel(etaSeconds: Long?): String = when {
     }
 }
 
+fun computeReconnectDelayMs(attempt: Int): Long = when (attempt.coerceAtLeast(1)) {
+    1 -> 1_200L
+    2 -> 2_200L
+    3 -> 3_500L
+    else -> 5_000L
+}
+
+fun resolvePartialTransferFile(targetFile: File): File =
+    File(targetFile.parentFile, "${targetFile.name}.part")
+
+fun skipFullyInputStream(stream: InputStream, bytesToSkip: Long, buffer: ByteArray): Long {
+    var remaining = bytesToSkip.coerceAtLeast(0L)
+    var skippedTotal = 0L
+    while (remaining > 0L) {
+        val skipped = runCatching { stream.skip(remaining) }.getOrDefault(0L)
+        if (skipped > 0L) {
+            remaining -= skipped
+            skippedTotal += skipped
+        } else {
+            val toRead = remaining.coerceAtMost(buffer.size.toLong()).toInt()
+            val read = stream.read(buffer, 0, toRead)
+            if (read == -1) break
+            remaining -= read
+            skippedTotal += read
+        }
+    }
+    return skippedTotal
+}
+
 sealed class TransferSessionState {
     object Idle : TransferSessionState()
     data class Hosting(
@@ -132,6 +166,14 @@ sealed class TransferSessionState {
     object Scanning : TransferSessionState()
     data class Connecting(val peerName: String, val ip: String) : TransferSessionState()
     data class AwaitingApproval(val peerName: String, val ip: String) : TransferSessionState()
+    data class Reconnecting(
+        val peerName: String,
+        val ip: String,
+        val attempt: Int,
+        val maxAttempts: Int,
+        val bytesPreserved: Long,
+        val reason: String
+    ) : TransferSessionState()
     data class Transferring(val progress: ShareTransferProgress) : TransferSessionState()
     data class Completed(
         val isSender: Boolean,

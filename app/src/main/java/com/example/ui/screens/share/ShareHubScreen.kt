@@ -126,6 +126,7 @@ fun ShareHubScreen(
         sessionState is TransferSessionState.Scanning -> "Wi-Fi Direct, mDNS & QR Radar"
         sessionState is TransferSessionState.Connecting -> "Connecting to Peer"
         sessionState is TransferSessionState.AwaitingApproval -> "Awaiting Sender Approval"
+        sessionState is TransferSessionState.Reconnecting -> "Reconnecting & Resuming"
         sessionState is TransferSessionState.Transferring -> "High-Speed Transfer Active"
         sessionState is TransferSessionState.Completed -> "Transfer Complete"
         sessionState is TransferSessionState.Error -> "Transfer Interrupted"
@@ -317,6 +318,13 @@ fun ShareHubScreen(
                             AwaitingApprovalView(
                                 peerName = state.peerName,
                                 ip = state.ip,
+                                onCancel = { viewModel.stopShareSession() }
+                            )
+                        }
+
+                        is TransferSessionState.Reconnecting -> {
+                            ReconnectingView(
+                                state = state,
                                 onCancel = { viewModel.stopShareSession() }
                             )
                         }

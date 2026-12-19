@@ -259,22 +259,66 @@ fun SubtitleBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Subtitle Delay Synchronization controls
-            Text(
-                text = "Synchronization Delay: ${if (syncDelayMs >= 0) "+$syncDelayMs" else "$syncDelayMs"} ms",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            // Subtitle Delay Synchronization controls (fine steppers + presets + reset)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Synchronization Delay: ${if (syncDelayMs >= 0) "+$syncDelayMs" else "$syncDelayMs"} ms",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (syncDelayMs != 0L) {
+                    TextButton(
+                        onClick = { onAdjustDelay(0L) },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("subtitle_delay_reset_btn")
+                    ) {
+                        Text("Reset", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .testTag("subtitle_delay_stepper_row"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(-250L to "-250", -50L to "-50", 50L to "+50", 250L to "+250").forEach { (delta, label) ->
+                    FilledTonalButton(
+                        onClick = { onAdjustDelay((syncDelayMs + delta).coerceIn(-10_000L, 10_000L)) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("subtitle_delay_step_${if (delta > 0) "plus_$delta" else "minus_${-delta}"}")
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 6.dp)
+                    .padding(vertical = 4.dp)
                     .testTag("subtitle_delay_chips_row"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val delayOffsets = listOf(-500L, -250L, -100L, 0L, 100L, 250L, 500L)
+                val delayOffsets = listOf(-1000L, -500L, -250L, -100L, 0L, 100L, 250L, 500L, 1000L)
                 for (offset in delayOffsets) {
                     val isSelected = syncDelayMs == offset
                     SuggestionChip(
@@ -541,6 +585,94 @@ fun EqualizerBottomSheet(
                         enabled = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(100, 125, 150, 175, 200).forEach { pct ->
+                            val selected = state.volumeBoostPercent == pct
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    equalizerController.setVolumeBoost(pct)
+                                    onVolumeBoostChanged?.invoke(pct)
+                                },
+                                label = {
+                                    Text(
+                                        text = "$pct%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                modifier = Modifier.testTag("eq_boost_chip_$pct")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Night Mode (Dialogue Clarity & Soft Bass)
+            Surface(
+                shape = ToWatchGlass.RowShape,
+                color = if (state.nightModeEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                border = ToWatchGlass.optionalCardBorder(selected = state.nightModeEnabled),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        equalizerController.setNightMode(!state.nightModeEnabled)
+                    }
+                    .testTag("eq_night_mode_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NightlightRound,
+                            contentDescription = null,
+                            tint = if (state.nightModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Night Mode (Dialogue Clarity)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Boosts whispers & speech while softening loud bass",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = state.nightModeEnabled,
+                        onCheckedChange = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            equalizerController.setNightMode(it)
+                        },
+                        modifier = Modifier.testTag("eq_night_mode_switch")
+                    )
                 }
             }
 
@@ -732,16 +864,25 @@ fun EqualizerBottomSheet(
 @Composable
 fun SleepTimerDialog(
     currentRemainingMinutes: Int,
+    currentRemainingSeconds: Int = 0,
+    isEndOfVideoActive: Boolean = false,
     onSetTimer: (Int) -> Unit,
+    onSetEndOfVideo: () -> Unit = {},
+    onExtendTimer: (Int) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val options = listOf(
         Pair(0, "Off"),
+        Pair(5, "5 minutes"),
+        Pair(10, "10 minutes"),
         Pair(15, "15 minutes"),
         Pair(30, "30 minutes"),
         Pair(45, "45 minutes"),
-        Pair(60, "60 minutes")
+        Pair(60, "60 minutes"),
+        Pair(90, "90 minutes")
     )
+
+    val effectiveSec = if (currentRemainingSeconds > 0) currentRemainingSeconds else currentRemainingMinutes * 60
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -758,16 +899,72 @@ fun SleepTimerDialog(
                     .heightIn(max = maxDialogH)
                     .verticalScroll(rememberScrollState())
             ) {
-                if (currentRemainingMinutes > 0) {
-                    Text(
-                        text = "Current timer: $currentRemainingMinutes minutes remaining",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                if (effectiveSec > 0 || isEndOfVideoActive) {
+                    Surface(
+                        shape = ToWatchGlass.RowShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .testTag("sleep_timer_active_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isEndOfVideoActive) {
+                                    "Stops at end of video"
+                                } else {
+                                    "Remaining: ${ToWatchPlayerManager.formatSleepTimerCountdown(effectiveSec)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (!isEndOfVideoActive) {
+                                TextButton(
+                                    onClick = { onExtendTimer(5) },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("sleep_timer_extend_5m_btn")
+                                ) {
+                                    Text("+5 min", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
+
+                // End of current video option
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .clip(ToWatchGlass.RowShape)
+                        .clickable {
+                            onSetEndOfVideo()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
+                        .testTag("sleep_timer_end_of_video_row"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = isEndOfVideoActive,
+                        onClick = null
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text("End of this video", fontWeight = if (isEndOfVideoActive) FontWeight.Bold else FontWeight.Normal)
+                }
+
                 options.forEach { (mins, label) ->
+                    val isSelected = !isEndOfVideoActive &&
+                        ((mins == 0 && currentRemainingMinutes == 0 && effectiveSec == 0) ||
+                            (mins > 0 && mins == currentRemainingMinutes))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -777,15 +974,16 @@ fun SleepTimerDialog(
                                 onSetTimer(mins)
                                 onDismiss()
                             }
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                            .testTag("sleep_timer_option_$mins"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
-                            selected = (mins == 0 && currentRemainingMinutes == 0) || mins == currentRemainingMinutes,
+                            selected = isSelected,
                             onClick = null
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(label)
+                        Text(label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
             }

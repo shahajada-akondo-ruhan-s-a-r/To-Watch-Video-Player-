@@ -408,7 +408,9 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     TransferSessionState.Idle -> {
-                        if (lastObservedShareState is TransferSessionState.Transferring) {
+                        if (lastObservedShareState is TransferSessionState.Transferring ||
+                            lastObservedShareState is TransferSessionState.Reconnecting
+                        ) {
                             ToWatchNotificationManager.cancelShareTransferNotification(app)
                         }
                     }

@@ -241,17 +241,15 @@ fun PrivateVaultScreen(
         activity
     ) {
         if (!isUnlocked && isPreferencesLoaded && biometricEnabledAndReady && activity != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                viewModel.vaultManager.showBiometricPrompt(
-                    activity = activity,
-                    onSuccess = {
-                        viewModel.unlockPrivateVaultWithBiometrics()
-                    },
-                    onError = {
-                        // Fallback cleanly to PIN keypad
-                    }
-                )
-            }
+            viewModel.vaultManager.showBiometricPrompt(
+                activity = activity,
+                onSuccess = {
+                    viewModel.unlockPrivateVaultWithBiometrics()
+                },
+                onError = {
+                    // Fallback cleanly to PIN keypad
+                }
+            )
         }
     }
 
@@ -514,7 +512,7 @@ fun PrivateVaultScreen(
                 }
 
                 val onBiometricClick: () -> Unit = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activity != null && biometricEnabledAndReady) {
+                    if (activity != null && biometricEnabledAndReady) {
                         viewModel.vaultManager.showBiometricPrompt(
                             activity = activity,
                             onSuccess = {

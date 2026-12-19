@@ -3,7 +3,6 @@ package com.example.player
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +27,8 @@ data class EqualizerState(
     val bassBoostStrength: Short = 0, // 0 to 1000
     val virtualizerSupported: Boolean = true,
     val virtualizerStrength: Short = 0, // 0 to 1000
-    val volumeBoostPercent: Int = 100 // 100% to 200%
+    val volumeBoostPercent: Int = 100, // 100% to 200%
+    val nightModeEnabled: Boolean = false
 ) {
     companion object {
         fun defaultBands(): List<EqualizerBand> = listOf(
@@ -45,7 +45,8 @@ class EqualizerController {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
-    private var virtualizer: Virtualizer? = null
+    @Suppress("DEPRECATION")
+    private var virtualizer: android.media.audiofx.Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentAudioSessionId: Int = 0
 
@@ -129,11 +130,12 @@ class EqualizerController {
             Log.w("EqualizerController", "BassBoost unavailable: ${e.message}")
         }
 
-        // 3. Hardware Virtualizer attempt
+        // 3. Hardware Virtualizer attempt (legacy compat isolated)
         var vSupported = false
         var vStrength: Short = _stateFlow.value.virtualizerStrength
+        @Suppress("DEPRECATION")
         try {
-            val virt = Virtualizer(0, audioSessionId)
+            val virt = android.media.audiofx.Virtualizer(0, audioSessionId)
             if (virt.strengthSupported) {
                 virt.enabled = _stateFlow.value.isEnabled
                 virtualizer = virt
@@ -146,14 +148,16 @@ class EqualizerController {
             Log.w("EqualizerController", "Virtualizer unavailable: ${e.message}")
         }
 
-        // 4. LoudnessEnhancer (Volume Boost up to 200%, +18 dB max gain)
+        // 4. LoudnessEnhancer (Volume Boost up to 200%, +18 dB max gain + Night Mode leveling)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 val le = LoudnessEnhancer(audioSessionId)
                 val boostPercent = _stateFlow.value.volumeBoostPercent.coerceIn(100, 200)
-                val gainMb = PlayerGestureMath.computeVolumeBoostGainMilliBel(boostPercent)
+                val nightBonusMb = if (_stateFlow.value.nightModeEnabled) 450 else 0
+                val gainMb = (PlayerGestureMath.computeVolumeBoostGainMilliBel(boostPercent) + nightBonusMb)
+                    .coerceAtMost(1800)
                 le.setTargetGain(gainMb)
-                le.enabled = _stateFlow.value.isEnabled || boostPercent > 100
+                le.enabled = _stateFlow.value.isEnabled || boostPercent > 100 || _stateFlow.value.nightModeEnabled
                 loudnessEnhancer = le
             }
         } catch (e: Exception) {
@@ -242,6 +246,7 @@ class EqualizerController {
     }
 
     fun setVirtualizer(strength: Short) {
+        @Suppress("DEPRECATION")
         try {
             virtualizer?.setStrength(strength)
         } catch (e: Exception) {
@@ -252,16 +257,57 @@ class EqualizerController {
 
     fun setVolumeBoost(percent: Int) {
         val clamped = percent.coerceIn(100, 200)
+        applyLoudnessGain(clamped, _stateFlow.value.nightModeEnabled)
+        _stateFlow.value = _stateFlow.value.copy(volumeBoostPercent = clamped)
+    }
+
+    /**
+     * Night Mode balances late-night audio by reducing booming bass, gently lifting
+     * speech-clarity mid-frequencies, and adding soft loudness leveling.
+     */
+    fun setNightMode(enabled: Boolean) {
+        val current = _stateFlow.value
+        val nightCurve = listOf(-450, -150, 450, 350, -100)
+        val updatedBands = if (enabled) {
+            current.bands.mapIndexed { idx, band ->
+                val target = nightCurve.getOrElse(idx) { 0 }.toShort()
+                try {
+                    equalizer?.setBandLevel(band.index, target)
+                } catch (_: Exception) {}
+                band.copy(currentLevelMilliBel = target)
+            }
+        } else {
+            val curve = standardPresetCurves[current.currentPreset.toInt()] ?: listOf(0, 0, 0, 0, 0)
+            current.bands.mapIndexed { idx, band ->
+                val target = curve.getOrElse(idx) { 0 }.toShort()
+                try {
+                    equalizer?.setBandLevel(band.index, target)
+                } catch (_: Exception) {}
+                band.copy(currentLevelMilliBel = target)
+            }
+        }
         try {
-            val gainMb = PlayerGestureMath.computeVolumeBoostGainMilliBel(clamped)
+            bassBoost?.setStrength(if (enabled) 0 else current.bassBoostStrength)
+        } catch (_: Exception) {}
+        applyLoudnessGain(current.volumeBoostPercent, enabled)
+        _stateFlow.value = current.copy(
+            nightModeEnabled = enabled,
+            bands = updatedBands
+        )
+    }
+
+    private fun applyLoudnessGain(boostPercent: Int, nightMode: Boolean) {
+        try {
+            val nightBonusMb = if (nightMode) 450 else 0
+            val gainMb = (PlayerGestureMath.computeVolumeBoostGainMilliBel(boostPercent.coerceIn(100, 200)) + nightBonusMb)
+                .coerceAtMost(1800)
             loudnessEnhancer?.let { le ->
                 le.setTargetGain(gainMb)
-                le.enabled = _stateFlow.value.isEnabled || clamped > 100
+                le.enabled = _stateFlow.value.isEnabled || boostPercent > 100 || nightMode
             }
         } catch (e: Exception) {
-            Log.w("EqualizerController", "setVolumeBoost failed: ${e.message}")
+            Log.w("EqualizerController", "applyLoudnessGain failed: ${e.message}")
         }
-        _stateFlow.value = _stateFlow.value.copy(volumeBoostPercent = clamped)
     }
 
     fun syncVolumeBoostPreference(enabled: Boolean, preferredPercent: Int) {
@@ -269,13 +315,7 @@ class EqualizerController {
         if (_stateFlow.value.volumeBoostPercent != targetPercent) {
             setVolumeBoost(targetPercent)
         } else {
-            try {
-                val gainMb = PlayerGestureMath.computeVolumeBoostGainMilliBel(targetPercent)
-                loudnessEnhancer?.let { le ->
-                    le.setTargetGain(gainMb)
-                    le.enabled = _stateFlow.value.isEnabled || targetPercent > 100
-                }
-            } catch (_: Exception) {}
+            applyLoudnessGain(targetPercent, _stateFlow.value.nightModeEnabled)
         }
     }
 
@@ -283,6 +323,7 @@ class EqualizerController {
         applyPreset(0) // Normal/Flat
         setBassBoost(0)
         setVirtualizer(0)
+        setNightMode(false)
         setVolumeBoost(100)
     }
 

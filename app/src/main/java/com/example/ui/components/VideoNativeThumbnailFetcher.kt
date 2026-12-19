@@ -484,7 +484,7 @@ class VideoNativeThumbnailFetcher(
                 bitmap
             }
             if (targetBmp.isRecycled) return
-            val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.${Thread.currentThread().id}.tmp")
+            val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.${System.nanoTime()}.tmp")
             FileOutputStream(tmpFile).use { out ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     targetBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, out)

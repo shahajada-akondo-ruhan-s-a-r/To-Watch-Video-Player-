@@ -563,6 +563,8 @@ fun PlayerScreen(
     var isSliderDragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
     var activeScrubBitmap by remember(currentVideo?.uri) { mutableStateOf<Bitmap?>(null) }
+    var prevScrubBitmap by remember(currentVideo?.uri) { mutableStateOf<Bitmap?>(null) }
+    var nextScrubBitmap by remember(currentVideo?.uri) { mutableStateOf<Bitmap?>(null) }
     val activeVideoUri = playerState.currentVideo?.uri ?: currentVideo?.uri ?: ""
 
     DisposableEffect(activeVideoUri) {
@@ -595,21 +597,25 @@ fun PlayerScreen(
         val bucket = targetSeekBucketMs
         if (bucket == null || activeVideoUri.isBlank()) {
             activeScrubBitmap = null
+            prevScrubBitmap = null
+            nextScrubBitmap = null
             return@LaunchedEffect
         }
-        val cached = playerManager.smartThumbnailManager.getCachedScrubbingThumbnail(
+        val (cachedPrev, cachedCenter, cachedNext) = playerManager.smartThumbnailManager.getCachedScrubbingFilmstrip(
             uriString = activeVideoUri,
             positionMs = bucket,
             durationMs = playerState.durationMs,
             widthPx = 280,
             heightPx = 158
         )
-        if (cached != null) {
-            activeScrubBitmap = cached
+        if (cachedPrev != null) prevScrubBitmap = cachedPrev
+        if (cachedNext != null) nextScrubBitmap = cachedNext
+        if (cachedCenter != null) {
+            activeScrubBitmap = cachedCenter
             return@LaunchedEffect
         }
         // Debounce uncached frame decodes during rapid finger scrubbing
-        delay(48L)
+        delay(42L)
         val decoded = playerManager.smartThumbnailManager.getScrubbingThumbnail(
             uriString = activeVideoUri,
             positionMs = bucket,
@@ -620,6 +626,15 @@ fun PlayerScreen(
         if (decoded != null) {
             activeScrubBitmap = decoded
         }
+        val (updatedPrev, _, updatedNext) = playerManager.smartThumbnailManager.getCachedScrubbingFilmstrip(
+            uriString = activeVideoUri,
+            positionMs = bucket,
+            durationMs = playerState.durationMs,
+            widthPx = 280,
+            heightPx = 158
+        )
+        prevScrubBitmap = updatedPrev
+        nextScrubBitmap = updatedNext
     }
 
     // Dialog & Bottom Sheet states
@@ -1732,6 +1747,105 @@ fun PlayerScreen(
                 }
             )
 
+            // Compact A-B Loop Status Pill (visible only while A or B is set)
+            val loopStart = playerState.abLoopStartMs
+            val loopEnd = playerState.abLoopEndMs
+            AnimatedVisibility(
+                visible = !isInPipMode && loopStart != null && !playerState.isLocked && (areControlsVisible || loopEnd != null),
+                enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
+                exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + scaleOut(targetScale = 0.88f)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0B0D13).copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.72f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val msg = playerManager.stepAbLoop()
+                            gestureHudText = msg
+                            gestureHudIcon = Icons.Default.Repeat
+                        }
+                        .testTag("player_ab_loop_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = "A-B Loop",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        val label = when {
+                            loopStart != null && loopEnd != null ->
+                                "A–B  ${MediaRepository.formatDuration(loopStart)} – ${MediaRepository.formatDuration(loopEnd)}"
+                            loopStart != null ->
+                                "A: ${MediaRepository.formatDuration(loopStart)} • Tap to set B"
+                            else -> "A-B Loop"
+                        }
+                        Text(
+                            text = label,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Compact Sleep Timer Live Countdown Pill (visible only while active & controls shown)
+            val sleepActive = playerState.sleepTimerModeEndOfVideo || playerState.sleepTimerSecondsRemaining > 0
+            AnimatedVisibility(
+                visible = !isInPipMode && sleepActive && !playerState.isLocked && areControlsVisible,
+                enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
+                exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + scaleOut(targetScale = 0.88f)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0B0D13).copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showSleepTimerDialog = true
+                        }
+                        .testTag("player_sleep_timer_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bedtime,
+                            contentDescription = "Sleep Timer",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (playerState.sleepTimerModeEndOfVideo) {
+                                "Sleep: End of video"
+                            } else {
+                                "Sleep: ${ToWatchPlayerManager.formatSleepTimerCountdown(playerState.sleepTimerSecondsRemaining)}"
+                            },
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(
                 visible = !isInPipMode && zoomScale.value > 1.04f && !playerState.isLocked,
                 enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoFloatSpring),
@@ -2356,6 +2470,34 @@ fun PlayerScreen(
                                 }
                             )
 
+                            // A-B Loop
+                            DropdownMenuItem(
+                                text = {
+                                    val label = when {
+                                        playerState.abLoopStartMs != null && playerState.abLoopEndMs != null ->
+                                            "Clear A–B Loop"
+                                        playerState.abLoopStartMs != null ->
+                                            "A–B Loop: Set B Point"
+                                        else -> "A–B Loop: Set A Point"
+                                    }
+                                    Text(label)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Loop,
+                                        contentDescription = null,
+                                        tint = if (playerState.abLoopStartMs != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    val msg = playerManager.stepAbLoop()
+                                    gestureHudText = msg
+                                    gestureHudIcon = Icons.Default.Loop
+                                },
+                                modifier = Modifier.testTag("player_menu_ab_loop")
+                            )
+
                             // Audio Tracks
                             DropdownMenuItem(
                                 text = { Text("Audio Tracks") },
@@ -2598,13 +2740,17 @@ fun PlayerScreen(
                             vertical = if (metrics.isShortHeight || isLandscape) 4.dp else 8.dp
                         )
                 ) {
-                    // Isolated 4Hz progress + seekbar section so parent controls don't recompose 4x/sec
+                    // Isolated 4Hz progress + seekbar section with 3-frame filmstrip & A-B loop markers
                     PlayerSeekBarWithPreview(
                         progressFlow = playerManager.progressState,
                         fallbackDurationMs = playerState.durationMs.coerceAtLeast(currentVideo?.duration ?: 0L),
                         isSliderDragging = isSliderDragging,
                         dragPosition = dragPosition,
                         activeScrubBitmap = activeScrubBitmap,
+                        prevScrubBitmap = prevScrubBitmap,
+                        nextScrubBitmap = nextScrubBitmap,
+                        abLoopStartMs = playerState.abLoopStartMs,
+                        abLoopEndMs = playerState.abLoopEndMs,
                         onScrubChange = {
                             isSliderDragging = true
                             dragPosition = it
@@ -3073,7 +3219,11 @@ fun PlayerScreen(
     if (showSleepTimerDialog) {
         SleepTimerDialog(
             currentRemainingMinutes = playerState.sleepTimerMinutesRemaining,
+            currentRemainingSeconds = playerState.sleepTimerSecondsRemaining,
+            isEndOfVideoActive = playerState.sleepTimerModeEndOfVideo,
             onSetTimer = { playerManager.setSleepTimer(it) },
+            onSetEndOfVideo = { playerManager.setSleepTimerEndOfVideo() },
+            onExtendTimer = { playerManager.extendSleepTimer(it) },
             onDismiss = { showSleepTimerDialog = false }
         )
     }
@@ -3166,6 +3316,10 @@ private fun PlayerSeekBarWithPreview(
     isSliderDragging: Boolean,
     dragPosition: Float,
     activeScrubBitmap: Bitmap?,
+    prevScrubBitmap: Bitmap? = null,
+    nextScrubBitmap: Bitmap? = null,
+    abLoopStartMs: Long? = null,
+    abLoopEndMs: Long? = null,
     onScrubChange: (Float) -> Unit,
     onScrubFinished: () -> Unit
 ) {
@@ -3223,62 +3377,154 @@ private fun PlayerSeekBarWithPreview(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val availableWidth = maxWidth
         val scrubFraction = (sliderValue / maxDuration).coerceIn(0f, 1f)
-        val previewWidth = 144.dp
-        val previewHeight = 82.dp
+        val displayBitmap = activeScrubBitmap?.takeIf { !it.isRecycled } ?: cachedScrubBitmap?.takeIf { !it.isRecycled }
+        val prevBmp = prevScrubBitmap?.takeIf { !it.isRecycled }
+        val nextBmp = nextScrubBitmap?.takeIf { !it.isRecycled }
+        val showFilmstrip = displayBitmap != null && (prevBmp != null || nextBmp != null) && availableWidth >= 320.dp
+        val sideW = 84.dp
+        val sideH = 54.dp
+        val centerW = 140.dp
+        val centerH = 80.dp
+        val previewWidth = if (showFilmstrip) (sideW * 2 + centerW + 8.dp) else centerW
+        val previewHeight = centerH
         val maxOffset = (availableWidth - previewWidth).coerceAtLeast(0.dp)
         val rawOffset = (availableWidth * scrubFraction) - (previewWidth / 2)
         val clampedOffsetPx = with(density) { rawOffset.coerceIn(0.dp, maxOffset).toPx() }
-        val previewShiftYPx = with(density) { (-88).dp.toPx() }
-        val displayBitmap = activeScrubBitmap?.takeIf { !it.isRecycled } ?: cachedScrubBitmap?.takeIf { !it.isRecycled }
+        val previewShiftYPx = with(density) { (-90).dp.toPx() }
+        val deltaMs = sliderValue.toLong() - effectivePosition
+        val deltaLabel = when {
+            deltaMs > 999L -> "+${MediaRepository.formatDuration(deltaMs)}"
+            deltaMs < -999L -> "-${MediaRepository.formatDuration(-deltaMs)}"
+            else -> null
+        }
 
         AnimatedVisibility(
-            visible = isSliderDragging && displayBitmap != null,
+            visible = isSliderDragging,
             enter = if (reducedMotion) MotionSpecs.reducedEnter else {
-                fadeIn(tween(120)) + scaleIn(initialScale = 0.88f, animationSpec = MotionSpecs.CupertinoGlideSpring)
+                fadeIn(tween(110)) + scaleIn(initialScale = 0.90f, animationSpec = MotionSpecs.CupertinoGlideSpring)
             },
             exit = if (reducedMotion) MotionSpecs.reducedExit else {
-                fadeOut(tween(130)) + scaleOut(targetScale = 0.90f)
+                fadeOut(tween(120)) + scaleOut(targetScale = 0.92f)
             },
             modifier = Modifier.graphicsLayer {
                 translationX = clampedOffsetPx
                 translationY = previewShiftYPx
             }
         ) {
-            displayBitmap?.let { bmp ->
-                Card(
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
-                    colors = CardDefaults.cardColors(containerColor = Color.Black),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-                    modifier = Modifier.size(previewWidth, previewHeight)
+            if (displayBitmap != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Scrubbing Preview",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    if (showFilmstrip) {
                         Surface(
-                            color = Color.Black.copy(alpha = 0.78f),
-                            shape = RoundedCornerShape(topStart = 6.dp),
-                            modifier = Modifier.align(Alignment.BottomEnd)
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Black.copy(alpha = 0.72f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.size(sideW, sideH)
                         ) {
-                            Text(
-                                text = MediaRepository.formatDuration(sliderValue.toLong()),
-                                style = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                ),
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            if (prevBmp != null) {
+                                Image(
+                                    bitmap = prevBmp.asImageBitmap(),
+                                    contentDescription = "Previous frame",
+                                    contentScale = ContentScale.Crop,
+                                    alpha = 0.68f,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
+
+                    Card(
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        colors = CardDefaults.cardColors(containerColor = Color.Black),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+                        modifier = Modifier.size(centerW, previewHeight)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Image(
+                                bitmap = displayBitmap.asImageBitmap(),
+                                contentDescription = "Scrubbing Preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.80f),
+                                shape = RoundedCornerShape(topStart = 6.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = MediaRepository.formatDuration(sliderValue.toLong()),
+                                        style = TextStyle(
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    if (deltaLabel != null) {
+                                        Text(
+                                            text = deltaLabel,
+                                            style = TextStyle(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontSize = 9.sp,
+                                                lineHeight = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showFilmstrip) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Black.copy(alpha = 0.72f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.size(sideW, sideH)
+                        ) {
+                            if (nextBmp != null) {
+                                Image(
+                                    bitmap = nextBmp.asImageBitmap(),
+                                    contentDescription = "Next frame",
+                                    contentScale = ContentScale.Crop,
+                                    alpha = 0.68f,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Instant timestamp pill while first frame decodes
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xD90D1018),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                    modifier = Modifier.padding(top = 48.dp)
+                ) {
+                    Text(
+                        text = MediaRepository.formatDuration(sliderValue.toLong()) +
+                            (deltaLabel?.let { "  $it" } ?: ""),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
                 }
             }
         }
@@ -3301,6 +3547,8 @@ private fun PlayerSeekBarWithPreview(
         val bufferedFraction = (progressState.bufferedPositionMs.coerceAtLeast(0L).toFloat() / maxDuration)
             .coerceIn(0f, 1f)
         val progressFraction = (sliderValue / maxDuration).coerceIn(0f, 1f)
+        val loopStartFrac = abLoopStartMs?.let { (it.toFloat() / maxDuration).coerceIn(0f, 1f) }
+        val loopEndFrac = abLoopEndMs?.let { (it.toFloat() / maxDuration).coerceIn(0f, 1f) }
 
         Box(
             modifier = Modifier
@@ -3336,7 +3584,9 @@ private fun PlayerSeekBarWithPreview(
                 .testTag("player_progress_slider"),
             contentAlignment = Alignment.CenterStart
         ) {
-            // Balanced 5dp -> 8dp background, buffer, and active fill track
+            val trackMaxPx = with(density) { availableWidth.toPx() }
+
+            // Balanced 5dp -> 8dp background, buffer, A-B loop span, and active fill track
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3366,10 +3616,38 @@ private fun PlayerSeekBarWithPreview(
                             )
                         )
                 )
+                if (loopStartFrac != null && loopEndFrac != null && loopEndFrac > loopStartFrac) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .graphicsLayer { translationX = trackMaxPx * loopStartFrac }
+                            .fillMaxWidth((loopEndFrac - loopStartFrac).coerceIn(0.01f, 1f))
+                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f))
+                    )
+                }
+            }
+
+            // A / B loop tick markers
+            if (loopStartFrac != null) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 3.dp, height = 16.dp)
+                        .graphicsLayer { translationX = (trackMaxPx * loopStartFrac).coerceIn(0f, (trackMaxPx - 6f).coerceAtLeast(0f)) }
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiary)
+                )
+            }
+            if (loopEndFrac != null) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 3.dp, height = 16.dp)
+                        .graphicsLayer { translationX = (trackMaxPx * loopEndFrac).coerceIn(0f, (trackMaxPx - 6f).coerceAtLeast(0f)) }
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.tertiary)
+                )
             }
 
             // Compact circular scrub thumb positioned cleanly along track
-            val trackMaxPx = with(density) { availableWidth.toPx() }
             val thumbSizePx = with(density) { thumbSize.toPx() }
             val thumbX = ((trackMaxPx * progressFraction) - (thumbSizePx / 2f))
                 .coerceIn(0f, (trackMaxPx - thumbSizePx).coerceAtLeast(0f))
