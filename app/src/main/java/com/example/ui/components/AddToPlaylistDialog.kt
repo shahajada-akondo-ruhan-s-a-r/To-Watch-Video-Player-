@@ -16,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,6 +23,7 @@ import com.example.data.database.entities.PlaylistEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.player.PlayerGestureMath
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.rememberResponsiveContainerHeightDp
 
 @Composable
 fun AddToPlaylistDialog(
@@ -42,7 +42,7 @@ fun AddToPlaylistDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("Add to Playlist") },
         text = {
-            val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
+            val screenH = rememberResponsiveContainerHeightDp()
             val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(screenH).dp
             val maxPlaylistH = minOf(220f, screenH * 0.34f).coerceAtLeast(110f).dp
             Column(

@@ -557,7 +557,10 @@ fun PrivateVaultScreen(
                             CircularProgressIndicator()
                         }
                     } else if (!unlocked) {
-                        val useTwoPaneLandscape = metrics.isLandscape && metrics.widthClass != AppWidthClass.EXPANDED && !metrics.isNarrowPhone
+                        val useTwoPaneLandscape = metrics.isLandscape &&
+                            metrics.widthClass != AppWidthClass.EXPANDED &&
+                            metrics.widthClass != AppWidthClass.TV_10FT &&
+                            !metrics.isNarrowPhone
                         if (useTwoPaneLandscape) {
                             Row(
                                 modifier = Modifier

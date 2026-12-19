@@ -27,6 +27,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -110,10 +111,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -129,7 +133,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -154,6 +157,7 @@ import com.example.ui.theme.AccentColorOptions
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.AppWidthClass
 import com.example.ui.theme.CenteredResponsiveWrapper
+import com.example.ui.theme.LocalDeviceProfile
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
@@ -173,6 +177,7 @@ import com.example.ui.theme.applePressScale
 import com.example.ui.theme.isDynamicColorSupported
 import com.example.ui.theme.resolveAccentColorLabel
 import com.example.ui.theme.resolveAccentOption
+import com.example.ui.theme.tvFocusHighlight
 import com.example.ui.theme.resolveMotionStyle
 import com.example.ui.theme.resolveThemeModeLabel
 import com.example.utils.AppPermissionBadge
@@ -246,6 +251,9 @@ fun SettingsScreen(
     }
 
     var currentCategory by remember { mutableStateOf(SettingsCategory.HUB) }
+    val deviceProfile = LocalDeviceProfile.current
+    var availableContainerHeightDp by remember { mutableFloatStateOf(720f) }
+    var isSplitPaneMode by remember { mutableStateOf(false) }
     LaunchedEffect(initialCategoryKey) {
         if (!initialCategoryKey.isNullOrBlank()) {
             SettingsCategory.entries.firstOrNull { it.name == initialCategoryKey }?.let { matched ->
@@ -257,18 +265,23 @@ fun SettingsScreen(
     val categoryListStates = remember {
         SettingsCategory.entries.associateWith { LazyListState() }
     }
-    val activeListState = categoryListStates.getValue(currentCategory)
-    val isScrolled by remember(currentCategory) {
+    val activeDetailCategory = if (isSplitPaneMode && currentCategory == SettingsCategory.HUB) {
+        SettingsCategory.APPEARANCE
+    } else {
+        currentCategory
+    }
+    val activeListState = categoryListStates.getValue(activeDetailCategory)
+    val isScrolled by remember(activeDetailCategory) {
         derivedStateOf {
             activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 12
         }
     }
-    val showScrollToTop by remember(currentCategory) {
+    val showScrollToTop by remember(activeDetailCategory) {
         derivedStateOf { activeListState.firstVisibleItemIndex >= 4 }
     }
 
     BackHandler {
-        if (currentCategory == SettingsCategory.HUB) {
+        if (isSplitPaneMode || currentCategory == SettingsCategory.HUB) {
             onBack()
         } else {
             currentCategory = SettingsCategory.HUB
@@ -357,7 +370,7 @@ fun SettingsScreen(
                         ToWatchExpressiveBackButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (currentCategory == SettingsCategory.HUB) {
+                                if (isSplitPaneMode || currentCategory == SettingsCategory.HUB) {
                                     onBack()
                                 } else {
                                     currentCategory = SettingsCategory.HUB
@@ -368,7 +381,7 @@ fun SettingsScreen(
                     },
                     title = {
                         Text(
-                            text = if (currentCategory == SettingsCategory.HUB) {
+                            text = if (isSplitPaneMode || currentCategory == SettingsCategory.HUB) {
                                 stringResource(R.string.settings_title)
                             } else {
                                 currentCategory.title
@@ -388,13 +401,92 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) { metrics ->
+            SideEffect {
+                isSplitPaneMode = metrics.supportsSplitPane
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                SideEffect {
+                    if (maxHeight.value > 0f) {
+                        availableContainerHeightDp = maxHeight.value
+                    }
+                }
             CenteredResponsiveWrapper(
-                maxWidth = if (metrics.widthClass == AppWidthClass.EXPANDED) 840.dp else 720.dp,
+                maxWidth = if (metrics.supportsSplitPane) metrics.contentMaxWidth else if (metrics.widthClass == AppWidthClass.EXPANDED) 840.dp else 720.dp,
                 modifier = Modifier.fillMaxSize()
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (metrics.supportsSplitPane) {
+                        val splitSidebarItems = remember {
+                            listOf(
+                                Triple(SettingsCategory.APPEARANCE, "Appearance", Icons.Default.Palette),
+                                Triple(SettingsCategory.MEDIA_LIBRARY, "Media Library", Icons.Default.FolderOpen),
+                                Triple(SettingsCategory.PLAYER, "Playback", Icons.Default.PlayCircle),
+                                Triple(SettingsCategory.GESTURES, if (deviceProfile.showTouchOnlyHints) "Gestures" else "Remote Controls", Icons.Default.TouchApp),
+                                Triple(SettingsCategory.AUDIO, "Audio", Icons.AutoMirrored.Filled.VolumeUp),
+                                Triple(SettingsCategory.SUBTITLES, "Subtitles", Icons.Default.Subtitles),
+                                Triple(SettingsCategory.NOTIFICATIONS, "Notifications", Icons.Default.NotificationsActive),
+                                Triple(SettingsCategory.PRIVACY_STORAGE, "Privacy & Storage", Icons.Default.Security),
+                                Triple(SettingsCategory.LANGUAGE_ABOUT, "About & Updates", Icons.Default.Info)
+                            )
+                        }
+                        LazyColumn(
+                            modifier = Modifier
+                                .width(if (metrics.isTv) 280.dp else 256.dp)
+                                .fillMaxHeight()
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .testTag("settings_split_sidebar"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(splitSidebarItems, key = { it.first.name }) { (cat, label, icon) ->
+                                val selected = activeDetailCategory == cat
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentCategory = cat
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .tvFocusHighlight(shape = RoundedCornerShape(14.dp))
+                                        .testTag("settings_sidebar_${cat.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        VerticalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                        )
+                    }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 AnimatedContent(
-                    targetState = currentCategory,
+                    targetState = activeDetailCategory,
                     transitionSpec = {
                         if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
                             MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
@@ -1248,8 +1340,46 @@ fun SettingsScreen(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                item(key = "gestures_zone_map") {
-                                    PlayerGestureStudioCard(preferences = preferences)
+                                if (!deviceProfile.showTouchOnlyHints) {
+                                    item(key = "tv_remote_guide") {
+                                        SettingsSectionHeader("TV Remote & Keyboard Controls")
+                                        Card(
+                                            shape = ToWatchGlass.CardShape,
+                                            colors = ToWatchGlass.cardColors(),
+                                            border = ToWatchGlass.optionalCardBorder(),
+                                            elevation = ToWatchGlass.cardElevation()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "D-Pad Left / Right: Seek ±10 seconds",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Text(
+                                                    text = "OK / Enter / Space: Show controls or Play / Pause",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Text(
+                                                    text = "D-Pad Up / Down: Show controls or adjust volume",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Text(
+                                                    text = "Media Keys (RW / FF / Next / Prev / Mute): Direct control",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Text(
+                                                    text = "Back: Close open menu first, then exit player",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    item(key = "gestures_zone_map") {
+                                        PlayerGestureStudioCard(preferences = preferences)
+                                    }
                                 }
 
                                 item(key = "gestures_section") {
@@ -2178,12 +2308,14 @@ fun SettingsScreen(
                         .padding(end = 16.dp, bottom = listBottomPadding)
                 )
                 }
+                }
+                }
             }
         }
     }
 
     val maxDialogHeightDp = PlayerGestureMath.clampDialogScrollMaxHeightDp(
-        LocalConfiguration.current.screenHeightDp.toFloat()
+        availableContainerHeightDp
     ).dp
 
     if (showSpeedDialog) {
@@ -2737,6 +2869,7 @@ private fun SettingsCategoryHubRow(
         elevation = ToWatchGlass.cardElevation(),
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(shape = shape)
             .applePressScale(interactionSource, pressedScale = 0.985f)
             .clip(shape)
             .clickable(

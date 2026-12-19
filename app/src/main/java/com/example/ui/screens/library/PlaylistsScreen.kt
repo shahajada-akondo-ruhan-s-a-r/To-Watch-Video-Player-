@@ -53,6 +53,7 @@ import com.example.ui.theme.applePressScale
 import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
+import com.example.ui.theme.tvFocusHighlight
 import com.example.viewmodel.ToWatchViewModel
 import kotlinx.coroutines.launch
 
@@ -62,6 +63,8 @@ fun PlaylistsScreen(
     viewModel: ToWatchViewModel,
     onBack: () -> Unit,
     onPlaylistClick: (Long, String) -> Unit,
+    onVideoClick: (VideoEntity) -> Unit = {},
+    onNavigateToShare: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -69,10 +72,22 @@ fun PlaylistsScreen(
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var playlistNameToCreate by remember { mutableStateOf("") }
     var playlistDescToCreate by remember { mutableStateOf("") }
     var playlistToDelete by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var selectedSplitPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var splitVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
+
+    LaunchedEffect(playlists) {
+        if (playlists.isNotEmpty() && playlists.none { it.id == selectedSplitPlaylistId }) {
+            selectedSplitPlaylistId = playlists.first().id
+        } else if (playlists.isEmpty()) {
+            selectedSplitPlaylistId = null
+        }
+    }
 
     val gridState = rememberLazyGridState()
     val revealedKeys = rememberRevealedKeyRegistry()
@@ -155,6 +170,179 @@ fun PlaylistsScreen(
                             actionLabel = "Create Playlist",
                             onActionClick = { showCreateDialog = true }
                         )
+                    } else if (metrics.supportsSplitPane) {
+                        val activePlaylist = playlists.firstOrNull { it.id == selectedSplitPlaylistId } ?: playlists.first()
+                        val splitVideos by viewModel.getVideosForPlaylist(activePlaylist.id)
+                            .collectAsStateWithLifecycle(initialValue = emptyList())
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Fixed(1),
+                                modifier = Modifier
+                                    .width(if (metrics.isTv) 350.dp else 320.dp)
+                                    .fillMaxHeight()
+                                    .elasticOverscrollContainer(isVertical = true),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = 14.dp,
+                                    top = 12.dp,
+                                    bottom = 92.dp + navBottom
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = playlists,
+                                    key = { _, playlist -> playlist.id },
+                                    contentType = { _, _ -> "playlist_card" }
+                                ) { index, playlist ->
+                                    val isSelected = playlist.id == activePlaylist.id
+                                    val cardInteraction = remember { MutableInteractionSource() }
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvFocusHighlight(shape = ToWatchGlass.CardShape)
+                                            .applePressScale(cardInteraction, pressedScale = 0.978f)
+                                            .clip(ToWatchGlass.CardShape)
+                                            .clickable(
+                                                interactionSource = cardInteraction,
+                                                indication = androidx.compose.material3.ripple()
+                                            ) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedSplitPlaylistId = playlist.id
+                                            },
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(emphasized = isSelected),
+                                        border = ToWatchGlass.optionalCardBorder(selected = isSelected),
+                                        elevation = ToWatchGlass.cardElevation()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ToWatchTonalIconBadge(
+                                                icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                                size = 44.dp,
+                                                iconSize = 22.dp
+                                            )
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = playlist.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (playlist.description.isNotBlank()) {
+                                                    Text(
+                                                        text = playlist.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { playlistToDelete = playlist },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.DeleteOutline,
+                                                    contentDescription = "Delete playlist",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            VerticalDivider(
+                                thickness = 0.8.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = activePlaylist.name,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${splitVideos.size} videos",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (splitVideos.isNotEmpty()) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                viewModel.playQueue(splitVideos, 0)
+                                                onVideoClick(splitVideos.first())
+                                            },
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .tvFocusHighlight(shape = RoundedCornerShape(24.dp))
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Play All")
+                                        }
+                                    }
+                                }
+                                if (splitVideos.isEmpty()) {
+                                    MinimalEmptyState(
+                                        icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        title = "Playlist is Empty",
+                                        subtitle = "Add videos from any list menu to build this playlist."
+                                    )
+                                } else {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(if (metrics.isTv) 2 else 1),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .elasticOverscrollContainer(isVertical = true),
+                                        contentPadding = PaddingValues(
+                                            start = metrics.horizontalPadding,
+                                            end = metrics.horizontalPadding,
+                                            top = 4.dp,
+                                            bottom = 92.dp + navBottom
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = splitVideos,
+                                            key = { _, video -> video.id },
+                                            contentType = { _, _ -> "split_pl_video" }
+                                        ) { _, video ->
+                                            VideoListRow(
+                                                video = video,
+                                                onClick = { onVideoClick(video) },
+                                                onMoreClick = { splitVideoForAction = video },
+                                                displayConfig = displayConfig,
+                                                horizontalMargin = 0.dp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         LazyVerticalGrid(
                             state = gridState,
@@ -180,6 +368,7 @@ fun PlaylistsScreen(
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .tvFocusHighlight(shape = ToWatchGlass.CardShape)
                                         .scrollRevealItem(
                                             key = "pl_${playlist.id}",
                                             index = index,
@@ -352,6 +541,16 @@ fun PlaylistsScreen(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) { Text("Cancel") }
             }
+        )
+    }
+
+    splitVideoForAction?.let { video ->
+        VideoOptionsBottomSheet(
+            video = video,
+            viewModel = viewModel,
+            onDismiss = { splitVideoForAction = null },
+            onPlay = { onVideoClick(video) },
+            onNavigateToShare = onNavigateToShare
         )
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -46,6 +47,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -110,6 +116,7 @@ import com.example.player.*
 import com.example.ui.components.VideoDetailsDialog
 import com.example.ui.components.VideoThumbnail
 import com.example.ui.components.formatCompactResolutionTag
+import com.example.ui.theme.LocalDeviceProfile
 import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalMotionStyle
 import com.example.ui.theme.LocalReducedMotion
@@ -165,6 +172,11 @@ fun PlayerScreen(
     val viewConfiguration = LocalViewConfiguration.current
     val reducedMotion = LocalReducedMotion.current
     val isAmoledTheme = LocalIsAmoledTheme.current
+    val deviceProfile = LocalDeviceProfile.current
+    val playerFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { playerFocusRequester.requestFocus() }
+    }
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
     // Pinch-to-zoom & pan transformations (Animatable for spring snap-back)
@@ -652,10 +664,104 @@ fun PlayerScreen(
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
-    // Root Full-Screen Canvas with Responsive Container Metrics
+    val hasOpenPlayerModal = showAudioSheet || showSubtitleSheet || showEqualizerSheet ||
+        showSleepTimerDialog || showDetailsDialog || showSpeedDialog || showQueueSheet || showMoreMenu
+
+    // Root Full-Screen Canvas with Responsive Container Metrics & TV Remote / Keyboard Support
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .focusRequester(playerFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val action = resolvePlayerRemoteKeyAction(
+                    keyCode = keyEvent.nativeKeyEvent.keyCode,
+                    controlsVisible = areControlsVisible,
+                    hasOpenModal = hasOpenPlayerModal,
+                    isPlaying = playerState.isPlaying,
+                    focusOnInteractiveControl = false
+                )
+                when (action) {
+                    PlayerRemoteKeyAction.NONE -> false
+                    PlayerRemoteKeyAction.TOGGLE_PLAY_PAUSE -> {
+                        playerManager.togglePlayPause()
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.PLAY -> {
+                        if (!playerState.isPlaying) playerManager.togglePlayPause()
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.PAUSE -> {
+                        if (playerState.isPlaying) playerManager.togglePlayPause()
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.SEEK_BACKWARD_10S -> {
+                        val stepMs = preferences.doubleTapSeekSeconds.coerceAtLeast(5) * 1000L
+                        playerManager.seekDelta(-stepMs)
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.SEEK_FORWARD_10S -> {
+                        val stepMs = preferences.doubleTapSeekSeconds.coerceAtLeast(5) * 1000L
+                        playerManager.seekDelta(stepMs)
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.NEXT_VIDEO -> {
+                        viewModel.playNext()
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.PREVIOUS_VIDEO -> {
+                        viewModel.playPrevious()
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.VOLUME_UP -> {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                        true
+                    }
+                    PlayerRemoteKeyAction.VOLUME_DOWN -> {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                        true
+                    }
+                    PlayerRemoteKeyAction.TOGGLE_MUTE -> {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                        true
+                    }
+                    PlayerRemoteKeyAction.SHOW_CONTROLS -> {
+                        areControlsVisible = true
+                        true
+                    }
+                    PlayerRemoteKeyAction.TOGGLE_CONTROLS -> {
+                        areControlsVisible = !areControlsVisible
+                        true
+                    }
+                    PlayerRemoteKeyAction.CLOSE_MODAL_OR_EXIT -> {
+                        when {
+                            showMoreMenu -> showMoreMenu = false
+                            showQueueSheet -> showQueueSheet = false
+                            showEqualizerSheet -> showEqualizerSheet = false
+                            showSubtitleSheet -> showSubtitleSheet = false
+                            showAudioSheet -> showAudioSheet = false
+                            showSpeedDialog -> showSpeedDialog = false
+                            showSleepTimerDialog -> showSleepTimerDialog = false
+                            showDetailsDialog -> showDetailsDialog = false
+                            else -> onBack()
+                        }
+                        true
+                    }
+                    PlayerRemoteKeyAction.STOP_AND_EXIT -> {
+                        if (playerState.isPlaying) playerManager.togglePlayPause()
+                        onBack()
+                        true
+                    }
+                }
+            }
             .graphicsLayer {
                 val dy = dismissTranslationY.value
                 translationY = dy
@@ -670,8 +776,8 @@ fun PlayerScreen(
             .background(Color.Black)
             .testTag("player_screen_root")
     ) {
-        val metrics = remember(maxWidth, maxHeight) {
-            computeAdaptiveMetrics(maxWidth, maxHeight)
+        val metrics = remember(maxWidth, maxHeight, deviceProfile.isTvDevice) {
+            computeAdaptiveMetrics(maxWidth, maxHeight, isTvDevice = deviceProfile.isTvDevice)
         }
 
         // 1. ExoPlayer Full-Screen Video Surface (+ optional Ambient Glow & 360 Spherical Surface)

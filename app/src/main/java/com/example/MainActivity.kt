@@ -95,6 +95,8 @@ import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.share.ShareHubScreen
 import com.example.ui.screens.videos.VideosScreen
 import com.example.ui.theme.AdaptiveContainer
+import com.example.ui.theme.LocalAdaptiveMetrics
+import com.example.ui.theme.LocalDeviceProfile
 import com.example.ui.theme.LocalDockBottomPadding
 import com.example.ui.theme.LocalIsAmoledTheme
 import com.example.ui.theme.LocalIsDarkTheme
@@ -103,6 +105,8 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.LocalScrollToTopFlow
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.MotionStyle
+import com.example.ui.theme.detectDeviceFormFactorProfile
+import com.example.ui.theme.tvFocusHighlight
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.ToWatchTheme
 import com.example.ui.theme.applePressScale
@@ -187,11 +191,13 @@ class MainActivity : FragmentActivity() {
             val layoutDirection = if (isRtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
             val isInPipMode by _isInPipMode
             val pendingShortcutIntent by _pendingShortcutIntent
+            val deviceProfile = remember(currentConfig) { detectDeviceFormFactorProfile(this@MainActivity) }
 
             CompositionLocalProvider(
                 androidx.compose.ui.platform.LocalContext provides localizedContext,
                 androidx.compose.ui.platform.LocalLayoutDirection provides layoutDirection,
-                LocalActivityResultRegistryOwner provides this@MainActivity
+                LocalActivityResultRegistryOwner provides this@MainActivity,
+                LocalDeviceProfile provides deviceProfile
             ) {
                 key(preferences.appLanguage) {
                     ToWatchTheme(
@@ -626,13 +632,22 @@ fun MainAppContent(
 
         CompositionLocalProvider(
             LocalDockBottomPadding provides dockBottomClearance,
-            LocalScrollToTopFlow provides scrollToTopFlow
+            LocalScrollToTopFlow provides scrollToTopFlow,
+            LocalAdaptiveMetrics provides metrics
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                val tvOverscanModifier = if (metrics.isTv && !isPlayerScreen && !isInPipMode) {
+                    Modifier.padding(
+                        horizontal = metrics.overscanHorizontal,
+                        vertical = metrics.overscanVertical
+                    )
+                } else {
+                    Modifier
+                }
+                Row(modifier = Modifier.fillMaxSize().then(tvOverscanModifier)) {
                     // Left NavigationRail for Medium / Expanded / Landscape Devices (Foldables, Tablets, Landscape Phones)
                     if (useRail) {
                         val railScrollState = rememberScrollState()
@@ -689,7 +704,9 @@ fun MainAppContent(
                                                 selectTopTab(screen)
                                             }
                                         },
-                                        modifier = Modifier.testTag("rail_item_${screen.route}")
+                                        modifier = Modifier
+                                            .tvFocusHighlight(shape = RoundedCornerShape(14.dp))
+                                            .testTag("rail_item_${screen.route}")
                                     )
                                 }
                             }
@@ -837,6 +854,12 @@ fun MainAppContent(
                                             onFolderClick = { folderName ->
                                                 navController.navigate(Screen.folderDetailRoute(folderName))
                                             },
+                                            onVideoClick = { video ->
+                                                navController.navigate(Screen.playerRoute(video.id))
+                                            },
+                                            onNavigateToShare = {
+                                                navController.navigate(Screen.ROUTE_SHARE)
+                                            },
                                             onSettingsClick = openSettingsScreen
                                         )
                                     }
@@ -896,6 +919,12 @@ fun MainAppContent(
                                             onBack = { navController.popBackStack() },
                                             onPlaylistClick = { playlistId, playlistName ->
                                                 navController.navigate(Screen.playlistDetailRoute(playlistId, playlistName))
+                                            },
+                                            onVideoClick = { video ->
+                                                navController.navigate(Screen.playerRoute(video.id))
+                                            },
+                                            onNavigateToShare = {
+                                                navController.navigate(Screen.ROUTE_SHARE)
                                             }
                                         )
                                     }

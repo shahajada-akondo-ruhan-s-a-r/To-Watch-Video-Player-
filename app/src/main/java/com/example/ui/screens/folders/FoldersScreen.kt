@@ -54,6 +54,7 @@ import com.example.ui.theme.applePressScale
 import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
+import com.example.ui.theme.tvFocusHighlight
 import com.example.viewmodel.ToWatchViewModel
 import kotlinx.coroutines.launch
 
@@ -62,6 +63,8 @@ import kotlinx.coroutines.launch
 fun FoldersScreen(
     viewModel: ToWatchViewModel,
     onFolderClick: (String) -> Unit,
+    onVideoClick: (VideoEntity) -> Unit = {},
+    onNavigateToShare: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -69,9 +72,22 @@ fun FoldersScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val folderSummaries by viewModel.folderSummaries.collectAsStateWithLifecycle()
+    val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val displayConfig = remember(preferences) { VideoDisplayConfig.fromPreferences(preferences) }
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    var selectedSplitFolder by remember { mutableStateOf<String?>(null) }
+    var splitVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
     val gridState = rememberLazyGridState()
     val revealedKeys = rememberRevealedKeyRegistry()
+
+    LaunchedEffect(folderSummaries) {
+        if (folderSummaries.isNotEmpty() && folderSummaries.none { it.folderName == selectedSplitFolder }) {
+            selectedSplitFolder = folderSummaries.first().folderName
+        } else if (folderSummaries.isEmpty()) {
+            selectedSplitFolder = null
+        }
+    }
     val scrollToTopFlow = LocalScrollToTopFlow.current
     LaunchedEffect(scrollToTopFlow, reducedMotion) {
         scrollToTopFlow?.collect { route ->
@@ -167,6 +183,144 @@ fun FoldersScreen(
                                 actionLabel = "Rescan Storage",
                                 onActionClick = { viewModel.refreshLibrary() }
                             )
+                        } else if (metrics.supportsSplitPane) {
+                            val activeFolderName = selectedSplitFolder ?: folderSummaries.first().folderName
+                            val activeVideos = remember(rawVideos, activeFolderName) {
+                                rawVideos.filter { it.folderName.equals(activeFolderName, ignoreCase = true) }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("folders_split_pane")
+                            ) {
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    columns = GridCells.Fixed(1),
+                                    modifier = Modifier
+                                        .width(if (metrics.isTv) 360.dp else 340.dp)
+                                        .fillMaxHeight()
+                                        .elasticOverscrollContainer(isVertical = true),
+                                    contentPadding = PaddingValues(
+                                        start = metrics.horizontalPadding,
+                                        end = 14.dp,
+                                        top = 12.dp,
+                                        bottom = dockBottomPadding
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item(key = "folders_split_header") {
+                                        val totalBytes = remember(folderSummaries) {
+                                            MediaRepository.formatBytes(folderSummaries.sumOf { it.totalSizeBytes })
+                                        }
+                                        ToWatchEditorialHeader(
+                                            title = "Directories",
+                                            subtitle = "${folderSummaries.size} folders • $totalBytes total",
+                                            modifier = Modifier.padding(bottom = 2.dp)
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        items = folderSummaries,
+                                        key = { _, folder -> folder.folderName },
+                                        contentType = { _, _ -> "folder_card" }
+                                    ) { index, folder ->
+                                        FolderCard(
+                                            folder = folder,
+                                            isSelected = folder.folderName == activeFolderName,
+                                            onClick = { selectedSplitFolder = folder.folderName },
+                                            modifier = Modifier
+                                                .scrollRevealItem(
+                                                    key = "folder_split_${folder.folderName}",
+                                                    index = index,
+                                                    registry = revealedKeys
+                                                )
+                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                        )
+                                    }
+                                }
+                                VerticalDivider(
+                                    thickness = 0.8.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = activeFolderName,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${activeVideos.size} videos",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (activeVideos.isNotEmpty()) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    viewModel.playQueue(activeVideos, 0)
+                                                    onVideoClick(activeVideos.first())
+                                                },
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .tvFocusHighlight(shape = RoundedCornerShape(24.dp))
+                                            ) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Play All")
+                                            }
+                                        }
+                                    }
+                                    if (activeVideos.isEmpty()) {
+                                        MinimalEmptyState(
+                                            icon = Icons.Default.FolderOpen,
+                                            title = "Folder is Empty",
+                                            subtitle = "No visible videos remain in this folder."
+                                        )
+                                    } else {
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(if (metrics.isTv) 2 else 1),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .elasticOverscrollContainer(isVertical = true),
+                                            contentPadding = PaddingValues(
+                                                start = metrics.horizontalPadding,
+                                                end = metrics.horizontalPadding,
+                                                top = 4.dp,
+                                                bottom = dockBottomPadding
+                                            ),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            itemsIndexed(
+                                                items = activeVideos,
+                                                key = { _, video -> video.id },
+                                                contentType = { _, _ -> "split_video_row" }
+                                            ) { _, video ->
+                                                VideoListRow(
+                                                    video = video,
+                                                    onClick = { onVideoClick(video) },
+                                                    onMoreClick = { splitVideoForAction = video },
+                                                    displayConfig = displayConfig,
+                                                    horizontalMargin = 0.dp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             LazyVerticalGrid(
                                 state = gridState,
@@ -236,12 +390,22 @@ fun FoldersScreen(
             }
         }
     }
+    splitVideoForAction?.let { video ->
+        VideoOptionsBottomSheet(
+            video = video,
+            viewModel = viewModel,
+            onDismiss = { splitVideoForAction = null },
+            onPlay = { onVideoClick(video) },
+            onNavigateToShare = onNavigateToShare
+        )
+    }
 }
 
 @Composable
 fun FolderCard(
     folder: FolderSummary,
     onClick: () -> Unit,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -250,6 +414,7 @@ fun FolderCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .tvFocusHighlight(shape = ToWatchGlass.CardShape)
             .applePressScale(interactionSource, pressedScale = 0.978f)
             .clip(ToWatchGlass.CardShape)
             .clickable(
@@ -261,8 +426,8 @@ fun FolderCard(
             }
             .testTag("folder_card_${folder.folderName}"),
         shape = ToWatchGlass.CardShape,
-        colors = ToWatchGlass.cardColors(),
-        border = ToWatchGlass.optionalCardBorder(),
+        colors = ToWatchGlass.cardColors(emphasized = isSelected),
+        border = ToWatchGlass.optionalCardBorder(selected = isSelected),
         elevation = ToWatchGlass.cardElevation()
     ) {
         Row(

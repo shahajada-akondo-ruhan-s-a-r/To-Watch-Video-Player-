@@ -79,9 +79,11 @@ import com.example.share.ShareNetworkStatus
 import com.example.ui.theme.AdaptiveMetrics
 import com.example.ui.theme.AppWidthClass
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalDeviceProfile
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
+import com.example.ui.theme.tvFocusHighlight
 
 @Composable
 fun ShareHubMainDashboard(
@@ -97,6 +99,7 @@ fun ShareHubMainDashboard(
     modifier: Modifier = Modifier
 ) {
     val isWideSplit = metrics.widthClass == AppWidthClass.EXPANDED ||
+        metrics.widthClass == AppWidthClass.TV_10FT ||
         (metrics.isLandscape && metrics.widthClass != AppWidthClass.COMPACT)
 
     Column(
@@ -669,6 +672,7 @@ private fun QuickPairActionStrip(
                 .padding(ToWatchGlass.CardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val showCameraQr = LocalDeviceProfile.current.showQrQuickAction
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -681,7 +685,7 @@ private fun QuickPairActionStrip(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "QR • Radar • Manual IP",
+                    text = if (showCameraQr) "QR • Radar • Manual IP" else "Radar • Manual IP",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = JetBrainsMonoFontFamily,
                     color = MaterialTheme.colorScheme.primary
@@ -695,17 +699,19 @@ private fun QuickPairActionStrip(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        QuickPairActionButton(
-                            label = "Scan QR",
-                            icon = Icons.Default.QrCodeScanner,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onScanQrClick()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("share_dash_scan_qr_btn")
-                        )
+                        if (showCameraQr) {
+                            QuickPairActionButton(
+                                label = "Scan QR",
+                                icon = Icons.Default.QrCodeScanner,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onScanQrClick()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("share_dash_scan_qr_btn")
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -739,17 +745,19 @@ private fun QuickPairActionStrip(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        QuickPairActionButton(
-                            label = "Scan QR",
-                            icon = Icons.Default.QrCodeScanner,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onScanQrClick()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("share_dash_scan_qr_btn")
-                        )
+                        if (showCameraQr) {
+                            QuickPairActionButton(
+                                label = "Scan QR",
+                                icon = Icons.Default.QrCodeScanner,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onScanQrClick()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("share_dash_scan_qr_btn")
+                            )
+                        }
                         QuickPairActionButton(
                             label = "Radar",
                             icon = Icons.Default.Sensors,
@@ -794,6 +802,7 @@ private fun QuickPairActionButton(
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         modifier = modifier
             .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+            .tvFocusHighlight(shape = CircleShape)
             .applePressScale(interactionSource, pressedScale = 0.95f)
     ) {
         Icon(

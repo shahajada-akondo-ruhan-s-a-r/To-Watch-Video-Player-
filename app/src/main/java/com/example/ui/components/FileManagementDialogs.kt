@@ -17,7 +17,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +26,7 @@ import com.example.data.repository.FolderSummary
 import com.example.data.repository.MediaRepository
 import com.example.player.PlayerGestureMath
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.rememberResponsiveContainerHeightDp
 
 @Composable
 fun RenameVideoDialog(
@@ -50,7 +50,7 @@ fun RenameVideoDialog(
         },
         text = {
             val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
-                LocalConfiguration.current.screenHeightDp.toFloat()
+                rememberResponsiveContainerHeightDp()
             ).dp
             Column(
                 modifier = Modifier
@@ -231,7 +231,7 @@ fun MoveCopyFolderPickerDialog(
                     Text("No folders found. Create one above.")
                 }
             } else {
-                val maxSheetListH = (LocalConfiguration.current.screenHeightDp * 0.56f).coerceAtLeast(160f).dp
+                val maxSheetListH = (rememberResponsiveContainerHeightDp() * 0.56f).coerceAtLeast(160f).dp
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
@@ -320,7 +320,7 @@ fun DeleteConfirmationDialog(
         },
         text = {
             val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
-                LocalConfiguration.current.screenHeightDp.toFloat()
+                rememberResponsiveContainerHeightDp()
             ).dp
             Column(
                 modifier = Modifier
@@ -410,7 +410,7 @@ fun BatchDeleteConfirmationDialog(
         },
         text = {
             val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
-                LocalConfiguration.current.screenHeightDp.toFloat()
+                rememberResponsiveContainerHeightDp()
             ).dp
             Column(
                 modifier = Modifier

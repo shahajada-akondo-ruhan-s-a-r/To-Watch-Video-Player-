@@ -103,6 +103,7 @@ import com.example.ui.components.VideoThumbnail
 import com.example.ui.theme.AdaptiveMetrics
 import com.example.ui.theme.AppWidthClass
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalDeviceProfile
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ScrollToTopPill
@@ -110,6 +111,7 @@ import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
+import com.example.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.launch
 
 internal fun formatVideoCountLabel(count: Int): String =
@@ -497,6 +499,7 @@ fun HostingSenderView(
     var selectedTab by remember { mutableStateOf(SenderPreviewTab.QR_CODE) }
 
     val useTwoPane = metrics.widthClass == AppWidthClass.EXPANDED ||
+        metrics.widthClass == AppWidthClass.TV_10FT ||
         (metrics.isLandscape && metrics.widthClass != AppWidthClass.COMPACT)
     val qrSize = if (metrics.isShortHeight) 160.dp else 196.dp
     val senderRadarSize = if (metrics.isShortHeight) 168.dp else 204.dp
@@ -1150,6 +1153,7 @@ fun RadarScanningReceiverView(
     modifier: Modifier = Modifier
 ) {
     val useTwoPane = metrics.widthClass == AppWidthClass.EXPANDED ||
+        metrics.widthClass == AppWidthClass.TV_10FT ||
         (metrics.isLandscape && metrics.widthClass != AppWidthClass.COMPACT)
     val radarSize = if (metrics.isShortHeight) 204.dp else 264.dp
 
@@ -1354,26 +1358,30 @@ private fun ReceiverActionControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Button(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onScanQrClick()
-                },
-                interactionSource = scanInteraction,
-                shape = CircleShape,
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
-                    .applePressScale(scanInteraction, pressedScale = 0.96f)
-                    .testTag("share_scan_qr_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.QrCodeScanner,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Scan QR", maxLines = 1, softWrap = false)
+            val showCameraQr = LocalDeviceProfile.current.showQrQuickAction
+            if (showCameraQr) {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onScanQrClick()
+                    },
+                    interactionSource = scanInteraction,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                        .tvFocusHighlight(shape = CircleShape)
+                        .applePressScale(scanInteraction, pressedScale = 0.96f)
+                        .testTag("share_scan_qr_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.QrCodeScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Scan QR", maxLines = 1, softWrap = false)
+                }
             }
 
             FilledTonalButton(
@@ -1386,6 +1394,7 @@ private fun ReceiverActionControls(
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                    .tvFocusHighlight(shape = CircleShape)
                     .applePressScale(manualInteraction, pressedScale = 0.96f)
                     .testTag("share_manual_ip_btn")
             ) {

@@ -44,6 +44,7 @@ import com.example.ui.components.VideoThumbnail
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.rememberResponsiveContainerHeightDp
 import com.example.ui.theme.applePressScale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,7 +84,7 @@ fun AudioTrackBottomSheet(
                         .fillMaxWidth()
                         .heightIn(
                             max = PlayerGestureMath.clampDialogScrollMaxHeightDp(
-                                LocalConfiguration.current.screenHeightDp.toFloat()
+                                rememberResponsiveContainerHeightDp()
                             ).dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -152,7 +153,7 @@ fun SubtitleBottomSheet(
         shape = ToWatchGlass.SheetShape,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        val maxSheetBodyHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).coerceAtLeast(180f).dp
+        val maxSheetBodyHeight = (rememberResponsiveContainerHeightDp() * 0.72f).coerceAtLeast(180f).dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -891,7 +892,7 @@ fun SleepTimerDialog(
         title = { Text("Playback Sleep Timer") },
         text = {
             val maxDialogH = PlayerGestureMath.clampDialogScrollMaxHeightDp(
-                LocalConfiguration.current.screenHeightDp.toFloat()
+                rememberResponsiveContainerHeightDp()
             ).dp
             Column(
                 modifier = Modifier
@@ -1060,7 +1061,7 @@ fun NowPlayingQueueBottomSheet(
             } else {
                 val maxQueueHeight = minOf(
                     380f,
-                    LocalConfiguration.current.screenHeightDp * 0.56f
+                    rememberResponsiveContainerHeightDp() * 0.56f
                 ).coerceAtLeast(160f).dp
                 LazyColumn(
                     modifier = Modifier

@@ -73,6 +73,7 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MotionSpecs
 import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
+import com.example.ui.theme.tvFocusHighlight
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.subtleShimmerPlaceholder
 
@@ -520,6 +521,7 @@ fun VideoGridCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .tvFocusHighlight(shape = ToWatchGlass.CardShape)
             .applePressScale(interactionSource)
             .clip(ToWatchGlass.CardShape)
             .combinedClickable(
@@ -700,7 +702,7 @@ fun VideoListRow(
 
     val rowContent: @Composable () -> Unit = {
         Row(
-            modifier = (if (showContainer) Modifier else modifier.applePressScale(interactionSource, pressedScale = 0.982f))
+            modifier = (if (showContainer) Modifier else modifier.tvFocusHighlight(shape = ToWatchGlass.RowShape).applePressScale(interactionSource, pressedScale = 0.982f))
                 .fillMaxWidth()
                 .combinedClickable(
                     interactionSource = interactionSource,
@@ -884,6 +886,7 @@ fun VideoListRow(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = horizontalMargin, vertical = verticalMargin)
+                .tvFocusHighlight(shape = ToWatchGlass.RowShape)
                 .applePressScale(interactionSource, pressedScale = 0.982f)
                 .clip(ToWatchGlass.RowShape)
                 .testTag("video_list_row_${video.id}"),
