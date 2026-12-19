@@ -8,10 +8,13 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.database.entities.NetworkStreamEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.datastore.PlayerPreferences
 import com.example.data.datastore.PreferencesManager
 import com.example.data.repository.*
+import com.example.player.NetworkStreamUtils
+import com.example.player.StreamProtocol
 import com.example.player.ToWatchPlayerManager
 import com.example.security.RestoreStatus
 import com.example.security.SecureVaultManager
@@ -1540,6 +1543,26 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         durationMs: Long = 0L,
         isEnded: Boolean = false
     ) {
+        if (NetworkStreamUtils.isStreamVideoId(videoId)) {
+            val isLive = playerManager.uiState.value.isLiveStream
+            if (isLive) return
+            val streamId = NetworkStreamUtils.streamIdFromVideoId(videoId)
+            val safePos = if (isEnded) 0L else positionMs.coerceAtLeast(0L)
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    runCatching {
+                        repository.updateNetworkStreamPlayback(
+                            id = streamId,
+                            positionMs = safePos,
+                            durationMs = durationMs.coerceAtLeast(0L),
+                            isLive = false
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val normalized = ToWatchPlayerManager.normalizeProgressForPersistence(
             positionMs = positionMs,
             durationMs = durationMs,
@@ -2032,5 +2055,171 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             playerManager.pausePlayback(resetAudioOnly = false, saveProgress = false)
         }
         shareManager.release()
+    }
+
+    val networkStreams: StateFlow<List<NetworkStreamEntity>> = repository.allNetworkStreams
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun saveAndPlayNetworkStream(
+        existingId: String? = null,
+        url: String,
+        title: String? = null,
+        groupTitle: String? = null,
+        userAgent: String? = null,
+        headersText: String = "",
+        isLiveHint: Boolean = false,
+        saveToLibrary: Boolean = true,
+        playImmediately: Boolean = true,
+        onResult: (Result<VideoEntity>) -> Unit = {}
+    ) {
+        val validation = NetworkStreamUtils.validateStreamUrl(url)
+        if (!validation.isValid) {
+            onResult(Result.failure(IllegalArgumentException(validation.errorMessage ?: "Invalid stream URL")))
+            return
+        }
+        val headersMap = NetworkStreamUtils.parseCustomHeaders(headersText)
+        val headersJson = NetworkStreamUtils.headersToJson(headersMap)
+        val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: NetworkStreamUtils.deriveTitleFromUrl(validation.normalizedUrl)
+        val resolvedId = existingId?.takeIf { it.isNotBlank() }
+            ?: "ns_${validation.normalizedUrl.hashCode().toUInt().toString(16)}"
+        val resolvedLive = isLiveHint || validation.protocol == StreamProtocol.RTSP
+
+        val entity = NetworkStreamEntity(
+            id = resolvedId,
+            url = validation.normalizedUrl,
+            title = resolvedTitle,
+            protocol = validation.protocol.name,
+            groupTitle = groupTitle?.trim()?.takeIf { it.isNotEmpty() },
+            userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            headersJson = headersJson,
+            isLive = resolvedLive,
+            lastPlayedAt = if (playImmediately) System.currentTimeMillis() else 0L
+        )
+
+        viewModelScope.launch {
+            val finalEntity = if (saveToLibrary) {
+                repository.upsertNetworkStream(entity)
+            } else {
+                entity
+            }
+            val videoEntity = MediaRepository.networkStreamToVideoEntity(finalEntity)
+            if (playImmediately) {
+                val mergedHeaders = NetworkStreamUtils.jsonToHeaders(finalEntity.headersJson)
+                val resumePos = if (finalEntity.isLive) 0L else finalEntity.lastPositionMs
+                playerManager.setQueue(listOf(videoEntity), 0)
+                playerManager.playNetworkStream(
+                    video = videoEntity,
+                    userAgent = finalEntity.userAgent,
+                    headers = mergedHeaders,
+                    isLiveHint = finalEntity.isLive,
+                    startPositionMs = resumePos
+                )
+            }
+            onResult(Result.success(videoEntity))
+        }
+    }
+
+    fun playSavedNetworkStream(stream: NetworkStreamEntity, onReady: (VideoEntity) -> Unit) {
+        viewModelScope.launch {
+            val updated = stream.copy(lastPlayedAt = System.currentTimeMillis())
+            repository.upsertNetworkStream(updated)
+            val videoEntity = MediaRepository.networkStreamToVideoEntity(updated)
+            val headers = NetworkStreamUtils.jsonToHeaders(updated.headersJson)
+            val startPos = if (updated.isLive) 0L else updated.lastPositionMs
+            playerManager.setQueue(listOf(videoEntity), 0)
+            playerManager.playNetworkStream(
+                video = videoEntity,
+                userAgent = updated.userAgent,
+                headers = headers,
+                isLiveHint = updated.isLive,
+                startPositionMs = startPos
+            )
+            onReady(videoEntity)
+        }
+    }
+
+    suspend fun resolveStreamVideoById(streamVideoId: String): NetworkStreamEntity? {
+        if (!NetworkStreamUtils.isStreamVideoId(streamVideoId)) return null
+        val streamId = NetworkStreamUtils.streamIdFromVideoId(streamVideoId)
+        return repository.getNetworkStreamById(streamId)
+    }
+
+    fun toggleNetworkStreamFavorite(stream: NetworkStreamEntity) {
+        viewModelScope.launch {
+            repository.setNetworkStreamFavorite(stream.id, !stream.isFavorite)
+        }
+    }
+
+    fun toggleNetworkStreamPinned(stream: NetworkStreamEntity) {
+        viewModelScope.launch {
+            repository.setNetworkStreamPinned(stream.id, !stream.isPinned)
+        }
+    }
+
+    fun deleteNetworkStream(stream: NetworkStreamEntity) {
+        viewModelScope.launch {
+            repository.deleteNetworkStream(stream.id)
+        }
+    }
+
+    fun importM3uPlaylistFromContent(
+        content: String,
+        baseUrl: String? = null,
+        onComplete: (Result<Int>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.Default) {
+                NetworkStreamUtils.parseM3uPlaylist(content, baseUrl)
+            }
+            if (parsed.isEmpty()) {
+                onComplete(Result.failure(IllegalStateException("No playable stream entries found in playlist.")))
+                return@launch
+            }
+            val entities = parsed.mapIndexed { index, entry ->
+                NetworkStreamEntity(
+                    id = "ns_${entry.url.hashCode().toUInt().toString(16)}",
+                    url = entry.url,
+                    title = entry.title,
+                    protocol = entry.protocol.name,
+                    groupTitle = entry.groupTitle,
+                    userAgent = entry.userAgent,
+                    headersJson = NetworkStreamUtils.headersToJson(entry.headers),
+                    isLive = entry.isLive,
+                    createdAt = System.currentTimeMillis() - index
+                )
+            }
+            repository.upsertNetworkStreams(entities)
+            onComplete(Result.success(entities.size))
+        }
+    }
+
+    fun importM3uPlaylistFromUrl(
+        playlistUrl: String,
+        userAgent: String? = null,
+        headersText: String = "",
+        onComplete: (Result<Int>) -> Unit
+    ) {
+        val validation = NetworkStreamUtils.validateStreamUrl(playlistUrl)
+        if (!validation.isValid) {
+            onComplete(Result.failure(IllegalArgumentException(validation.errorMessage ?: "Invalid playlist URL")))
+            return
+        }
+        val headers = NetworkStreamUtils.parseCustomHeaders(headersText)
+        viewModelScope.launch {
+            val fetched = repository.fetchRemoteText(
+                url = validation.normalizedUrl,
+                userAgent = userAgent,
+                headers = headers
+            )
+            fetched.fold(
+                onSuccess = { body ->
+                    importM3uPlaylistFromContent(body, baseUrl = validation.normalizedUrl, onComplete = onComplete)
+                },
+                onFailure = { err ->
+                    onComplete(Result.failure(err))
+                }
+            )
+        }
     }
 }

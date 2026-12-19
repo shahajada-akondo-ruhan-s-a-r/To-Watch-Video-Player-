@@ -16,8 +16,17 @@ import androidx.core.content.FileProvider
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
@@ -108,7 +117,14 @@ data class PlayerUiState(
     val hasExternalSubtitleLoaded: Boolean = false,
     val externalSubtitleName: String? = null,
     val notifyPlaybackControlsEnabled: Boolean = true,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isNetworkStream: Boolean = false,
+    val isLiveStream: Boolean = false,
+    val isBehindLiveEdge: Boolean = false,
+    val streamProtocol: StreamProtocol = StreamProtocol.UNKNOWN,
+    val retryAttempt: Int = 0,
+    val isRetryingStream: Boolean = false,
+    val streamErrorDetail: String? = null
 )
 
 @Immutable
@@ -285,6 +301,20 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private var externalSubtitleDisplayName: String? = null
     private var subtitleShiftJob: Job? = null
 
+    private var streamRetryJob: Job? = null
+    private var activeStreamUserAgent: String? = null
+    private var activeStreamHeaders: Map<String, String> = emptyMap()
+    private var activeStreamForceLive: Boolean = false
+    private val streamHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
@@ -308,24 +338,49 @@ class ToWatchPlayerManager private constructor(context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val isBuffering = playbackState == Player.STATE_BUFFERING
             val isEnded = playbackState == Player.STATE_ENDED
+            val isReady = playbackState == Player.STATE_READY
             val duration = exoPlayer.duration.coerceAtLeast(0L)
+            val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val detectedLive = exoPlayer.isCurrentMediaItemLive || activeStreamForceLive
+            val behindEdge = NetworkStreamUtils.isBehindLiveEdge(
+                isLive = detectedLive,
+                durationMs = duration,
+                positionMs = currentPos
+            )
+
+            if (isReady && (_uiState.value.isRetryingStream || _uiState.value.retryAttempt > 0 || _uiState.value.streamErrorDetail != null)) {
+                streamRetryJob?.cancel()
+                streamRetryJob = null
+                _uiState.value = _uiState.value.copy(
+                    isRetryingStream = false,
+                    retryAttempt = 0,
+                    streamErrorDetail = null,
+                    errorMessage = null
+                )
+            }
 
             _uiState.value = _uiState.value.copy(
                 isBuffering = isBuffering,
                 isEnded = isEnded,
-                durationMs = duration
+                durationMs = if (detectedLive && duration <= 0L) 0L else duration,
+                isLiveStream = detectedLive,
+                isBehindLiveEdge = behindEdge
             )
             _progressState.value = _progressState.value.copy(
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                positionMs = currentPos,
                 durationMs = duration.takeIf { it > 0L } ?: _uiState.value.currentVideo?.duration ?: 0L,
                 bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             )
 
             if (isEnded) {
-                _uiState.value.currentVideo?.id?.let { vid ->
+                val state = _uiState.value
+                if (state.isLiveStream) {
+                    scheduleStreamRetryIfEligible("Live stream interrupted")
+                    return
+                }
+                state.currentVideo?.id?.let { vid ->
                     dispatchPositionSave(vid, duration, duration, true)
                 }
-                val state = _uiState.value
                 if (state.sleepTimerModeEndOfVideo) {
                     exoPlayer.pause()
                     _uiState.value = state.copy(
@@ -373,10 +428,87 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: error.localizedMessage
+                ?: error.errorCodeName
+            if (_uiState.value.isNetworkStream && scheduleStreamRetryIfEligible(detail)) {
+                return
+            }
             _uiState.value = _uiState.value.copy(
-                errorMessage = "Playback Error: ${error.localizedMessage ?: "Unknown media error"}"
+                isRetryingStream = false,
+                isBuffering = false,
+                errorMessage = "Playback Error: $detail",
+                streamErrorDetail = detail
             )
         }
+    }
+
+    private fun scheduleStreamRetryIfEligible(detail: String): Boolean {
+        val state = _uiState.value
+        val video = state.currentVideo ?: return false
+        if (!NetworkStreamUtils.shouldAutoRetryStreamError(state.isNetworkStream, state.retryAttempt)) {
+            return false
+        }
+        val nextAttempt = state.retryAttempt + 1
+        val delayMs = NetworkStreamUtils.computeStreamRetryDelayMs(nextAttempt)
+        streamRetryJob?.cancel()
+        _uiState.value = state.copy(
+            retryAttempt = nextAttempt,
+            isRetryingStream = true,
+            isBuffering = true,
+            errorMessage = null,
+            streamErrorDetail = detail
+        )
+        streamRetryJob = scope.launch {
+            delay(delayMs)
+            if (_uiState.value.currentVideo?.id == video.id) {
+                val resumePos = if (_uiState.value.isLiveStream) C.TIME_UNSET else exoPlayer.currentPosition.coerceAtLeast(0L)
+                prepareAndPlayNetworkSource(
+                    video = video,
+                    startPositionMs = resumePos,
+                    userAgent = activeStreamUserAgent,
+                    headers = activeStreamHeaders
+                )
+            }
+        }
+        return true
+    }
+
+    fun retryCurrentPlayback() {
+        val video = _uiState.value.currentVideo ?: return
+        streamRetryJob?.cancel()
+        streamRetryJob = null
+        if (_uiState.value.isNetworkStream) {
+            _uiState.value = _uiState.value.copy(
+                retryAttempt = 0,
+                isRetryingStream = false,
+                errorMessage = null,
+                streamErrorDetail = null,
+                isBuffering = true
+            )
+            val startPos = if (_uiState.value.isLiveStream) C.TIME_UNSET else exoPlayer.currentPosition.coerceAtLeast(0L)
+            prepareAndPlayNetworkSource(
+                video = video,
+                startPositionMs = startPos,
+                userAgent = activeStreamUserAgent,
+                headers = activeStreamHeaders
+            )
+        } else {
+            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            _uiState.value = _uiState.value.copy(errorMessage = null, streamErrorDetail = null)
+            exoPlayer.prepare()
+            if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+            exoPlayer.play()
+        }
+    }
+
+    fun jumpToLive() {
+        if (!_uiState.value.isLiveStream) return
+        try {
+            exoPlayer.seekToDefaultPosition()
+            exoPlayer.play()
+            _uiState.value = _uiState.value.copy(isBehindLiveEdge = false)
+        } catch (_: Exception) {}
     }
 
     val exoPlayer: ExoPlayer by lazy {
@@ -384,15 +516,27 @@ class ToWatchPlayerManager private constructor(context: Context) {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
 
+        // Balanced buffers for fast stream startup and resilient rebuffer recovery on flaky Wi-Fi
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 12_000,
+                /* maxBufferMs = */ 60_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_500
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
         ExoPlayer.Builder(appContext, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
@@ -618,6 +762,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
     private fun dispatchPositionSave(vid: String, posMs: Long, durMs: Long, isEnded: Boolean) {
         if (isVideoSuppressed(vid)) return
+        if (_uiState.value.isLiveStream) return
         val customHandler = onSavePositionRequest
         if (customHandler != null) {
             customHandler.invoke(vid, posMs, durMs, isEnded)
@@ -907,13 +1052,34 @@ class ToWatchPlayerManager private constructor(context: Context) {
             externalSubtitleRawText = null
             externalSubtitleDisplayName = null
         }
+        val isNetworkUrl = NetworkStreamUtils.isStreamVideoId(video.id) ||
+            video.uri.startsWith("http://", ignoreCase = true) ||
+            video.uri.startsWith("https://", ignoreCase = true) ||
+            video.uri.startsWith("rtsp://", ignoreCase = true) ||
+            video.uri.startsWith("rtsps://", ignoreCase = true)
+        if (!isNetworkUrl) {
+            streamRetryJob?.cancel()
+            streamRetryJob = null
+            activeStreamUserAgent = null
+            activeStreamHeaders = emptyMap()
+            activeStreamForceLive = false
+        }
+        val detectedProto = if (isNetworkUrl) NetworkStreamUtils.detectStreamProtocol(video.uri) else StreamProtocol.UNKNOWN
+
         _uiState.value = _uiState.value.copy(
             currentVideo = video,
             currentPositionMs = safeStart,
             isAudioOnly = effectiveAudioOnly,
             isPreparingVaultVideo = false,
             errorMessage = null,
+            streamErrorDetail = null,
+            isRetryingStream = false,
+            retryAttempt = 0,
             isEnded = false,
+            isNetworkStream = isNetworkUrl,
+            isLiveStream = if (isNetworkUrl) activeStreamForceLive || detectedProto == StreamProtocol.RTSP else false,
+            isBehindLiveEdge = false,
+            streamProtocol = detectedProto,
             hasExternalSubtitleLoaded = if (isDifferentVideo) false else _uiState.value.hasExternalSubtitleLoaded,
             externalSubtitleName = if (isDifferentVideo) null else _uiState.value.externalSubtitleName,
             lastSelectedSubtitleTrackId = if (isDifferentVideo) null else _uiState.value.lastSelectedSubtitleTrackId,
@@ -937,12 +1103,14 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 .setDisplayTitle("Private Video")
                 .build()
         } else {
-            MediaMetadata.Builder()
+            val builder = MediaMetadata.Builder()
                 .setTitle(video.title)
-                .setArtist(video.folderName.ifBlank { "To Watch" })
+                .setArtist(video.folderName.ifBlank { if (isNetworkUrl) "Network Stream" else "To Watch" })
                 .setDisplayTitle(video.title)
-                .setArtworkUri(Uri.parse(video.uri))
-                .build()
+            if (!isNetworkUrl) {
+                builder.setArtworkUri(Uri.parse(video.uri))
+            }
+            builder.build()
         }
 
         val mediaItem = MediaItem.Builder()
@@ -955,9 +1123,18 @@ class ToWatchPlayerManager private constructor(context: Context) {
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, effectiveAudioOnly)
             .build()
 
-        exoPlayer.setMediaItem(mediaItem, safeStart)
-        exoPlayer.prepare()
-        exoPlayer.play()
+        if (isNetworkUrl) {
+            prepareAndPlayNetworkSource(
+                video = video,
+                startPositionMs = if (activeStreamForceLive) C.TIME_UNSET else safeStart,
+                userAgent = activeStreamUserAgent,
+                headers = activeStreamHeaders
+            )
+        } else {
+            exoPlayer.setMediaItem(mediaItem, safeStart)
+            exoPlayer.prepare()
+            exoPlayer.play()
+        }
 
         if (effectiveAudioOnly) {
             ensureMediaServiceConnected()
@@ -976,6 +1153,76 @@ class ToWatchPlayerManager private constructor(context: Context) {
         startProgressTracker()
         updateQueueState()
         ToWatchMiniPlayerWidgetProvider.notifyStateChanged(appContext)
+    }
+
+    fun playNetworkStream(
+        video: VideoEntity,
+        userAgent: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        isLiveHint: Boolean = false,
+        startPositionMs: Long = 0L
+    ) {
+        streamRetryJob?.cancel()
+        streamRetryJob = null
+        activeStreamUserAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() }
+        activeStreamHeaders = headers.filterKeys { it.isNotBlank() }.filterValues { it.isNotBlank() }
+        activeStreamForceLive = isLiveHint
+        playVideo(video, startPositionMs = if (isLiveHint) 0L else startPositionMs)
+    }
+
+    private fun prepareAndPlayNetworkSource(
+        video: VideoEntity,
+        startPositionMs: Long,
+        userAgent: String?,
+        headers: Map<String, String>
+    ) {
+        val uri = Uri.parse(video.uri)
+        val protocol = NetworkStreamUtils.detectStreamProtocol(video.uri)
+        val mergedHeaders = NetworkStreamUtils.mergeUserAgentAndHeaders(userAgent, headers)
+        val effectiveUserAgent = mergedHeaders.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value ?: "ToWatch/0.0.8 (Android)"
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(video.title)
+            .setArtist(video.folderName.ifBlank { "Network Stream" })
+            .setDisplayTitle(video.title)
+            .build()
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+            .build()
+
+        val httpFactory = OkHttpDataSource.Factory(streamHttpClient)
+            .setUserAgent(effectiveUserAgent)
+            .apply {
+                val extraHeaders = mergedHeaders.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                if (extraHeaders.isNotEmpty()) {
+                    setDefaultRequestProperties(extraHeaders)
+                }
+            }
+
+        val mediaSource: MediaSource = when (protocol) {
+            StreamProtocol.HLS -> HlsMediaSource.Factory(httpFactory)
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(mediaItem)
+            StreamProtocol.DASH -> DashMediaSource.Factory(httpFactory)
+                .createMediaSource(mediaItem)
+            StreamProtocol.RTSP -> RtspMediaSource.Factory()
+                .setForceUseRtpTcp(false)
+                .setTimeoutMs(10_000L)
+                .createMediaSource(mediaItem)
+            else -> ProgressiveMediaSource.Factory(httpFactory)
+                .createMediaSource(mediaItem)
+        }
+
+        if (startPositionMs != C.TIME_UNSET && startPositionMs > 0L) {
+            exoPlayer.setMediaSource(mediaSource, startPositionMs)
+        } else {
+            exoPlayer.setMediaSource(mediaSource)
+        }
+        exoPlayer.prepare()
+        exoPlayer.play()
     }
 
     fun setNotifyPlaybackControlsEnabled(enabled: Boolean) {
@@ -1543,6 +1790,12 @@ class ToWatchPlayerManager private constructor(context: Context) {
                     durationMs = dur,
                     bufferedPositionMs = buf
                 )
+                if (_uiState.value.isLiveStream) {
+                    val behind = NetworkStreamUtils.isBehindLiveEdge(true, dur, pos)
+                    if (behind != _uiState.value.isBehindLiveEdge) {
+                        _uiState.value = _uiState.value.copy(isBehindLiveEdge = behind)
+                    }
+                }
                 val currentSecond = pos / 1000L
                 if (currentSecond != lastWidgetSecond) {
                     lastWidgetSecond = currentSecond
@@ -1568,6 +1821,8 @@ class ToWatchPlayerManager private constructor(context: Context) {
     fun resetTimersForTesting() {
         upNextCountdownJob?.cancel()
         upNextCountdownJob = null
+        streamRetryJob?.cancel()
+        streamRetryJob = null
         stopProgressTracker()
         sleepTimerJob?.cancel()
         sleepTimerJob = null

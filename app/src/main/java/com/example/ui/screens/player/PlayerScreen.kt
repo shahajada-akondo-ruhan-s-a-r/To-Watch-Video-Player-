@@ -125,6 +125,7 @@ import com.example.ui.theme.MotionStyle
 import com.example.ui.theme.ToWatchGlass
 import com.example.ui.theme.applePressScale
 import com.example.ui.theme.computeAdaptiveMetrics
+import com.example.ui.theme.tvFocusHighlight
 import com.example.utils.LocaleHelper
 import com.example.utils.findActivity
 import com.example.viewmodel.ToWatchViewModel
@@ -152,15 +153,19 @@ fun PlayerScreen(
     val playerState by playerManager.uiState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
 
-    // Find current video (including encrypted vault videos)
+    // Find current video (including encrypted vault videos and network streams)
     val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
+    val networkStreams by viewModel.networkStreams.collectAsStateWithLifecycle()
     val allVideos = remember(rawVideos, hiddenVideos) { rawVideos + hiddenVideos }
     var hasInitializedQueue by remember(videoId) { mutableStateOf(false) }
-    val currentVideo = remember(allVideos, videoId, playerState.currentVideo, hasInitializedQueue) {
+    val currentVideo = remember(allVideos, networkStreams, videoId, playerState.currentVideo, hasInitializedQueue) {
         val active = playerState.currentVideo
         if (active != null && (active.id == videoId || hasInitializedQueue)) {
             active
+        } else if (NetworkStreamUtils.isStreamVideoId(videoId)) {
+            val streamId = NetworkStreamUtils.streamIdFromVideoId(videoId)
+            networkStreams.find { it.id == streamId }?.let { MediaRepository.networkStreamToVideoEntity(it) }
         } else {
             allVideos.find { it.id == videoId }
         }
@@ -375,6 +380,26 @@ fun PlayerScreen(
         if (!hasInitializedQueue) {
             val activeState = playerManager.uiState.value
             if (activeState.currentVideo?.id == videoId && playerManager.exoPlayer.mediaItemCount > 0) {
+                hasInitializedQueue = true
+                return@LaunchedEffect
+            }
+            if (NetworkStreamUtils.isStreamVideoId(videoId)) {
+                val streamEntity = viewModel.resolveStreamVideoById(videoId) ?: return@LaunchedEffect
+                val videoEntity = MediaRepository.networkStreamToVideoEntity(streamEntity)
+                val headers = NetworkStreamUtils.jsonToHeaders(streamEntity.headersJson)
+                val startPos = if (streamEntity.isLive) 0L else ToWatchPlayerManager.computeSanitizedResumePosition(
+                    savedPositionMs = streamEntity.lastPositionMs,
+                    durationMs = streamEntity.durationMs,
+                    autoResume = preferences.autoResume
+                )
+                playerManager.setQueue(listOf(videoEntity), 0)
+                playerManager.playNetworkStream(
+                    video = videoEntity,
+                    userAgent = streamEntity.userAgent,
+                    headers = headers,
+                    isLiveHint = streamEntity.isLive,
+                    startPositionMs = startPos
+                )
                 hasInitializedQueue = true
                 return@LaunchedEffect
             }
@@ -2273,7 +2298,56 @@ fun PlayerScreen(
                         val formatTag = currentVideo?.format?.trim()?.uppercase()?.takeIf { it.isNotBlank() && it != "UNKNOWN" } ?: "MP4"
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (!resTag.isNullOrBlank()) {
+                            if (playerState.isLiveStream) {
+                                val pulseTransition = rememberInfiniteTransition(label = "live_pulse")
+                                val dotAlpha by pulseTransition.animateFloat(
+                                    initialValue = 1f,
+                                    targetValue = 0.35f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(750, easing = LinearEasing),
+                                        repeatMode = RepeatMode.Reverse
+                                    ),
+                                    label = "live_dot_alpha"
+                                )
+                                Surface(
+                                    color = if (playerState.isBehindLiveEdge) Color(0xFF475569).copy(alpha = 0.85f) else Color(0xFFEF4444),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier
+                                        .tvFocusHighlight(shape = RoundedCornerShape(4.dp))
+                                        .clickable(enabled = playerState.isBehindLiveEdge) {
+                                            playerManager.jumpToLive()
+                                        }
+                                        .testTag("player_live_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .alpha(if (playerState.isBehindLiveEdge) 1f else dotAlpha)
+                                                .clip(CircleShape)
+                                                .background(if (playerState.isBehindLiveEdge) Color(0xFFEF4444) else Color.White)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (playerState.isBehindLiveEdge) "GO LIVE" else "LIVE",
+                                            style = TextStyle(
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                lineHeight = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.4.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                            } else if (!resTag.isNullOrBlank()) {
                                 Surface(
                                     color = Color.White.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(4.dp)
@@ -2296,7 +2370,11 @@ fun PlayerScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                             }
                             Text(
-                                text = formatTag,
+                                text = if (playerState.isNetworkStream && playerState.streamProtocol != StreamProtocol.UNKNOWN) {
+                                    playerState.streamProtocol.displayLabel
+                                } else {
+                                    formatTag
+                                },
                                 style = TextStyle(
                                     color = Color.White.copy(alpha = 0.78f),
                                     fontSize = 11.sp,
@@ -2307,6 +2385,28 @@ fun PlayerScreen(
                                 maxLines = 1,
                                 softWrap = false
                             )
+                            if (playerState.isRetryingStream) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier.testTag("player_retrying_chip")
+                                ) {
+                                    Text(
+                                        text = "Retrying ${playerState.retryAttempt}/${NetworkStreamUtils.MAX_AUTO_RETRIES}...",
+                                        style = TextStyle(
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -3181,17 +3281,41 @@ fun PlayerScreen(
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = {
-                                    viewModel.handlePlayerScreenExited()
-                                    onBack()
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("player_error_back_btn")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Go Back")
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.handlePlayerScreenExited()
+                                        onBack()
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .tvFocusHighlight(shape = CircleShape)
+                                        .testTag("player_error_back_btn")
+                                ) {
+                                    Text("Go Back", color = Color.White)
+                                }
+                                Button(
+                                    onClick = {
+                                        playerManager.retryCurrentPlayback()
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .tvFocusHighlight(shape = CircleShape)
+                                        .testTag("player_error_retry_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry")
+                                }
                             }
                         }
                     }

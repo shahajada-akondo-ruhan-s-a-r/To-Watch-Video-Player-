@@ -698,7 +698,7 @@ class VaultSmartCategoriesHistoryRobolectricTest {
             app,
             ToWatchDatabase::class.java,
             dbFile.absolutePath
-        ).addMigrations(ToWatchDatabase.MIGRATION_1_2)
+        ).addMigrations(ToWatchDatabase.MIGRATION_1_2, ToWatchDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 

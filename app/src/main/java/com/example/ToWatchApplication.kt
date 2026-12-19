@@ -28,13 +28,13 @@ class ToWatchApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.28)
+                    .maxSizePercent(0.22)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "coil_image_cache"))
-                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .maxSizeBytes(64L * 1024L * 1024L)
                     .build()
             }
             .bitmapConfig(Bitmap.Config.RGB_565)

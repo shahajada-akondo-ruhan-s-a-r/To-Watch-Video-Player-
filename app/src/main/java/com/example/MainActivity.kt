@@ -93,6 +93,7 @@ import com.example.ui.screens.library.StorageAnalyzerScreen
 import com.example.ui.screens.player.PlayerScreen
 import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.share.ShareHubScreen
+import com.example.ui.screens.streams.NetworkStreamsScreen
 import com.example.ui.screens.videos.VideosScreen
 import com.example.ui.theme.AdaptiveContainer
 import com.example.ui.theme.LocalAdaptiveMetrics
@@ -612,7 +613,8 @@ fun MainAppContent(
             currentRoute == Screen.ROUTE_FOLDER_DETAIL ||
             currentRoute == Screen.ROUTE_PLAYLISTS ||
             currentRoute == Screen.ROUTE_PLAYLIST_DETAIL ||
-            currentRoute == Screen.ROUTE_SEARCH
+            currentRoute == Screen.ROUTE_SEARCH ||
+            currentRoute == Screen.ROUTE_STREAMS
         val showChrome = isTopLevelRoute && !isPlayerScreen && !isInPipMode
         val isPrivateActive = playerState.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
         val showMiniAudioBar = isMiniBarAllowedRoute && !isPlayerScreen && !isInPipMode &&
@@ -826,6 +828,9 @@ fun MainAppContent(
                                             onNavigateToVault = {
                                                 navController.navigate(Screen.ROUTE_PRIVATE_VAULT)
                                             },
+                                            onNavigateToStreams = {
+                                                navController.navigate(Screen.ROUTE_STREAMS)
+                                            },
                                             mediaAccessLevel = permissionAudit.mediaAccessLevel,
                                             hasDeclinedMediaPermission = hasDeclinedMediaPermission,
                                             onRequestMediaPermission = { requestMediaPermission() },
@@ -904,6 +909,9 @@ fun MainAppContent(
                                             },
                                             onNavigateToShare = {
                                                 navController.navigate(Screen.ROUTE_SHARE)
+                                            },
+                                            onNavigateToStreams = {
+                                                navController.navigate(Screen.ROUTE_STREAMS)
                                             },
                                             onOpenFileClick = {
                                                 dockVideoPickerLauncher.launch(arrayOf("video/*"))
@@ -1039,6 +1047,17 @@ fun MainAppContent(
                                             viewModel = viewModel,
                                             onBack = { navController.popBackStack() },
                                             onPlayVideo = { video ->
+                                                navController.navigate(Screen.playerRoute(video.id))
+                                            }
+                                        )
+                                    }
+
+                                    // Network Streams Destination
+                                    composable(Screen.ROUTE_STREAMS) {
+                                        NetworkStreamsScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navController.popBackStack() },
+                                            onVideoClick = { video ->
                                                 navController.navigate(Screen.playerRoute(video.id))
                                             }
                                         )

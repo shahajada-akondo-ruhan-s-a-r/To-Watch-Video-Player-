@@ -75,3 +75,24 @@ data class SubtitlePreferenceEntity(
     val backgroundColorHex: String = "#80000000",
     val syncDelayMs: Long = 0L
 )
+
+@Immutable
+@Entity(tableName = "network_streams")
+data class NetworkStreamEntity(
+    @PrimaryKey
+    val id: String,
+    val url: String,
+    val title: String,
+    val protocol: String = "HTTP",
+    val groupTitle: String? = null,
+    val userAgent: String? = null,
+    val headersJson: String = "",
+    val isFavorite: Boolean = false,
+    val isPinned: Boolean = false,
+    val isLive: Boolean = false,
+    val lastPlayedAt: Long = 0L,
+    val lastPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

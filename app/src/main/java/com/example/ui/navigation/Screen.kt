@@ -33,6 +33,7 @@ sealed class Screen(
         const val ROUTE_PLAYLISTS = "playlists"
         const val ROUTE_PLAYLIST_DETAIL = "playlist_detail/{playlistId}/{playlistName}"
         const val ROUTE_SHARE = "share_hub"
+        const val ROUTE_STREAMS = "network_streams"
 
         fun playerRoute(videoId: String): String = "player/${Uri.encode(videoId)}"
         fun folderDetailRoute(folderName: String): String = "folder_detail/${Uri.encode(folderName)}"

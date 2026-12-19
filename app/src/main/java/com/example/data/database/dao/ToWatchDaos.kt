@@ -141,3 +141,50 @@ interface SubtitlePreferenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePreferences(preferences: SubtitlePreferenceEntity)
 }
+
+@Dao
+interface NetworkStreamDao {
+    @Query(
+        "SELECT * FROM network_streams " +
+            "ORDER BY isPinned DESC, CASE WHEN lastPlayedAt > 0 THEN 0 ELSE 1 END ASC, lastPlayedAt DESC, createdAt DESC"
+    )
+    fun observeAllStreams(): Flow<List<NetworkStreamEntity>>
+
+    @Query("SELECT * FROM network_streams WHERE id = :id LIMIT 1")
+    suspend fun getStreamById(id: String): NetworkStreamEntity?
+
+    @Query("SELECT * FROM network_streams WHERE url = :url LIMIT 1")
+    suspend fun getStreamByUrl(url: String): NetworkStreamEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStream(stream: NetworkStreamEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStreams(streams: List<NetworkStreamEntity>)
+
+    @Query("UPDATE network_streams SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun setFavorite(id: String, isFavorite: Boolean)
+
+    @Query("UPDATE network_streams SET isPinned = :isPinned WHERE id = :id")
+    suspend fun setPinned(id: String, isPinned: Boolean)
+
+    @Query(
+        "UPDATE network_streams " +
+            "SET lastPlayedAt = :timestamp, lastPositionMs = :positionMs, durationMs = :durationMs, isLive = :isLive " +
+            "WHERE id = :id"
+    )
+    suspend fun updatePlaybackState(
+        id: String,
+        timestamp: Long,
+        positionMs: Long,
+        durationMs: Long,
+        isLive: Boolean
+    )
+
+    @Query("DELETE FROM network_streams WHERE id = :id")
+    suspend fun deleteStreamById(id: String)
+
+    @Query("DELETE FROM network_streams")
+    suspend fun clearAllStreams()
+}
+

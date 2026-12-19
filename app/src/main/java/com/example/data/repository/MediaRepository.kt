@@ -134,6 +134,7 @@ class MediaRepository(private val context: Context) {
     private val historyDao = database.historyDao()
     private val playlistDao = database.playlistDao()
     private val subtitleDao = database.subtitlePreferenceDao()
+    private val networkStreamDao = database.networkStreamDao()
     private val scanner = MediaStoreScanner(context)
 
     val allVisibleVideos: Flow<List<VideoEntity>> = videoDao.getAllVisibleVideos()
@@ -144,6 +145,7 @@ class MediaRepository(private val context: Context) {
     val trashedVideos: Flow<List<VideoEntity>> = videoDao.getTrashedVideos()
     val recentHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.getRecentHistory()
     val allPlaylists: Flow<List<PlaylistEntity>> = playlistDao.getAllPlaylists()
+    val allNetworkStreams: Flow<List<NetworkStreamEntity>> = networkStreamDao.observeAllStreams()
 
     data class LibraryRefreshResult(
         val totalScannedCount: Int,
@@ -1820,6 +1822,148 @@ class MediaRepository(private val context: Context) {
                 String.format(Locale.US, "%02d:%02d:%02d", hours, min, sec)
             } else {
                 String.format(Locale.US, "%02d:%02d", min, sec)
+            }
+        }
+
+        fun networkStreamToVideoEntity(stream: NetworkStreamEntity): VideoEntity {
+            val proto = com.example.player.StreamProtocol.fromStored(stream.protocol)
+            return VideoEntity(
+                id = "stream_${stream.id}",
+                uri = stream.url,
+                title = stream.title,
+                filename = stream.title,
+                folderPath = stream.groupTitle?.takeIf { it.isNotBlank() } ?: "Network Streams",
+                folderName = stream.groupTitle?.takeIf { it.isNotBlank() } ?: "Network Streams",
+                fileSize = 0L,
+                duration = if (stream.isLive) 0L else stream.durationMs.coerceAtLeast(0L),
+                width = 0,
+                height = 0,
+                resolution = if (stream.isLive) "LIVE" else proto.displayLabel,
+                format = proto.displayLabel,
+                mimeType = when (proto) {
+                    com.example.player.StreamProtocol.HLS -> "application/x-mpegURL"
+                    com.example.player.StreamProtocol.DASH -> "application/dash+xml"
+                    com.example.player.StreamProtocol.RTSP -> "application/x-rtsp"
+                    else -> "video/*"
+                },
+                dateAdded = stream.createdAt,
+                lastPlayed = stream.lastPlayedAt,
+                playbackPosition = if (stream.isLive) 0L else stream.lastPositionMs.coerceAtLeast(0L),
+                isFavorite = stream.isFavorite,
+                isWatchLater = false,
+                isHidden = false,
+                category = "Stream"
+            )
+        }
+    }
+
+    suspend fun getNetworkStreamById(id: String): NetworkStreamEntity? = withContext(Dispatchers.IO) {
+        networkStreamDao.getStreamById(id)
+    }
+
+    suspend fun getNetworkStreamByUrl(url: String): NetworkStreamEntity? = withContext(Dispatchers.IO) {
+        networkStreamDao.getStreamByUrl(url)
+    }
+
+    suspend fun upsertNetworkStream(stream: NetworkStreamEntity): NetworkStreamEntity = withContext(Dispatchers.IO) {
+        val existing = networkStreamDao.getStreamById(stream.id)
+            ?: networkStreamDao.getStreamByUrl(stream.url)
+        val merged = if (existing != null && existing.id != stream.id) {
+            stream.copy(
+                id = existing.id,
+                isFavorite = stream.isFavorite || existing.isFavorite,
+                isPinned = stream.isPinned || existing.isPinned,
+                lastPlayedAt = maxOf(stream.lastPlayedAt, existing.lastPlayedAt),
+                lastPositionMs = if (stream.lastPositionMs > 0L) stream.lastPositionMs else existing.lastPositionMs,
+                durationMs = if (stream.durationMs > 0L) stream.durationMs else existing.durationMs,
+                createdAt = existing.createdAt
+            )
+        } else {
+            stream
+        }
+        networkStreamDao.upsertStream(merged)
+        merged
+    }
+
+    suspend fun upsertNetworkStreams(streams: List<NetworkStreamEntity>) = withContext(Dispatchers.IO) {
+        if (streams.isEmpty()) return@withContext
+        database.withTransaction {
+            val existingByUrl = mutableMapOf<String, NetworkStreamEntity>()
+            streams.forEach { entry ->
+                val prev = networkStreamDao.getStreamByUrl(entry.url)
+                if (prev != null) existingByUrl[entry.url] = prev
+            }
+            val merged = streams.map { entry ->
+                val prev = existingByUrl[entry.url]
+                if (prev != null) {
+                    entry.copy(
+                        id = prev.id,
+                        isFavorite = prev.isFavorite,
+                        isPinned = prev.isPinned,
+                        lastPlayedAt = prev.lastPlayedAt,
+                        lastPositionMs = prev.lastPositionMs,
+                        durationMs = if (prev.durationMs > 0L) prev.durationMs else entry.durationMs,
+                        createdAt = prev.createdAt
+                    )
+                } else entry
+            }
+            networkStreamDao.upsertStreams(merged)
+        }
+    }
+
+    suspend fun setNetworkStreamFavorite(id: String, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        networkStreamDao.setFavorite(id, isFavorite)
+    }
+
+    suspend fun setNetworkStreamPinned(id: String, isPinned: Boolean) = withContext(Dispatchers.IO) {
+        networkStreamDao.setPinned(id, isPinned)
+    }
+
+    suspend fun updateNetworkStreamPlayback(
+        id: String,
+        positionMs: Long,
+        durationMs: Long,
+        isLive: Boolean
+    ) = withContext(Dispatchers.IO) {
+        val safePos = if (isLive) 0L else positionMs.coerceAtLeast(0L)
+        networkStreamDao.updatePlaybackState(
+            id = id,
+            timestamp = System.currentTimeMillis(),
+            positionMs = safePos,
+            durationMs = if (isLive) 0L else durationMs.coerceAtLeast(0L),
+            isLive = isLive
+        )
+    }
+
+    suspend fun deleteNetworkStream(id: String) = withContext(Dispatchers.IO) {
+        networkStreamDao.deleteStreamById(id)
+    }
+
+    suspend fun fetchRemoteText(
+        url: String,
+        userAgent: String? = null,
+        headers: Map<String, String> = emptyMap()
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+            val reqBuilder = okhttp3.Request.Builder().url(url)
+            val merged = com.example.player.NetworkStreamUtils.mergeUserAgentAndHeaders(userAgent, headers)
+            merged.forEach { (k, v) -> reqBuilder.header(k, v) }
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("HTTP ${response.code}: ${response.message}")
+                }
+                val body = response.body ?: throw IllegalStateException("Empty response body")
+                val bytes = body.bytes()
+                if (bytes.size > 10 * 1024 * 1024) {
+                    throw IllegalStateException("Playlist file exceeds 10 MB limit")
+                }
+                String(bytes, Charsets.UTF_8)
             }
         }
     }

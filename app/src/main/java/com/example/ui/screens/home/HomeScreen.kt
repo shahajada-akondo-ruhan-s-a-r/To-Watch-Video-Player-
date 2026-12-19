@@ -87,6 +87,8 @@ import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.horizontalRevealItem
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
+import com.example.ui.theme.tvFocusHighlight
+import com.example.ui.screens.streams.AddOrEditStreamDialog
 import com.example.viewmodel.ToWatchViewModel
 import kotlinx.coroutines.launch
 
@@ -106,6 +108,7 @@ fun HomeScreen(
     onNavigateToFavorites: () -> Unit = {},
     onNavigateToPlaylists: () -> Unit = {},
     onNavigateToVault: () -> Unit = {},
+    onNavigateToStreams: () -> Unit = {},
     mediaAccessLevel: MediaAccessLevel = MediaAccessLevel.FULL,
     hasDeclinedMediaPermission: Boolean = false,
     onRequestMediaPermission: () -> Unit = {},
@@ -132,6 +135,7 @@ fun HomeScreen(
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
     var showClearContinueWatchingDialog by remember { mutableStateOf(false) }
     var showVideoRationaleDialog by remember { mutableStateOf(false) }
+    var showQuickStreamDialog by remember { mutableStateOf(false) }
     var isPermissionBannerDismissed by remember(mediaAccessLevel) { mutableStateOf(false) }
 
     val gridState = rememberLazyGridState()
@@ -214,6 +218,7 @@ fun HomeScreen(
                         }
                     },
                     actions = {
+                        val streamInteraction = remember { MutableInteractionSource() }
                         val searchInteraction = remember { MutableInteractionSource() }
                         val shareInteraction = remember { MutableInteractionSource() }
                         val settingsInteraction = remember { MutableInteractionSource() }
@@ -225,12 +230,41 @@ fun HomeScreen(
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showQuickStreamDialog = true
+                            },
+                            interactionSource = streamInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(streamInteraction, pressedScale = 0.88f)
+                                .tvFocusHighlight(shape = CircleShape)
+                                .testTag("home_stream_button")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = actionCircleBg,
+                                border = ToWatchGlass.optionalCardBorder(),
+                                modifier = Modifier.size(ToWatchGlass.ActionCircleSize)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.WifiTethering,
+                                        contentDescription = "Open Network Stream",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSearchClick()
                             },
                             interactionSource = searchInteraction,
                             modifier = Modifier
                                 .size(48.dp)
                                 .applePressScale(searchInteraction, pressedScale = 0.88f)
+                                .tvFocusHighlight(shape = CircleShape)
                                 .testTag("home_search_button")
                         ) {
                             Surface(
@@ -258,6 +292,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .applePressScale(shareInteraction, pressedScale = 0.88f)
+                                .tvFocusHighlight(shape = CircleShape)
                                 .testTag("home_share_button")
                         ) {
                             Surface(
@@ -285,6 +320,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .applePressScale(settingsInteraction, pressedScale = 0.88f)
+                                .tvFocusHighlight(shape = CircleShape)
                                 .testTag("top_settings_button")
                         ) {
                             Box(contentAlignment = Alignment.TopEnd) {
@@ -737,6 +773,50 @@ fun HomeScreen(
             }
         )
     }
+
+    if (showQuickStreamDialog) {
+        AddOrEditStreamDialog(
+            initialStream = null,
+            onDismiss = { showQuickStreamDialog = false },
+            onPlayOrSave = { existingId, url, title, groupTitle, userAgent, headersText, isLive, saveToLibrary, playNow ->
+                showQuickStreamDialog = false
+                viewModel.saveAndPlayNetworkStream(
+                    existingId = existingId,
+                    url = url,
+                    title = title,
+                    groupTitle = groupTitle,
+                    userAgent = userAgent,
+                    headersText = headersText,
+                    isLiveHint = isLive,
+                    saveToLibrary = saveToLibrary,
+                    playImmediately = playNow
+                ) { result ->
+                    result.fold(
+                        onSuccess = { video ->
+                            if (playNow) onVideoClick(video)
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, err.message ?: "Unable to open stream", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+            },
+            onImportPlaylistUrl = { url, userAgent, headersText ->
+                showQuickStreamDialog = false
+                viewModel.importM3uPlaylistFromUrl(url, userAgent, headersText) { result ->
+                    result.fold(
+                        onSuccess = { count ->
+                            Toast.makeText(context, "Imported $count streams", Toast.LENGTH_SHORT).show()
+                            onNavigateToStreams()
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, err.message ?: "Playlist import failed", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -952,6 +1032,7 @@ fun ContinueWatchingCard(
     Card(
         modifier = modifier
             .applePressScale(interactionSource)
+            .tvFocusHighlight(shape = ToWatchGlass.CardShape)
             .clip(ToWatchGlass.CardShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1069,6 +1150,7 @@ fun RecommendationCard(
     Card(
         modifier = modifier
             .applePressScale(interactionSource)
+            .tvFocusHighlight(shape = ToWatchGlass.CardShape)
             .clip(ToWatchGlass.CardShape)
             .clickable(
                 interactionSource = interactionSource,

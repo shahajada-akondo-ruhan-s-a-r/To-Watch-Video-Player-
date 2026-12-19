@@ -69,6 +69,7 @@ import com.example.ui.theme.applePressScale
 import com.example.ui.theme.elasticOverscrollContainer
 import com.example.ui.theme.rememberRevealedKeyRegistry
 import com.example.ui.theme.scrollRevealItem
+import com.example.ui.theme.tvFocusHighlight
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
@@ -93,6 +94,7 @@ fun LibraryScreen(
     onNavigateToPrivateVault: () -> Unit,
     onNavigateToPlaylists: () -> Unit,
     onNavigateToShare: () -> Unit,
+    onNavigateToStreams: () -> Unit = {},
     onOpenFileClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -113,6 +115,7 @@ fun LibraryScreen(
     val duplicates by viewModel.duplicateGroups.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val networkStreams by viewModel.networkStreams.collectAsStateWithLifecycle()
 
     val selectedTab by viewModel.librarySelectedTab.collectAsStateWithLifecycle()
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
@@ -153,8 +156,28 @@ fun LibraryScreen(
                         )
                     },
                     actions = {
+                        val streamsInteraction = remember { MutableInteractionSource() }
                         val openFileInteraction = remember { MutableInteractionSource() }
                         val settingsInteraction = remember { MutableInteractionSource() }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNavigateToStreams()
+                            },
+                            interactionSource = streamsInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(streamsInteraction, pressedScale = 0.88f)
+                                .tvFocusHighlight(shape = CircleShape)
+                                .testTag("library_streams_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WifiTethering,
+                                contentDescription = "Network Streams",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -164,6 +187,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .applePressScale(openFileInteraction, pressedScale = 0.88f)
+                                .tvFocusHighlight(shape = CircleShape)
                                 .testTag("library_open_file_btn")
                         ) {
                             Icon(
@@ -359,6 +383,7 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .applePressScale(shareInteraction, pressedScale = 0.98f)
+                                    .tvFocusHighlight(shape = ToWatchGlass.CardShape)
                                     .testTag("library_share_card")
                             ) {
                                 Row(
@@ -428,11 +453,55 @@ fun LibraryScreen(
                                 }
                             }
 
-                            ToWatchEditorialHeader(
-                                title = "Smart Tools",
-                                subtitle = "Organize, clean & protect your library",
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                ToWatchEditorialHeader(
+                                    title = "Smart Tools",
+                                    subtitle = "Organize, clean & protect your library",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (metrics.toolColumns < 4) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .tvFocusHighlight(shape = CircleShape)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onNavigateToStreams()
+                                            }
+                                            .testTag("tool_card_network_streams")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WifiTethering,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = if (networkStreams.isNotEmpty()) "Streams (${networkStreams.size})" else "Streams",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             if (metrics.toolColumns >= 4) {
                                 // Wide screens / Tablets / Landscape: 4-column single row
@@ -475,6 +544,14 @@ fun LibraryScreen(
                                         icon = Icons.Default.Security,
                                         badgeColor = MaterialTheme.colorScheme.tertiary,
                                         onClick = onNavigateToPrivateVault,
+                                        modifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                    LibraryToolCard(
+                                        title = "Streams",
+                                        subtitle = if (networkStreams.isNotEmpty()) "${networkStreams.size} saved" else "HLS, DASH, RTSP",
+                                        icon = Icons.Default.WifiTethering,
+                                        badgeColor = MaterialTheme.colorScheme.primary,
+                                        onClick = onNavigateToStreams,
                                         modifier = Modifier.weight(1f).fillMaxHeight()
                                     )
                                 }
@@ -1209,6 +1286,7 @@ fun LibraryToolCard(
         modifier = modifier
             .defaultMinSize(minHeight = 96.dp)
             .applePressScale(interactionSource)
+            .tvFocusHighlight(shape = ToWatchGlass.CardShape)
             .clip(ToWatchGlass.CardShape)
             .clickable(
                 interactionSource = interactionSource,
