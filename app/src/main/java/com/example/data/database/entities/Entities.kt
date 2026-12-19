@@ -93,6 +93,47 @@ data class NetworkStreamEntity(
     val lastPlayedAt: Long = 0L,
     val lastPositionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis(),
+    val playlistId: String? = null,
+    val epgChannelId: String? = null
+)
+
+@Immutable
+@Entity(tableName = "stream_playlists")
+data class StreamPlaylistEntity(
+    @PrimaryKey
+    val id: String,
+    val name: String,
+    val sourceUrl: String? = null,
+    val epgUrl: String? = null,
+    val userAgent: String? = null,
+    val headersJson: String = "",
+    val lastRefreshedAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Immutable
+@Entity(tableName = "video_chapters")
+data class VideoChapterEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val videoId: String,
+    val title: String,
+    val timestampMs: Long,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(tableName = "epg_entries")
+data class EpgEntryEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val playlistId: String,
+    val channelId: String,
+    val title: String,
+    val description: String = "",
+    val startMs: Long,
+    val stopMs: Long
+)
+
 

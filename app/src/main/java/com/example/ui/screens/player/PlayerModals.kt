@@ -137,7 +137,8 @@ fun SubtitleBottomSheet(
     onSelectTrack: (SubtitleTrackInfo?) -> Unit,
     onImportExternalSubtitle: (Uri) -> Unit,
     onAdjustDelay: (Long) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    extraContent: (@Composable () -> Unit)? = null
 ) {
     val subtitleFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -441,6 +442,7 @@ fun SubtitleBottomSheet(
                     }
                 }
             }
+            extraContent?.invoke()
         }
     }
 }

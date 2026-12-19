@@ -8,11 +8,15 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.database.entities.EpgEntryEntity
 import com.example.data.database.entities.NetworkStreamEntity
+import com.example.data.database.entities.StreamPlaylistEntity
+import com.example.data.database.entities.VideoChapterEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.datastore.PlayerPreferences
 import com.example.data.datastore.PreferencesManager
 import com.example.data.repository.*
+import com.example.player.EpgXmltvParser
 import com.example.player.NetworkStreamUtils
 import com.example.player.StreamProtocol
 import com.example.player.ToWatchPlayerManager
@@ -22,6 +26,7 @@ import com.example.share.*
 import com.example.utils.ApkUpdateInstaller
 import com.example.utils.AppUpdateChecker
 import com.example.utils.AppUpdateState
+import com.example.utils.BackupManager
 import com.example.utils.ToWatchNotificationManager
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
@@ -83,6 +88,14 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                 .distinctUntilChanged()
                 .collect { enabled ->
                     playerManager.setNotifyPlaybackControlsEnabled(enabled)
+                }
+        }
+        viewModelScope.launch {
+            preferencesManager.preferencesFlow
+                .map { it.preferredDecoderMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    playerManager.syncPreferredDecoderMode(mode)
                 }
         }
     }
@@ -258,22 +271,48 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         _librarySelectedTab.value = tab.coerceIn(0, 3)
     }
 
-    // Base flows from repository
-    val rawVideos: StateFlow<List<VideoEntity>> = repository.allVisibleVideos
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val excludedFoldersFlow: Flow<Set<String>> = preferences
+        .map { it.excludedFolders.map { name -> name.lowercase() }.toSet() }
+        .distinctUntilChanged()
 
-    val continueWatching: StateFlow<List<VideoEntity>> = repository.continueWatchingVideos
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private fun isFolderExcluded(video: VideoEntity, excludedLower: Set<String>): Boolean {
+        if (excludedLower.isEmpty()) return false
+        return excludedLower.contains(video.folderName.lowercase()) ||
+            excludedLower.contains(video.folderPath.lowercase())
+    }
+
+    // Base flows from repository (with non-destructive folder exclusion filter)
+    val rawVideos: StateFlow<List<VideoEntity>> = combine(
+        repository.allVisibleVideos,
+        excludedFoldersFlow
+    ) { videos, excluded ->
+        if (excluded.isEmpty()) videos else videos.filterNot { isFolderExcluded(it, excluded) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val continueWatching: StateFlow<List<VideoEntity>> = combine(
+        repository.continueWatchingVideos,
+        excludedFoldersFlow
+    ) { videos, excluded ->
+        if (excluded.isEmpty()) videos else videos.filterNot { isFolderExcluded(it, excluded) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val lastResumableVideo: StateFlow<VideoEntity?> = combine(continueWatching, rawVideos) { cw, raw ->
         cw.firstOrNull() ?: raw.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val favorites: StateFlow<List<VideoEntity>> = repository.favoriteVideos
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val favorites: StateFlow<List<VideoEntity>> = combine(
+        repository.favoriteVideos,
+        excludedFoldersFlow
+    ) { videos, excluded ->
+        if (excluded.isEmpty()) videos else videos.filterNot { isFolderExcluded(it, excluded) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val watchLater: StateFlow<List<VideoEntity>> = repository.watchLaterVideos
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val watchLater: StateFlow<List<VideoEntity>> = combine(
+        repository.watchLaterVideos,
+        excludedFoldersFlow
+    ) { videos, excluded ->
+        if (excluded.isEmpty()) videos else videos.filterNot { isFolderExcluded(it, excluded) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val trashedVideos: StateFlow<List<VideoEntity>> = repository.trashedVideos
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -296,8 +335,17 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val folderSummaries: StateFlow<List<FolderSummary>> = repository.getFolderSummaries()
+    val allFolderSummaries: StateFlow<List<FolderSummary>> = repository.getFolderSummaries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val folderSummaries: StateFlow<List<FolderSummary>> = combine(
+        allFolderSummaries,
+        excludedFoldersFlow
+    ) { folders, excluded ->
+        if (excluded.isEmpty()) folders else folders.filterNot {
+            excluded.contains(it.folderName.lowercase()) || excluded.contains(it.folderPath.lowercase())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _selectedDuplicateIds = MutableStateFlow<Set<String>>(emptySet())
     val selectedDuplicateIds: StateFlow<Set<String>> = _selectedDuplicateIds.asStateFlow()
@@ -315,8 +363,12 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val recommendations: StateFlow<List<SmartRecommendation>> = repository.getSmartRecommendations()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val recommendations: StateFlow<List<SmartRecommendation>> = combine(
+        repository.getSmartRecommendations(),
+        excludedFoldersFlow
+    ) { recs, excluded ->
+        if (excluded.isEmpty()) recs else recs.filterNot { isFolderExcluded(it.video, excluded) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playlists: StateFlow<List<com.example.data.database.entities.PlaylistEntity>> = repository.allPlaylists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -634,6 +686,35 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                 _cacheBreakdown.value = repository.getCacheBreakdown()
             }
         }
+    }
+
+    fun setPreferredDecoderMode(mode: String) {
+        playerManager.setDecoderMode(mode)
+        viewModelScope.launch { preferencesManager.setPreferredDecoderMode(mode) }
+    }
+
+    fun setGroupEpisodesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setGroupEpisodesEnabled(enabled) }
+    }
+
+    fun setSubtitleBold(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setSubtitleBold(enabled) }
+    }
+
+    fun setSubtitleEdgeStyle(style: String) {
+        viewModelScope.launch { preferencesManager.setSubtitleEdgeStyle(style) }
+    }
+
+    fun setSubtitleBottomMarginDp(marginDp: Int) {
+        viewModelScope.launch { preferencesManager.setSubtitleBottomMarginDp(marginDp) }
+    }
+
+    fun toggleExcludedFolder(folderName: String) {
+        viewModelScope.launch { preferencesManager.toggleExcludedFolder(folderName) }
+    }
+
+    fun setExcludedFolders(folders: Set<String>) {
+        viewModelScope.launch { preferencesManager.setExcludedFolders(folders) }
     }
 
     fun resetSettingsToDefaults() {
@@ -2060,6 +2141,33 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     val networkStreams: StateFlow<List<NetworkStreamEntity>> = repository.allNetworkStreams
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val streamPlaylists: StateFlow<List<StreamPlaylistEntity>> = repository.allStreamPlaylists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val epgEntries: StateFlow<List<EpgEntryEntity>> = repository.allEpgEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val favoriteOrPinnedStreams: StateFlow<List<NetworkStreamEntity>> = networkStreams
+        .map { list -> list.filter { it.isPinned || it.isFavorite } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun observeChapters(videoId: String): Flow<List<VideoChapterEntity>> =
+        repository.observeChaptersForVideo(videoId)
+
+    fun addVideoChapter(videoId: String, title: String, timestampMs: Long, onDone: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val id = repository.addVideoChapter(videoId, title, timestampMs)
+            onDone(id)
+        }
+    }
+
+    fun deleteVideoChapter(chapterId: Long) {
+        viewModelScope.launch {
+            repository.deleteVideoChapter(chapterId)
+        }
+    }
+
     fun saveAndPlayNetworkStream(
         existingId: String? = null,
         url: String,
@@ -2107,6 +2215,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             if (playImmediately) {
                 val mergedHeaders = NetworkStreamUtils.jsonToHeaders(finalEntity.headersJson)
                 val resumePos = if (finalEntity.isLive) 0L else finalEntity.lastPositionMs
+                playerManager.registerStreamQueueMetadata(listOf(finalEntity))
                 playerManager.setQueue(listOf(videoEntity), 0)
                 playerManager.playNetworkStream(
                     video = videoEntity,
@@ -2121,18 +2230,32 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun playSavedNetworkStream(stream: NetworkStreamEntity, onReady: (VideoEntity) -> Unit) {
+        playStreamQueue(listOf(stream), 0, onReady)
+    }
+
+    fun playStreamQueue(
+        streams: List<NetworkStreamEntity>,
+        startIndex: Int,
+        onReady: (VideoEntity) -> Unit = {}
+    ) {
+        if (streams.isEmpty()) return
+        val safeIdx = startIndex.coerceIn(0, streams.lastIndex)
+        val target = streams[safeIdx]
         viewModelScope.launch {
-            val updated = stream.copy(lastPlayedAt = System.currentTimeMillis())
-            repository.upsertNetworkStream(updated)
-            val videoEntity = MediaRepository.networkStreamToVideoEntity(updated)
-            val headers = NetworkStreamUtils.jsonToHeaders(updated.headersJson)
-            val startPos = if (updated.isLive) 0L else updated.lastPositionMs
-            playerManager.setQueue(listOf(videoEntity), 0)
+            val updatedTarget = target.copy(lastPlayedAt = System.currentTimeMillis())
+            repository.upsertNetworkStream(updatedTarget)
+            val updatedList = streams.mapIndexed { idx, s -> if (idx == safeIdx) updatedTarget else s }
+            val videoQueue = updatedList.map { MediaRepository.networkStreamToVideoEntity(it) }
+            val videoEntity = videoQueue[safeIdx]
+            val headers = NetworkStreamUtils.jsonToHeaders(updatedTarget.headersJson)
+            val startPos = if (updatedTarget.isLive) 0L else updatedTarget.lastPositionMs
+            playerManager.registerStreamQueueMetadata(updatedList)
+            playerManager.setQueue(videoQueue, safeIdx)
             playerManager.playNetworkStream(
                 video = videoEntity,
-                userAgent = updated.userAgent,
+                userAgent = updatedTarget.userAgent,
                 headers = headers,
-                isLiveHint = updated.isLive,
+                isLiveHint = updatedTarget.isLive,
                 startPositionMs = startPos
             )
             onReady(videoEntity)
@@ -2163,9 +2286,33 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteStreamsBatch(ids: Collection<String>, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteNetworkStreamsByIds(ids)
+            onDone()
+        }
+    }
+
+    fun setStreamsFavoriteBatch(ids: Collection<String>, isFavorite: Boolean, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.setNetworkStreamsFavoriteBatch(ids, isFavorite)
+            onDone()
+        }
+    }
+
+    fun setStreamsPinnedBatch(ids: Collection<String>, isPinned: Boolean, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.setNetworkStreamsPinnedBatch(ids, isPinned)
+            onDone()
+        }
+    }
+
     fun importM3uPlaylistFromContent(
         content: String,
         baseUrl: String? = null,
+        playlistName: String? = null,
+        epgUrl: String? = null,
+        existingPlaylistId: String? = null,
         onComplete: (Result<Int>) -> Unit
     ) {
         viewModelScope.launch {
@@ -2176,6 +2323,31 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                 onComplete(Result.failure(IllegalStateException("No playable stream entries found in playlist.")))
                 return@launch
             }
+            val now = System.currentTimeMillis()
+            val resolvedPlaylistId = existingPlaylistId?.takeIf { it.isNotBlank() }
+                ?: if (!playlistName.isNullOrBlank() || !baseUrl.isNullOrBlank()) {
+                    "pl_${(playlistName ?: baseUrl ?: now.toString()).hashCode().toUInt().toString(16)}"
+                } else null
+
+            if (resolvedPlaylistId != null) {
+                val safeName = playlistName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: baseUrl?.let { NetworkStreamUtils.deriveTitleFromUrl(it) }
+                    ?: "IPTV Playlist"
+                val existing = repository.getStreamPlaylistById(resolvedPlaylistId)
+                repository.upsertStreamPlaylist(
+                    StreamPlaylistEntity(
+                        id = resolvedPlaylistId,
+                        name = safeName,
+                        sourceUrl = baseUrl ?: existing?.sourceUrl,
+                        epgUrl = epgUrl?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.epgUrl,
+                        userAgent = existing?.userAgent,
+                        headersJson = existing?.headersJson.orEmpty(),
+                        lastRefreshedAt = now,
+                        createdAt = existing?.createdAt ?: now
+                    )
+                )
+            }
+
             val entities = parsed.mapIndexed { index, entry ->
                 NetworkStreamEntity(
                     id = "ns_${entry.url.hashCode().toUInt().toString(16)}",
@@ -2186,18 +2358,33 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                     userAgent = entry.userAgent,
                     headersJson = NetworkStreamUtils.headersToJson(entry.headers),
                     isLive = entry.isLive,
-                    createdAt = System.currentTimeMillis() - index
+                    createdAt = now - index,
+                    playlistId = resolvedPlaylistId,
+                    epgChannelId = entry.epgChannelId
                 )
             }
-            repository.upsertNetworkStreams(entities)
+            if (resolvedPlaylistId != null && existingPlaylistId != null) {
+                repository.replaceStreamsForPlaylist(resolvedPlaylistId, entities)
+            } else {
+                repository.upsertNetworkStreams(entities)
+            }
+
+            val targetEpg = epgUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (resolvedPlaylistId != null && targetEpg != null) {
+                refreshEpgForPlaylistInternal(resolvedPlaylistId, targetEpg, null, emptyMap())
+            }
+
             onComplete(Result.success(entities.size))
         }
     }
 
     fun importM3uPlaylistFromUrl(
         playlistUrl: String,
+        playlistName: String? = null,
+        epgUrl: String? = null,
         userAgent: String? = null,
         headersText: String = "",
+        existingPlaylistId: String? = null,
         onComplete: (Result<Int>) -> Unit
     ) {
         val validation = NetworkStreamUtils.validateStreamUrl(playlistUrl)
@@ -2214,11 +2401,147 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             )
             fetched.fold(
                 onSuccess = { body ->
-                    importM3uPlaylistFromContent(body, baseUrl = validation.normalizedUrl, onComplete = onComplete)
+                    importM3uPlaylistFromContent(
+                        content = body,
+                        baseUrl = validation.normalizedUrl,
+                        playlistName = playlistName,
+                        epgUrl = epgUrl,
+                        existingPlaylistId = existingPlaylistId,
+                        onComplete = onComplete
+                    )
                 },
                 onFailure = { err ->
                     onComplete(Result.failure(err))
                 }
+            )
+        }
+    }
+
+    fun refreshStreamPlaylist(playlist: StreamPlaylistEntity, onComplete: (Result<Int>) -> Unit) {
+        val sourceUrl = playlist.sourceUrl?.takeIf { it.isNotBlank() }
+        if (sourceUrl == null) {
+            onComplete(Result.failure(IllegalStateException("This playlist was imported from a local file.")))
+            return
+        }
+        val headers = NetworkStreamUtils.jsonToHeaders(playlist.headersJson)
+        viewModelScope.launch {
+            val fetched = repository.fetchRemoteText(
+                url = sourceUrl,
+                userAgent = playlist.userAgent,
+                headers = headers
+            )
+            fetched.fold(
+                onSuccess = { body ->
+                    importM3uPlaylistFromContent(
+                        content = body,
+                        baseUrl = sourceUrl,
+                        playlistName = playlist.name,
+                        epgUrl = playlist.epgUrl,
+                        existingPlaylistId = playlist.id,
+                        onComplete = onComplete
+                    )
+                },
+                onFailure = { err -> onComplete(Result.failure(err)) }
+            )
+        }
+    }
+
+    fun refreshEpgForPlaylist(playlist: StreamPlaylistEntity, onComplete: (Result<Int>) -> Unit) {
+        val epgUrl = playlist.epgUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (epgUrl == null) {
+            onComplete(Result.failure(IllegalStateException("No XMLTV EPG URL configured for this playlist.")))
+            return
+        }
+        viewModelScope.launch {
+            val headers = NetworkStreamUtils.jsonToHeaders(playlist.headersJson)
+            val result = refreshEpgForPlaylistInternal(playlist.id, epgUrl, playlist.userAgent, headers)
+            onComplete(result)
+        }
+    }
+
+    private suspend fun refreshEpgForPlaylistInternal(
+        playlistId: String,
+        epgUrl: String,
+        userAgent: String?,
+        headers: Map<String, String>
+    ): Result<Int> {
+        val validation = NetworkStreamUtils.validateStreamUrl(epgUrl)
+        if (!validation.isValid) {
+            return Result.failure(IllegalArgumentException(validation.errorMessage ?: "Invalid EPG URL"))
+        }
+        val fetched = repository.fetchRemoteText(validation.normalizedUrl, userAgent, headers)
+        return fetched.mapCatching { xml ->
+            val now = System.currentTimeMillis()
+            val guide = withContext(Dispatchers.Default) {
+                EpgXmltvParser.parseXmltv(
+                    xmlContent = xml,
+                    windowStartMs = now - 6 * 3600_000L,
+                    windowEndMs = now + 24 * 3600_000L
+                )
+            }
+            val rows = guide.programmes.map { p ->
+                EpgEntryEntity(
+                    playlistId = playlistId,
+                    channelId = p.channelId,
+                    title = p.title,
+                    description = p.description,
+                    startMs = p.startMs,
+                    stopMs = p.stopMs
+                )
+            }
+            repository.replaceEpgEntriesForPlaylist(playlistId, rows)
+            rows.size
+        }
+    }
+
+    fun deleteStreamPlaylist(playlistId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteStreamPlaylistWithStreams(playlistId)
+            onDone()
+        }
+    }
+
+    // Portable JSON Backup & Restore (excludes Private Vault PIN/salt/keys/files)
+    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+        val prefs = preferencesManager.preferencesFlow.first()
+        val plNames = repository.getAllPlaylistsSnapshot().map { it.name }
+        val spList = repository.allStreamPlaylists.firstOrNull().orEmpty()
+        val streams = repository.allNetworkStreams.firstOrNull().orEmpty()
+        val payload = BackupManager.buildPayload(prefs, plNames, spList, streams)
+        BackupManager.serialize(payload)
+    }
+
+    fun restoreBackupJson(jsonText: String, onComplete: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.Default) { BackupManager.deserialize(jsonText) }
+            parsed.fold(
+                onSuccess = { payload ->
+                    withContext(Dispatchers.IO) {
+                        preferencesManager.setThemeMode(payload.themeMode)
+                        preferencesManager.setAccentColor(payload.accentColor)
+                        preferencesManager.setDefaultSpeed(payload.defaultSpeed)
+                        preferencesManager.setDefaultResizeMode(payload.defaultResizeMode)
+                        preferencesManager.setAutoResume(payload.autoResume)
+                        preferencesManager.setAutoPlayNextEnabled(payload.autoPlayNextEnabled)
+                        preferencesManager.setBackgroundPlayback(payload.backgroundPlayback)
+                        preferencesManager.setAutoEnterPipEnabled(payload.autoEnterPipEnabled)
+                        preferencesManager.setPreferredDecoderMode(payload.preferredDecoderMode)
+                        preferencesManager.setGroupEpisodesEnabled(payload.groupEpisodesEnabled)
+                        preferencesManager.setSubtitleFontSize(payload.subtitleFontSizeSp)
+                        preferencesManager.setSubtitleFontColor(payload.subtitleFontColor)
+                        preferencesManager.setSubtitleBgOpacity(payload.subtitleBgOpacity)
+                        preferencesManager.setSubtitleBold(payload.subtitleBold)
+                        preferencesManager.setSubtitleEdgeStyle(payload.subtitleEdgeStyle)
+                        preferencesManager.setSubtitleBottomMarginDp(payload.subtitleBottomMarginDp)
+                        preferencesManager.setExcludedFolders(payload.excludedFolders)
+                        repository.upsertStreamPlaylists(payload.streamPlaylists)
+                        repository.upsertNetworkStreams(payload.networkStreams)
+                    }
+                    playerManager.syncPreferredDecoderMode(payload.preferredDecoderMode)
+                    val summary = "Restored settings, ${payload.streamPlaylists.size} playlists, and ${payload.networkStreams.size} streams."
+                    onComplete(Result.success(summary))
+                },
+                onFailure = { err -> onComplete(Result.failure(err)) }
             )
         }
     }

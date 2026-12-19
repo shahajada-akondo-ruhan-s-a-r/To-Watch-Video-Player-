@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -59,6 +60,10 @@ import com.example.viewmodel.ToWatchViewModel
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import com.example.player.LibraryDisplayEntry
+import com.example.player.SeriesGroupingUtils
+import com.example.player.VideoSeriesStack
+import com.example.ui.theme.tvFocusHighlight
 import com.example.R
 import kotlinx.coroutines.launch
 
@@ -120,6 +125,10 @@ fun VideosScreen(
     var isBatchMoving by remember { mutableStateOf(false) }
     var isBatchCopying by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    val expandedSeriesKeys = remember { mutableStateMapOf<String, Boolean>() }
+    val displayEntries = remember(videos, preferences.groupEpisodesEnabled) {
+        SeriesGroupingUtils.buildDisplayEntries(videos, preferences.groupEpisodesEnabled)
+    }
 
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
@@ -589,9 +598,41 @@ fun VideosScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${videos.size} videos found",
+                            text = if (preferences.groupEpisodesEnabled && displayEntries.size != videos.size) {
+                                "${displayEntries.size} items (${videos.size} videos)"
+                            } else {
+                                "${videos.size} videos found"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = preferences.groupEpisodesEnabled,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.setGroupEpisodesEnabled(!preferences.groupEpisodesEnabled)
+                            },
+                            label = {
+                                Text(
+                                    text = "Group Series",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (preferences.groupEpisodesEnabled) Icons.Default.Layers else Icons.Outlined.Layers,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            colors = ToWatchGlass.filterChipColors(),
+                            border = ToWatchGlass.filterChipBorder(preferences.groupEpisodesEnabled),
+                            modifier = Modifier
+                                .tvFocusHighlight(shape = androidx.compose.foundation.shape.CircleShape)
+                                .testTag("videos_group_series_chip")
                         )
                         AnimatedVisibility(
                             visible = selectedCategory != "All" || searchQuery.isNotBlank(),
@@ -671,33 +712,59 @@ fun VideosScreen(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     itemsIndexed(
-                                        items = videos,
-                                        key = { _, video -> video.id },
-                                        contentType = { _, _ -> "video_grid_card" }
-                                    ) { index, video ->
-                                        VideoGridCard(
-                                            video = video,
-                                            onClick = { onVideoClick(video) },
-                                            onMoreClick = { selectedVideoForAction = video },
-                                            onLongClick = {
-                                                if (!isSelectionMode) {
-                                                    isSelectionMode = true
-                                                    viewModel.clearSelection()
-                                                }
-                                                viewModel.toggleVideoSelection(video.id)
-                                            },
-                                            isSelected = selectedVideoIds.contains(video.id),
-                                            isSelectionMode = isSelectionMode,
-                                            onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
-                                            displayConfig = displayConfig,
-                                            modifier = Modifier
-                                                .scrollRevealItem(
-                                                    key = "vgrid_${video.id}",
-                                                    index = index,
-                                                    registry = revealedKeys
+                                        items = displayEntries,
+                                        key = { _, entry -> entry.stableKey },
+                                        contentType = { _, entry ->
+                                            when (entry) {
+                                                is LibraryDisplayEntry.SingleVideo -> "video_grid_card"
+                                                is LibraryDisplayEntry.EpisodeStack -> "video_series_stack"
+                                            }
+                                        }
+                                    ) { index, entry ->
+                                        when (entry) {
+                                            is LibraryDisplayEntry.SingleVideo -> {
+                                                val video = entry.video
+                                                VideoGridCard(
+                                                    video = video,
+                                                    onClick = { onVideoClick(video) },
+                                                    onMoreClick = { selectedVideoForAction = video },
+                                                    onLongClick = {
+                                                        if (!isSelectionMode) {
+                                                            isSelectionMode = true
+                                                            viewModel.clearSelection()
+                                                        }
+                                                        viewModel.toggleVideoSelection(video.id)
+                                                    },
+                                                    isSelected = selectedVideoIds.contains(video.id),
+                                                    isSelectionMode = isSelectionMode,
+                                                    onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
+                                                    displayConfig = displayConfig,
+                                                    modifier = Modifier
+                                                        .scrollRevealItem(
+                                                            key = "vgrid_${video.id}",
+                                                            index = index,
+                                                            registry = revealedKeys
+                                                        )
+                                                        .then(if (reducedMotion) Modifier else Modifier.animateItem())
                                                 )
-                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
-                                        )
+                                            }
+                                            is LibraryDisplayEntry.EpisodeStack -> {
+                                                val stack = entry.stack
+                                                val isExpanded = expandedSeriesKeys[stack.seriesKey] == true
+                                                EpisodeStackCard(
+                                                    stack = stack,
+                                                    isExpanded = isExpanded,
+                                                    onToggleExpand = { expandedSeriesKeys[stack.seriesKey] = !isExpanded },
+                                                    onPlayEpisode = { episode ->
+                                                        viewModel.playQueue(stack.episodes, stack.episodes.indexOf(episode).coerceAtLeast(0))
+                                                        onVideoClick(episode)
+                                                    },
+                                                    onEpisodeMore = { selectedVideoForAction = it },
+                                                    modifier = Modifier
+                                                        .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -716,34 +783,61 @@ fun VideosScreen(
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     itemsIndexed(
-                                        items = videos,
-                                        key = { _, video -> video.id },
-                                        contentType = { _, _ -> "video_list_row" }
-                                    ) { index, video ->
-                                        VideoListRow(
-                                            video = video,
-                                            onClick = { onVideoClick(video) },
-                                            onMoreClick = { selectedVideoForAction = video },
-                                            onLongClick = {
-                                                if (!isSelectionMode) {
-                                                    isSelectionMode = true
-                                                    viewModel.clearSelection()
-                                                }
-                                                viewModel.toggleVideoSelection(video.id)
-                                            },
-                                            isSelected = selectedVideoIds.contains(video.id),
-                                            isSelectionMode = isSelectionMode,
-                                            onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
-                                            displayConfig = displayConfig,
-                                            horizontalMargin = if (metrics.listColumns > 1) 0.dp else metrics.horizontalPadding,
-                                            modifier = Modifier
-                                                .scrollRevealItem(
-                                                    key = "vlist_${video.id}",
-                                                    index = index,
-                                                    registry = revealedKeys
+                                        items = displayEntries,
+                                        key = { _, entry -> entry.stableKey },
+                                        contentType = { _, entry ->
+                                            when (entry) {
+                                                is LibraryDisplayEntry.SingleVideo -> "video_list_row"
+                                                is LibraryDisplayEntry.EpisodeStack -> "video_series_stack"
+                                            }
+                                        }
+                                    ) { index, entry ->
+                                        when (entry) {
+                                            is LibraryDisplayEntry.SingleVideo -> {
+                                                val video = entry.video
+                                                VideoListRow(
+                                                    video = video,
+                                                    onClick = { onVideoClick(video) },
+                                                    onMoreClick = { selectedVideoForAction = video },
+                                                    onLongClick = {
+                                                        if (!isSelectionMode) {
+                                                            isSelectionMode = true
+                                                            viewModel.clearSelection()
+                                                        }
+                                                        viewModel.toggleVideoSelection(video.id)
+                                                    },
+                                                    isSelected = selectedVideoIds.contains(video.id),
+                                                    isSelectionMode = isSelectionMode,
+                                                    onSelectToggle = { viewModel.toggleVideoSelection(video.id) },
+                                                    displayConfig = displayConfig,
+                                                    horizontalMargin = if (metrics.listColumns > 1) 0.dp else metrics.horizontalPadding,
+                                                    modifier = Modifier
+                                                        .scrollRevealItem(
+                                                            key = "vlist_${video.id}",
+                                                            index = index,
+                                                            registry = revealedKeys
+                                                        )
+                                                        .then(if (reducedMotion) Modifier else Modifier.animateItem())
                                                 )
-                                                .then(if (reducedMotion) Modifier else Modifier.animateItem())
-                                        )
+                                            }
+                                            is LibraryDisplayEntry.EpisodeStack -> {
+                                                val stack = entry.stack
+                                                val isExpanded = expandedSeriesKeys[stack.seriesKey] == true
+                                                EpisodeStackCard(
+                                                    stack = stack,
+                                                    isExpanded = isExpanded,
+                                                    onToggleExpand = { expandedSeriesKeys[stack.seriesKey] = !isExpanded },
+                                                    onPlayEpisode = { episode ->
+                                                        viewModel.playQueue(stack.episodes, stack.episodes.indexOf(episode).coerceAtLeast(0))
+                                                        onVideoClick(episode)
+                                                    },
+                                                    onEpisodeMore = { selectedVideoForAction = it },
+                                                    horizontalPadding = if (metrics.listColumns > 1) 0.dp else metrics.horizontalPadding,
+                                                    modifier = Modifier
+                                                        .then(if (reducedMotion) Modifier else Modifier.animateItem())
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -853,3 +947,137 @@ fun VideosScreen(
         )
     }
 }
+
+@Composable
+private fun EpisodeStackCard(
+    stack: VideoSeriesStack,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onPlayEpisode: (VideoEntity) -> Unit,
+    onEpisodeMore: (VideoEntity) -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    modifier: Modifier = Modifier
+) {
+    val leadEpisode = stack.episodes.first()
+    Card(
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.cardColors(emphasized = isExpanded),
+        border = ToWatchGlass.optionalCardBorder(selected = isExpanded),
+        elevation = ToWatchGlass.cardElevation(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = 4.dp)
+            .testTag("episode_stack_${stack.seriesKey}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 64.dp)
+                    .tvFocusHighlight(shape = ToWatchGlass.CardShape)
+                    .clickable(onClick = onToggleExpand)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(modifier = Modifier.size(width = 88.dp, height = 54.dp)) {
+                    VideoThumbnail(
+                        video = leadEpisode,
+                        modifier = Modifier.fillMaxSize(),
+                        showDuration = false,
+                        showBadges = false,
+                        showProgressBar = false,
+                        isCompact = true
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                    ) {
+                        Text(
+                            text = "${stack.episodes.size} ep",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stack.displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${stack.episodes.size} episodes • Tap to ${if (isExpanded) "collapse" else "expand"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse stack" else "Expand stack",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isExpanded) {
+                ToWatchGlass.subtleDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    stack.episodes.forEach { episode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                .clickable { onPlayEpisode(episode) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = episode.title.ifBlank { episode.filename },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onEpisodeMore(episode) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Episode options",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

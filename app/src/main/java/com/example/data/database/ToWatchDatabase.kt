@@ -16,9 +16,12 @@ import com.example.data.database.entities.*
         PlaylistEntity::class,
         PlaylistItemEntity::class,
         SubtitlePreferenceEntity::class,
-        NetworkStreamEntity::class
+        NetworkStreamEntity::class,
+        StreamPlaylistEntity::class,
+        VideoChapterEntity::class,
+        EpgEntryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class ToWatchDatabase : RoomDatabase() {
@@ -27,6 +30,9 @@ abstract class ToWatchDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
     abstract fun subtitlePreferenceDao(): SubtitlePreferenceDao
     abstract fun networkStreamDao(): NetworkStreamDao
+    abstract fun streamPlaylistDao(): StreamPlaylistDao
+    abstract fun videoChapterDao(): VideoChapterDao
+    abstract fun epgEntryDao(): EpgEntryDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -62,6 +68,52 @@ abstract class ToWatchDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `network_streams` ADD COLUMN `playlistId` TEXT")
+                db.execSQL("ALTER TABLE `network_streams` ADD COLUMN `epgChannelId` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stream_playlists` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `sourceUrl` TEXT,
+                        `epgUrl` TEXT,
+                        `userAgent` TEXT,
+                        `headersJson` TEXT NOT NULL,
+                        `lastRefreshedAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `video_chapters` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `epg_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `playlistId` TEXT NOT NULL,
+                        `channelId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `startMs` INTEGER NOT NULL,
+                        `stopMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: ToWatchDatabase? = null
 
@@ -71,7 +123,7 @@ abstract class ToWatchDatabase : RoomDatabase() {
                     context.applicationContext,
                     ToWatchDatabase::class.java,
                     "to_watch_player.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

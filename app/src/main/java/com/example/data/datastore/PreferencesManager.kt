@@ -64,7 +64,13 @@ data class PlayerPreferences(
     val lastNotifiedUpdateVersion: String = "",
     val knownVideoBaselineInitialized: Boolean = false,
     val autoCleanCacheEnabled: Boolean = false,
-    val autoCleanThresholdMb: Int = 250
+    val autoCleanThresholdMb: Int = 250,
+    val preferredDecoderMode: String = "auto", // auto, hw, sw
+    val groupEpisodesEnabled: Boolean = false,
+    val subtitleBold: Boolean = false,
+    val subtitleEdgeStyle: String = "shadow", // none, shadow, outline
+    val subtitleBottomMarginDp: Int = 24,
+    val excludedFolders: Set<String> = emptySet()
 )
 
 class PreferencesManager(private val context: Context) {
@@ -119,6 +125,12 @@ class PreferencesManager(private val context: Context) {
         val KNOWN_VIDEO_BASELINE_INITIALIZED = booleanPreferencesKey("known_video_baseline_initialized")
         val AUTO_CLEAN_CACHE_ENABLED = booleanPreferencesKey("auto_clean_cache_enabled")
         val AUTO_CLEAN_THRESHOLD_MB = intPreferencesKey("auto_clean_threshold_mb")
+        val PREFERRED_DECODER_MODE = stringPreferencesKey("preferred_decoder_mode")
+        val GROUP_EPISODES_ENABLED = booleanPreferencesKey("group_episodes_enabled")
+        val SUBTITLE_BOLD = booleanPreferencesKey("subtitle_bold")
+        val SUBTITLE_EDGE_STYLE = stringPreferencesKey("subtitle_edge_style")
+        val SUBTITLE_BOTTOM_MARGIN_DP = intPreferencesKey("subtitle_bottom_margin_dp")
+        val EXCLUDED_FOLDERS = stringSetPreferencesKey("excluded_folders")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data
@@ -182,7 +194,13 @@ class PreferencesManager(private val context: Context) {
                 knownVideoBaselineInitialized = preferences[PreferenceKeys.KNOWN_VIDEO_BASELINE_INITIALIZED] ?: false,
                 autoCleanCacheEnabled = preferences[PreferenceKeys.AUTO_CLEAN_CACHE_ENABLED] ?: false,
                 autoCleanThresholdMb = (preferences[PreferenceKeys.AUTO_CLEAN_THRESHOLD_MB] ?: 250)
-                    .let { if (it in listOf(100, 250, 500, 1024)) it else 250 }
+                    .let { if (it in listOf(100, 250, 500, 1024)) it else 250 },
+                preferredDecoderMode = preferences[PreferenceKeys.PREFERRED_DECODER_MODE] ?: "auto",
+                groupEpisodesEnabled = preferences[PreferenceKeys.GROUP_EPISODES_ENABLED] ?: false,
+                subtitleBold = preferences[PreferenceKeys.SUBTITLE_BOLD] ?: false,
+                subtitleEdgeStyle = preferences[PreferenceKeys.SUBTITLE_EDGE_STYLE] ?: "shadow",
+                subtitleBottomMarginDp = (preferences[PreferenceKeys.SUBTITLE_BOTTOM_MARGIN_DP] ?: 24).coerceIn(8, 120),
+                excludedFolders = preferences[PreferenceKeys.EXCLUDED_FOLDERS] ?: emptySet()
             )
         }
 
@@ -426,6 +444,52 @@ class PreferencesManager(private val context: Context) {
     suspend fun setAutoCleanThresholdMb(thresholdMb: Int) {
         val safeMb = if (thresholdMb in listOf(100, 250, 500, 1024)) thresholdMb else 250
         editPreferences { it[PreferenceKeys.AUTO_CLEAN_THRESHOLD_MB] = safeMb }
+    }
+
+    suspend fun setPreferredDecoderMode(mode: String) {
+        val safe = when (mode.lowercase()) {
+            "hw" -> "hw"
+            "sw" -> "sw"
+            else -> "auto"
+        }
+        editPreferences { it[PreferenceKeys.PREFERRED_DECODER_MODE] = safe }
+    }
+
+    suspend fun setGroupEpisodesEnabled(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.GROUP_EPISODES_ENABLED] = enabled }
+    }
+
+    suspend fun setSubtitleBold(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.SUBTITLE_BOLD] = enabled }
+    }
+
+    suspend fun setSubtitleEdgeStyle(style: String) {
+        val safe = when (style.lowercase()) {
+            "none" -> "none"
+            "outline" -> "outline"
+            else -> "shadow"
+        }
+        editPreferences { it[PreferenceKeys.SUBTITLE_EDGE_STYLE] = safe }
+    }
+
+    suspend fun setSubtitleBottomMarginDp(marginDp: Int) {
+        editPreferences { it[PreferenceKeys.SUBTITLE_BOTTOM_MARGIN_DP] = marginDp.coerceIn(8, 120) }
+    }
+
+    suspend fun setExcludedFolders(folders: Set<String>) {
+        val normalized = folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        editPreferences { it[PreferenceKeys.EXCLUDED_FOLDERS] = normalized }
+    }
+
+    suspend fun toggleExcludedFolder(folderName: String) {
+        val target = folderName.trim()
+        if (target.isEmpty()) return
+        editPreferences { prefs ->
+            val current = prefs[PreferenceKeys.EXCLUDED_FOLDERS]?.toMutableSet() ?: mutableSetOf()
+            val match = current.firstOrNull { it.equals(target, ignoreCase = true) }
+            if (match != null) current.remove(match) else current.add(target)
+            prefs[PreferenceKeys.EXCLUDED_FOLDERS] = current
+        }
     }
 
     suspend fun resetNonSecuritySettings() {

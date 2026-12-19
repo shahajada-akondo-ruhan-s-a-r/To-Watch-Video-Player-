@@ -20,8 +20,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -36,6 +38,7 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.MainActivity
 import com.example.R
+import com.example.data.database.entities.NetworkStreamEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.widget.ToWatchMiniPlayerWidgetProvider
@@ -77,6 +80,41 @@ enum class ResizeMode(val value: Int, val label: String) {
     FIXED_WIDTH(AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH, "Fixed Width"),
     FIXED_HEIGHT(AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT, "Fixed Height")
 }
+
+@Immutable
+data class VideoQualityOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val id: String,
+    val width: Int,
+    val height: Int,
+    val bitrateBps: Int,
+    val label: String,
+    val isSelected: Boolean
+)
+
+enum class SignalQuality(val label: String) {
+    GOOD("Good"),
+    FAIR("Fair"),
+    POOR("Poor")
+}
+
+@Immutable
+data class PlayerStatsSnapshot(
+    val videoCodec: String = "—",
+    val audioCodec: String = "—",
+    val resolution: String = "—",
+    val fps: Float = 0f,
+    val videoBitrateBps: Int = 0,
+    val audioBitrateBps: Int = 0,
+    val droppedFrames: Int = 0,
+    val activeVideoDecoder: String = "—",
+    val isSoftwareDecoder: Boolean = false,
+    val bufferAheadSec: Float = 0f,
+    val protocol: String = "LOCAL",
+    val isLive: Boolean = false,
+    val signalQuality: SignalQuality = SignalQuality.GOOD
+)
 
 @Immutable
 data class PlayerUiState(
@@ -124,7 +162,19 @@ data class PlayerUiState(
     val streamProtocol: StreamProtocol = StreamProtocol.UNKNOWN,
     val retryAttempt: Int = 0,
     val isRetryingStream: Boolean = false,
-    val streamErrorDetail: String? = null
+    val streamErrorDetail: String? = null,
+    val videoQualityOptions: List<VideoQualityOption> = emptyList(),
+    val selectedQualityId: String? = null,
+    val decoderMode: String = "auto", // auto, hw, sw
+    val signalQuality: SignalQuality = SignalQuality.GOOD,
+    val bufferAheadSec: Float = 0f,
+    val measuredBitrateBps: Int = 0,
+    val showStatsOverlay: Boolean = false,
+    val statsSnapshot: PlayerStatsSnapshot = PlayerStatsSnapshot(),
+    val videoFilter: VideoFilterSpec = VideoFilterSpec.DEFAULT,
+    val secondarySubtitleName: String? = null,
+    val secondarySubtitleCues: List<SubtitleUtils.SubtitleCue> = emptyList(),
+    val secondarySubtitleDelayMs: Long = 0L
 )
 
 @Immutable
@@ -305,6 +355,23 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private var activeStreamUserAgent: String? = null
     private var activeStreamHeaders: Map<String, String> = emptyMap()
     private var activeStreamForceLive: Boolean = false
+    private val streamMetadataByVideoId = java.util.concurrent.ConcurrentHashMap<String, StreamQueueMeta>()
+
+    private data class StreamQueueMeta(
+        val userAgent: String?,
+        val headers: Map<String, String>,
+        val isLive: Boolean
+    )
+
+    @Volatile
+    private var activeDecoderMode: String = "auto"
+    @Volatile
+    private var activeVideoDecoderName: String = "—"
+    @Volatile
+    private var droppedVideoFramesCount: Int = 0
+    @Volatile
+    private var measuredVideoBitrateBps: Int = 0
+
     private val streamHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -313,6 +380,60 @@ class ToWatchPlayerManager private constructor(context: Context) {
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
             .build()
+    }
+
+    private val dynamicDecoderSelector = MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+        if (!mimeType.startsWith("video/") || all.isEmpty()) return@MediaCodecSelector all
+        when (activeDecoderMode) {
+            "sw" -> {
+                val swOnly = all.filter { isSoftwareCodecName(it.name) }
+                if (swOnly.isNotEmpty()) swOnly else all
+            }
+            "hw" -> {
+                val hwOnly = all.filterNot { isSoftwareCodecName(it.name) }
+                if (hwOnly.isNotEmpty()) hwOnly else all
+            }
+            else -> all
+        }
+    }
+
+    private fun isSoftwareCodecName(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.startsWith("omx.google.") ||
+            lower.startsWith("c2.android.") ||
+            lower.contains(".sw.") ||
+            lower.contains("ffmpeg")
+    }
+
+    private val statsAnalyticsListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            activeVideoDecoderName = decoderName
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long
+        ) {
+            droppedVideoFramesCount += droppedFrames.coerceAtLeast(0)
+        }
+
+        override fun onBandwidthEstimate(
+            eventTime: AnalyticsListener.EventTime,
+            totalLoadTimeMs: Int,
+            totalBytesLoaded: Long,
+            bitrateEstimate: Long
+        ) {
+            if (bitrateEstimate > 0L) {
+                measuredVideoBitrateBps = bitrateEstimate.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            }
+        }
     }
 
     private val playerListener = object : Player.Listener {
@@ -514,6 +635,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
     val exoPlayer: ExoPlayer by lazy {
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setMediaCodecSelector(dynamicDecoderSelector)
             .setEnableDecoderFallback(true)
 
         // Balanced buffers for fast stream startup and resilient rebuffer recovery on flaky Wi-Fi
@@ -543,6 +665,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
             .apply {
                 playWhenReady = true
                 addListener(playerListener)
+                addAnalyticsListener(statsAnalyticsListener)
             }
     }
 
@@ -778,6 +901,17 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
     }
 
+    fun registerStreamQueueMetadata(streams: List<NetworkStreamEntity>) {
+        streamMetadataByVideoId.clear()
+        streams.forEach { s ->
+            streamMetadataByVideoId["stream_${s.id}"] = StreamQueueMeta(
+                userAgent = s.userAgent,
+                headers = NetworkStreamUtils.jsonToHeaders(s.headersJson),
+                isLive = s.isLive
+            )
+        }
+    }
+
     fun setQueue(videos: List<VideoEntity>, startIndex: Int = 0) {
         queue.clear()
         queue.addAll(videos)
@@ -953,6 +1087,16 @@ class ToWatchPlayerManager private constructor(context: Context) {
         } else if (item.uri.endsWith(".enc", ignoreCase = true)) {
             reportPlaybackError("Unable to play encrypted vault file directly")
             updateQueueState()
+        } else if (NetworkStreamUtils.isStreamVideoId(item.id) || streamMetadataByVideoId.containsKey(item.id)) {
+            val meta = streamMetadataByVideoId[item.id]
+            playNetworkStream(
+                video = item,
+                userAgent = meta?.userAgent,
+                headers = meta?.headers.orEmpty(),
+                isLiveHint = meta?.isLive ?: (NetworkStreamUtils.detectStreamProtocol(item.uri) == StreamProtocol.RTSP),
+                startPositionMs = if (meta?.isLive == true) 0L else item.playbackPosition
+            )
+            updateQueueState()
         } else {
             playVideo(item, 0L)
             updateQueueState()
@@ -1066,6 +1210,11 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
         val detectedProto = if (isNetworkUrl) NetworkStreamUtils.detectStreamProtocol(video.uri) else StreamProtocol.UNKNOWN
 
+        if (isDifferentVideo) {
+            droppedVideoFramesCount = 0
+            activeVideoDecoderName = "—"
+            measuredVideoBitrateBps = 0
+        }
         _uiState.value = _uiState.value.copy(
             currentVideo = video,
             currentPositionMs = safeStart,
@@ -1086,6 +1235,10 @@ class ToWatchPlayerManager private constructor(context: Context) {
             subtitleDelayMs = if (isDifferentVideo) 0L else _uiState.value.subtitleDelayMs,
             abLoopStartMs = if (isDifferentVideo) null else _uiState.value.abLoopStartMs,
             abLoopEndMs = if (isDifferentVideo) null else _uiState.value.abLoopEndMs,
+            videoQualityOptions = if (isDifferentVideo) emptyList() else _uiState.value.videoQualityOptions,
+            selectedQualityId = if (isDifferentVideo) null else _uiState.value.selectedQualityId,
+            secondarySubtitleName = if (isDifferentVideo) null else _uiState.value.secondarySubtitleName,
+            secondarySubtitleCues = if (isDifferentVideo) emptyList() else _uiState.value.secondarySubtitleCues,
             isUpNextCountdownActive = false,
             upNextSecondsRemaining = 0,
             upNextVideo = null
@@ -1181,7 +1334,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
         val mergedHeaders = NetworkStreamUtils.mergeUserAgentAndHeaders(userAgent, headers)
         val effectiveUserAgent = mergedHeaders.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-            ?.value ?: "ToWatch/0.0.8 (Android)"
+            ?.value ?: "ToWatch/0.0.9 (Android)"
 
         val metadata = MediaMetadata.Builder()
             .setTitle(video.title)
@@ -1647,6 +1800,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private fun extractTracks(tracks: Tracks) {
         val audioList = mutableListOf<AudioTrackInfo>()
         val subtitleList = mutableListOf<SubtitleTrackInfo>()
+        val qualityList = mutableListOf<VideoQualityOption>()
 
         for (groupIndex in 0 until tracks.groups.size) {
             val group = tracks.groups[groupIndex]
@@ -1658,37 +1812,228 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 val lang = format.language ?: "Undetermined"
                 val label = format.label ?: if (lang != "Undetermined") lang else "Track ${trackIndex + 1}"
 
-                if (trackType == C.TRACK_TYPE_AUDIO) {
-                    audioList.add(
-                        AudioTrackInfo(
-                            groupIndex = groupIndex,
-                            trackIndex = trackIndex,
-                            id = format.id ?: "$groupIndex-$trackIndex",
-                            label = label,
-                            language = lang,
-                            channelCount = format.channelCount,
-                            isSelected = isSelected
+                when (trackType) {
+                    C.TRACK_TYPE_AUDIO -> {
+                        audioList.add(
+                            AudioTrackInfo(
+                                groupIndex = groupIndex,
+                                trackIndex = trackIndex,
+                                id = format.id ?: "$groupIndex-$trackIndex",
+                                label = label,
+                                language = lang,
+                                channelCount = format.channelCount,
+                                isSelected = isSelected
+                            )
                         )
-                    )
-                } else if (trackType == C.TRACK_TYPE_TEXT) {
-                    subtitleList.add(
-                        SubtitleTrackInfo(
-                            groupIndex = groupIndex,
-                            trackIndex = trackIndex,
-                            id = format.id ?: "$groupIndex-$trackIndex",
-                            label = label,
-                            language = lang,
-                            isSelected = isSelected
+                    }
+                    C.TRACK_TYPE_TEXT -> {
+                        subtitleList.add(
+                            SubtitleTrackInfo(
+                                groupIndex = groupIndex,
+                                trackIndex = trackIndex,
+                                id = format.id ?: "$groupIndex-$trackIndex",
+                                label = label,
+                                language = lang,
+                                isSelected = isSelected
+                            )
                         )
-                    )
+                    }
+                    C.TRACK_TYPE_VIDEO -> {
+                        if (format.height > 0 || format.bitrate > 0) {
+                            val bitrateLabel = if (format.bitrate > 0) {
+                                String.format(Locale.US, " · %.1f Mbps", format.bitrate / 1_000_000f)
+                            } else ""
+                            val resLabel = if (format.height > 0) "${format.height}p" else "Stream ${trackIndex + 1}"
+                            qualityList.add(
+                                VideoQualityOption(
+                                    groupIndex = groupIndex,
+                                    trackIndex = trackIndex,
+                                    id = format.id ?: "v-$groupIndex-$trackIndex",
+                                    width = format.width.coerceAtLeast(0),
+                                    height = format.height.coerceAtLeast(0),
+                                    bitrateBps = format.bitrate.coerceAtLeast(0),
+                                    label = "$resLabel$bitrateLabel",
+                                    isSelected = isSelected
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        val sortedQualities = qualityList.sortedWith(
+            compareByDescending<VideoQualityOption> { it.height }
+                .thenByDescending { it.bitrateBps }
+        )
+
         _uiState.value = _uiState.value.copy(
             availableAudioTracks = audioList,
-            availableSubtitleTracks = subtitleList
+            availableSubtitleTracks = subtitleList,
+            videoQualityOptions = sortedQualities
         )
+    }
+
+    fun selectVideoQuality(option: VideoQualityOption?) {
+        try {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            if (option == null) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                _uiState.value = _uiState.value.copy(selectedQualityId = null)
+            } else {
+                val tracks = exoPlayer.currentTracks
+                if (option.groupIndex < tracks.groups.size) {
+                    val group = tracks.groups[option.groupIndex]
+                    val override = TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+                    builder.setOverrideForType(override)
+                    _uiState.value = _uiState.value.copy(selectedQualityId = option.id)
+                }
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
+        } catch (_: Exception) {}
+    }
+
+    fun syncPreferredDecoderMode(mode: String) {
+        val safe = when (mode.lowercase(Locale.ROOT)) {
+            "hw" -> "hw"
+            "sw" -> "sw"
+            else -> "auto"
+        }
+        activeDecoderMode = safe
+        if (_uiState.value.decoderMode != safe) {
+            _uiState.value = _uiState.value.copy(decoderMode = safe)
+        }
+    }
+
+    fun setDecoderMode(mode: String) {
+        val safe = when (mode.lowercase(Locale.ROOT)) {
+            "hw" -> "hw"
+            "sw" -> "sw"
+            else -> "auto"
+        }
+        val changed = activeDecoderMode != safe
+        activeDecoderMode = safe
+        _uiState.value = _uiState.value.copy(decoderMode = safe)
+        val current = _uiState.value.currentVideo
+        if (changed && current != null) {
+            val pos = if (_uiState.value.isLiveStream) C.TIME_UNSET else exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (_uiState.value.isNetworkStream) {
+                prepareAndPlayNetworkSource(
+                    video = current,
+                    startPositionMs = pos,
+                    userAgent = activeStreamUserAgent,
+                    headers = activeStreamHeaders
+                )
+            } else {
+                val mediaItem = exoPlayer.currentMediaItem
+                if (mediaItem != null) {
+                    exoPlayer.setMediaItem(mediaItem, pos.coerceAtLeast(0L))
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                }
+            }
+        }
+    }
+
+    fun setVideoFilter(spec: VideoFilterSpec) {
+        _uiState.value = _uiState.value.copy(videoFilter = spec)
+    }
+
+    fun resetVideoFilter() {
+        _uiState.value = _uiState.value.copy(videoFilter = VideoFilterSpec.DEFAULT)
+    }
+
+    fun toggleStatsOverlay() {
+        val next = !_uiState.value.showStatsOverlay
+        _uiState.value = _uiState.value.copy(showStatsOverlay = next)
+        if (next) updateStatsAndHealthSnapshot()
+    }
+
+    fun loadSecondarySubtitle(uri: Uri) {
+        scope.launch {
+            val displayName = withContext(Dispatchers.IO) { resolveSubtitleDisplayName(uri) }
+            val rawText = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readBytes()
+                        if (bytes.size <= 4 * 1024 * 1024) String(bytes, Charsets.UTF_8) else null
+                    }
+                }.getOrNull()
+            }
+            val cues = if (!rawText.isNullOrBlank()) {
+                withContext(Dispatchers.Default) { SubtitleUtils.parseSubtitleCues(rawText) }
+            } else emptyList()
+            if (cues.isNotEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    secondarySubtitleName = displayName,
+                    secondarySubtitleCues = cues,
+                    secondarySubtitleDelayMs = 0L
+                )
+            }
+        }
+    }
+
+    fun clearSecondarySubtitle() {
+        _uiState.value = _uiState.value.copy(
+            secondarySubtitleName = null,
+            secondarySubtitleCues = emptyList(),
+            secondarySubtitleDelayMs = 0L
+        )
+    }
+
+    fun setSecondarySubtitleDelay(delayMs: Long) {
+        _uiState.value = _uiState.value.copy(secondarySubtitleDelayMs = delayMs)
+    }
+
+    private fun updateStatsAndHealthSnapshot() {
+        try {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            val bufAheadSec = ((buf - pos).coerceAtLeast(0L)) / 1000f
+            val videoFmt = exoPlayer.videoFormat
+            val audioFmt = exoPlayer.audioFormat
+            val state = _uiState.value
+
+            val signal = when {
+                state.isRetryingStream || state.errorMessage != null -> SignalQuality.POOR
+                state.isBuffering && bufAheadSec < 1.0f -> SignalQuality.POOR
+                bufAheadSec >= 4.0f -> SignalQuality.GOOD
+                bufAheadSec >= 1.5f -> SignalQuality.FAIR
+                state.isNetworkStream -> SignalQuality.POOR
+                else -> SignalQuality.GOOD
+            }
+
+            val codecV = videoFmt?.codecs?.takeIf { it.isNotBlank() } ?: videoFmt?.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT) ?: "—"
+            val codecA = audioFmt?.codecs?.takeIf { it.isNotBlank() } ?: audioFmt?.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT) ?: "—"
+            val resStr = if (videoFmt != null && videoFmt.width > 0 && videoFmt.height > 0) {
+                "${videoFmt.width}×${videoFmt.height}"
+            } else "—"
+            val decoderName = activeVideoDecoderName.ifBlank { "—" }
+            val isSw = decoderName != "—" && isSoftwareCodecName(decoderName)
+            val bitrate = if (measuredVideoBitrateBps > 0) measuredVideoBitrateBps else videoFmt?.bitrate?.coerceAtLeast(0) ?: 0
+
+            val snapshot = PlayerStatsSnapshot(
+                videoCodec = codecV,
+                audioCodec = codecA,
+                resolution = resStr,
+                fps = videoFmt?.frameRate?.takeIf { it > 0f } ?: 0f,
+                videoBitrateBps = videoFmt?.bitrate?.coerceAtLeast(0) ?: bitrate,
+                audioBitrateBps = audioFmt?.bitrate?.coerceAtLeast(0) ?: 0,
+                droppedFrames = droppedVideoFramesCount,
+                activeVideoDecoder = decoderName,
+                isSoftwareDecoder = isSw,
+                bufferAheadSec = bufAheadSec,
+                protocol = if (state.isNetworkStream) state.streamProtocol.displayLabel else "LOCAL",
+                isLive = state.isLiveStream,
+                signalQuality = signal
+            )
+            _uiState.value = state.copy(
+                signalQuality = signal,
+                bufferAheadSec = bufAheadSec,
+                measuredBitrateBps = bitrate,
+                statsSnapshot = snapshot
+            )
+        } catch (_: Exception) {}
     }
 
     fun selectAudioTrack(audioTrack: AudioTrackInfo) {
@@ -1799,6 +2144,9 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 val currentSecond = pos / 1000L
                 if (currentSecond != lastWidgetSecond) {
                     lastWidgetSecond = currentSecond
+                    if (_uiState.value.showStatsOverlay || _uiState.value.isNetworkStream) {
+                        updateStatsAndHealthSnapshot()
+                    }
                     ToWatchMiniPlayerWidgetProvider.notifyProgressTick(
                         context = appContext,
                         positionMs = pos,

@@ -103,4 +103,49 @@ object SubtitleUtils {
             millis
         )
     }
+
+    data class SubtitleCue(
+        val startMs: Long,
+        val endMs: Long,
+        val text: String
+    )
+
+    private val CUE_TIMING_REGEX = Regex(
+        """((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})\s*-->\s*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})"""
+    )
+
+    private val TAG_STRIP_REGEX = Regex("""<[^>]+>""")
+
+    fun parseSubtitleCues(content: String, delayMs: Long = 0L): List<SubtitleCue> {
+        if (content.isBlank()) return emptyList()
+        val cues = ArrayList<SubtitleCue>()
+        val lines = content.removePrefix("\uFEFF").lineSequence().map { it.trimEnd('\r') }.toList()
+        var idx = 0
+        while (idx < lines.size) {
+            val match = CUE_TIMING_REGEX.find(lines[idx])
+            if (match == null) {
+                idx++
+                continue
+            }
+            val startMs = (parseTimestampMs(match.groupValues[1]) + delayMs).coerceAtLeast(0L)
+            val endMs = (parseTimestampMs(match.groupValues[2]) + delayMs).coerceAtLeast(startMs + 50L)
+            idx++
+            val textLines = ArrayList<String>()
+            while (idx < lines.size && lines[idx].isNotBlank()) {
+                val cleaned = lines[idx].replace(TAG_STRIP_REGEX, "").trim()
+                if (cleaned.isNotEmpty()) textLines.add(cleaned)
+                idx++
+            }
+            if (textLines.isNotEmpty()) {
+                cues.add(SubtitleCue(startMs = startMs, endMs = endMs, text = textLines.joinToString("\n")))
+            }
+        }
+        return cues.sortedBy { it.startMs }
+    }
+
+    fun findActiveCueText(cues: List<SubtitleCue>, positionMs: Long): String? {
+        if (cues.isEmpty()) return null
+        val match = cues.firstOrNull { positionMs in it.startMs..it.endMs }
+        return match?.text
+    }
 }

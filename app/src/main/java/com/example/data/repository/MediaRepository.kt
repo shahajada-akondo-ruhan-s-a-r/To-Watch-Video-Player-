@@ -135,6 +135,9 @@ class MediaRepository(private val context: Context) {
     private val playlistDao = database.playlistDao()
     private val subtitleDao = database.subtitlePreferenceDao()
     private val networkStreamDao = database.networkStreamDao()
+    private val streamPlaylistDao = database.streamPlaylistDao()
+    private val videoChapterDao = database.videoChapterDao()
+    private val epgEntryDao = database.epgEntryDao()
     private val scanner = MediaStoreScanner(context)
 
     val allVisibleVideos: Flow<List<VideoEntity>> = videoDao.getAllVisibleVideos()
@@ -146,6 +149,8 @@ class MediaRepository(private val context: Context) {
     val recentHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.getRecentHistory()
     val allPlaylists: Flow<List<PlaylistEntity>> = playlistDao.getAllPlaylists()
     val allNetworkStreams: Flow<List<NetworkStreamEntity>> = networkStreamDao.observeAllStreams()
+    val allStreamPlaylists: Flow<List<StreamPlaylistEntity>> = streamPlaylistDao.observeAllPlaylists()
+    val allEpgEntries: Flow<List<EpgEntryEntity>> = epgEntryDao.observeAllEntries()
 
     data class LibraryRefreshResult(
         val totalScannedCount: Int,
@@ -1937,6 +1942,110 @@ class MediaRepository(private val context: Context) {
 
     suspend fun deleteNetworkStream(id: String) = withContext(Dispatchers.IO) {
         networkStreamDao.deleteStreamById(id)
+    }
+
+    suspend fun deleteNetworkStreamsByIds(ids: Collection<String>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        ids.toList().chunked(500).forEach { chunk ->
+            networkStreamDao.deleteStreamsByIds(chunk)
+        }
+    }
+
+    suspend fun setNetworkStreamsFavoriteBatch(ids: Collection<String>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        ids.toList().chunked(500).forEach { chunk ->
+            networkStreamDao.setFavoritesBatch(chunk, isFavorite)
+        }
+    }
+
+    suspend fun setNetworkStreamsPinnedBatch(ids: Collection<String>, isPinned: Boolean) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        ids.toList().chunked(500).forEach { chunk ->
+            networkStreamDao.setPinnedBatch(chunk, isPinned)
+        }
+    }
+
+    // Named M3U Stream Playlists
+    suspend fun getStreamPlaylistById(id: String): StreamPlaylistEntity? = withContext(Dispatchers.IO) {
+        streamPlaylistDao.getById(id)
+    }
+
+    suspend fun upsertStreamPlaylist(playlist: StreamPlaylistEntity) = withContext(Dispatchers.IO) {
+        streamPlaylistDao.upsert(playlist)
+    }
+
+    suspend fun upsertStreamPlaylists(playlists: List<StreamPlaylistEntity>) = withContext(Dispatchers.IO) {
+        if (playlists.isNotEmpty()) streamPlaylistDao.upsertAll(playlists)
+    }
+
+    suspend fun deleteStreamPlaylistWithStreams(playlistId: String) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            epgEntryDao.deleteForPlaylist(playlistId)
+            networkStreamDao.deleteStreamsByPlaylistId(playlistId)
+            streamPlaylistDao.deleteById(playlistId)
+        }
+    }
+
+    suspend fun replaceStreamsForPlaylist(
+        playlistId: String,
+        newStreams: List<NetworkStreamEntity>
+    ) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val prevAll = networkStreamDao.observeAllStreams().firstOrNull().orEmpty()
+            val prevByUrl = prevAll.associateBy { it.url }
+            networkStreamDao.deleteStreamsByPlaylistId(playlistId)
+            val merged = newStreams.map { entry ->
+                val prev = prevByUrl[entry.url]
+                if (prev != null) {
+                    entry.copy(
+                        id = prev.id,
+                        isFavorite = prev.isFavorite,
+                        isPinned = prev.isPinned,
+                        lastPlayedAt = prev.lastPlayedAt,
+                        lastPositionMs = prev.lastPositionMs,
+                        durationMs = if (prev.durationMs > 0L) prev.durationMs else entry.durationMs,
+                        createdAt = prev.createdAt,
+                        playlistId = playlistId
+                    )
+                } else {
+                    entry.copy(playlistId = playlistId)
+                }
+            }
+            if (merged.isNotEmpty()) {
+                networkStreamDao.upsertStreams(merged)
+            }
+        }
+    }
+
+    // Video Chapters / Bookmarks
+    fun observeChaptersForVideo(videoId: String): Flow<List<VideoChapterEntity>> =
+        videoChapterDao.observeForVideo(videoId)
+
+    suspend fun addVideoChapter(videoId: String, title: String, timestampMs: Long): Long = withContext(Dispatchers.IO) {
+        videoChapterDao.insert(
+            VideoChapterEntity(
+                videoId = videoId,
+                title = title.trim().ifEmpty { "Chapter" },
+                timestampMs = timestampMs.coerceAtLeast(0L)
+            )
+        )
+    }
+
+    suspend fun deleteVideoChapter(chapterId: Long) = withContext(Dispatchers.IO) {
+        videoChapterDao.deleteById(chapterId)
+    }
+
+    // EPG Program Guide
+    suspend fun replaceEpgEntriesForPlaylist(playlistId: String, entries: List<EpgEntryEntity>) = withContext(Dispatchers.IO) {
+        epgEntryDao.replaceForPlaylist(playlistId, entries)
+    }
+
+    suspend fun getEpgEntriesForPlaylist(playlistId: String): List<EpgEntryEntity> = withContext(Dispatchers.IO) {
+        epgEntryDao.getForPlaylist(playlistId)
+    }
+
+    suspend fun getAllPlaylistsSnapshot(): List<PlaylistEntity> = withContext(Dispatchers.IO) {
+        playlistDao.getAllPlaylists().firstOrNull().orEmpty()
     }
 
     suspend fun fetchRemoteText(

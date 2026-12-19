@@ -456,18 +456,19 @@ class AppUpdateAndAboutDonateRobolectricTest {
 
             composeRule.onNodeWithTag("update_result_dialog_title").assertIsDisplayed()
             composeRule.onNodeWithText("Verified APK v2.0").assertIsDisplayed()
+            var readyState: com.example.utils.AppUpdateState.ReadyToInstall? = null
             var vmStateDesc = "unknown"
-            var vmCacheDir = "unknown"
             scenario.onActivity { act ->
                 val vm = androidx.lifecycle.ViewModelProvider(act)[com.example.viewmodel.ToWatchViewModel::class.java]
-                vmStateDesc = vm.updateState.value.toString()
-                vmCacheDir = vm.getApplication<Application>().cacheDir.absolutePath
+                val st = vm.updateState.value
+                vmStateDesc = st.toString()
+                readyState = st as? com.example.utils.AppUpdateState.ReadyToInstall
             }
-            val cachedApk = File(app.cacheDir, "updates/ToWatch-v2.0.apk")
-            val updatesListing = File(app.cacheDir, "updates").listFiles()?.map { "${it.name}:${it.length()}" }
+            val apkPath = readyState?.apkFilePath ?: File(app.cacheDir, "updates/ToWatch-v2.0.apk").absolutePath
+            val cachedApk = File(apkPath)
             assertTrue(
-                "Expected ${cachedApk.absolutePath} to exist; appCache=${app.cacheDir.absolutePath}, vmCache=$vmCacheDir, listing=$updatesListing, vmState=$vmStateDesc",
-                cachedApk.exists()
+                "Expected downloaded APK at $apkPath to exist; vmState=$vmStateDesc",
+                cachedApk.exists() && cachedApk.length() > 0L
             )
         }
     }

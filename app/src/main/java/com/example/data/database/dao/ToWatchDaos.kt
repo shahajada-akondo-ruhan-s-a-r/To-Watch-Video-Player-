@@ -184,7 +184,71 @@ interface NetworkStreamDao {
     @Query("DELETE FROM network_streams WHERE id = :id")
     suspend fun deleteStreamById(id: String)
 
+    @Query("DELETE FROM network_streams WHERE id IN (:ids)")
+    suspend fun deleteStreamsByIds(ids: List<String>)
+
+    @Query("DELETE FROM network_streams WHERE playlistId = :playlistId")
+    suspend fun deleteStreamsByPlaylistId(playlistId: String)
+
+    @Query("UPDATE network_streams SET isFavorite = :isFavorite WHERE id IN (:ids)")
+    suspend fun setFavoritesBatch(ids: List<String>, isFavorite: Boolean)
+
+    @Query("UPDATE network_streams SET isPinned = :isPinned WHERE id IN (:ids)")
+    suspend fun setPinnedBatch(ids: List<String>, isPinned: Boolean)
+
     @Query("DELETE FROM network_streams")
     suspend fun clearAllStreams()
 }
+
+@Dao
+interface StreamPlaylistDao {
+    @Query("SELECT * FROM stream_playlists ORDER BY createdAt DESC")
+    fun observeAllPlaylists(): Flow<List<StreamPlaylistEntity>>
+
+    @Query("SELECT * FROM stream_playlists WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): StreamPlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(playlist: StreamPlaylistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(playlists: List<StreamPlaylistEntity>)
+
+    @Query("DELETE FROM stream_playlists WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface VideoChapterDao {
+    @Query("SELECT * FROM video_chapters WHERE videoId = :videoId ORDER BY timestampMs ASC")
+    fun observeForVideo(videoId: String): Flow<List<VideoChapterEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(chapter: VideoChapterEntity): Long
+
+    @Query("DELETE FROM video_chapters WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface EpgEntryDao {
+    @Query("SELECT * FROM epg_entries ORDER BY startMs ASC")
+    fun observeAllEntries(): Flow<List<EpgEntryEntity>>
+
+    @Query("SELECT * FROM epg_entries WHERE playlistId = :playlistId ORDER BY startMs ASC")
+    suspend fun getForPlaylist(playlistId: String): List<EpgEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entries: List<EpgEntryEntity>)
+
+    @Query("DELETE FROM epg_entries WHERE playlistId = :playlistId")
+    suspend fun deleteForPlaylist(playlistId: String)
+
+    @Transaction
+    suspend fun replaceForPlaylist(playlistId: String, entries: List<EpgEntryEntity>) {
+        deleteForPlaylist(playlistId)
+        if (entries.isNotEmpty()) insertAll(entries)
+    }
+}
+
 

@@ -15,7 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +38,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.database.entities.EpgEntryEntity
 import com.example.data.database.entities.NetworkStreamEntity
+import com.example.data.database.entities.StreamPlaylistEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
+import com.example.player.EpgXmltvParser
+import com.example.player.ParsedEpgProgramme
 import com.example.player.StreamProtocol
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.theme.AdaptiveContainer
@@ -68,14 +72,27 @@ fun NetworkStreamsScreen(
     val scope = rememberCoroutineScope()
     val deviceProfile = LocalDeviceProfile.current
     val streams by viewModel.networkStreams.collectAsStateWithLifecycle()
+    val streamPlaylists by viewModel.streamPlaylists.collectAsStateWithLifecycle()
+    val epgEntries by viewModel.epgEntries.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showPlaylistManager by remember { mutableStateOf(false) }
     var editingStream by remember { mutableStateOf<NetworkStreamEntity?>(null) }
     var isImporting by remember { mutableStateOf(false) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (isSelectionMode) {
+            isSelectionMode = false
+            selectedIds = emptySet()
+        } else {
+            onBack()
+        }
+    }
 
     val m3uFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -121,9 +138,20 @@ fun NetworkStreamsScreen(
         listOf("All", "Favorites", "Pinned", "Live") + dynamicGroups
     }
 
-    val filteredStreams = remember(streams, selectedFilter, searchQuery) {
+    val streamCountsByPlaylist = remember(streams) {
+        streams.filter { !it.playlistId.isNullOrBlank() }
+            .groupingBy { it.playlistId!! }
+            .eachCount()
+    }
+
+    val epgByChannel = remember(epgEntries) {
+        epgEntries.groupBy { it.channelId.lowercase() }
+    }
+
+    val filteredStreams = remember(streams, selectedFilter, selectedPlaylistId, searchQuery) {
         val q = searchQuery.trim().lowercase()
         streams.filter { stream ->
+            val matchesPlaylist = selectedPlaylistId == null || stream.playlistId == selectedPlaylistId
             val matchesFilter = when (selectedFilter) {
                 "All" -> true
                 "Favorites" -> stream.isFavorite
@@ -135,7 +163,7 @@ fun NetworkStreamsScreen(
                 stream.title.lowercase().contains(q) ||
                 stream.url.lowercase().contains(q) ||
                 stream.groupTitle?.lowercase()?.contains(q) == true
-            matchesFilter && matchesSearch
+            matchesPlaylist && matchesFilter && matchesSearch
         }
     }
 
@@ -162,6 +190,33 @@ fun NetworkStreamsScreen(
                     }
                 },
                 actions = {
+                    if (streams.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                isSelectionMode = !isSelectionMode
+                                if (!isSelectionMode) selectedIds = emptySet()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .tvFocusHighlight(shape = CircleShape)
+                                .testTag("streams_select_mode_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Checklist,
+                                contentDescription = if (isSelectionMode) "Exit selection" else "Select streams",
+                                tint = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showPlaylistManager = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .tvFocusHighlight(shape = CircleShape)
+                            .testTag("streams_manage_playlists_btn")
+                    ) {
+                        Icon(Icons.Default.LiveTv, contentDescription = "Manage M3U Playlists")
+                    }
                     IconButton(
                         onClick = {
                             m3uFilePicker.launch(
@@ -197,18 +252,102 @@ fun NetworkStreamsScreen(
                 }
             )
         },
+        bottomBar = {
+            if (isSelectionMode) {
+                Surface(
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().testTag("streams_batch_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (selectedIds.size == filteredStreams.size) {
+                                    emptySet()
+                                } else {
+                                    filteredStreams.map { it.id }.toSet()
+                                }
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("streams_batch_select_all")
+                        ) {
+                            Text(if (selectedIds.size == filteredStreams.size) "None" else "All (${selectedIds.size})")
+                        }
+                        Row {
+                            IconButton(
+                                onClick = {
+                                    val targets = selectedIds.toList()
+                                    if (targets.isNotEmpty()) {
+                                        viewModel.setStreamsFavoriteBatch(targets, true) {
+                                            Toast.makeText(context, "Favorited ${targets.size}", Toast.LENGTH_SHORT).show()
+                                            isSelectionMode = false
+                                            selectedIds = emptySet()
+                                        }
+                                    }
+                                },
+                                enabled = selectedIds.isNotEmpty(),
+                                modifier = Modifier.size(48.dp).testTag("streams_batch_fav")
+                            ) {
+                                Icon(Icons.Default.Favorite, contentDescription = "Favorite selected")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val targets = selectedIds.toList()
+                                    if (targets.isNotEmpty()) {
+                                        viewModel.setStreamsPinnedBatch(targets, true) {
+                                            Toast.makeText(context, "Pinned ${targets.size}", Toast.LENGTH_SHORT).show()
+                                            isSelectionMode = false
+                                            selectedIds = emptySet()
+                                        }
+                                    }
+                                },
+                                enabled = selectedIds.isNotEmpty(),
+                                modifier = Modifier.size(48.dp).testTag("streams_batch_pin")
+                            ) {
+                                Icon(Icons.Default.PushPin, contentDescription = "Pin selected")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val targets = selectedIds.toList()
+                                    if (targets.isNotEmpty()) {
+                                        viewModel.deleteStreamsBatch(targets) {
+                                            Toast.makeText(context, "Deleted ${targets.size}", Toast.LENGTH_SHORT).show()
+                                            isSelectionMode = false
+                                            selectedIds = emptySet()
+                                        }
+                                    }
+                                },
+                                enabled = selectedIds.isNotEmpty(),
+                                modifier = Modifier.size(48.dp).testTag("streams_batch_delete")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    editingStream = null
-                    showAddDialog = true
-                },
-                icon = { Icon(Icons.Default.AddLink, contentDescription = null) },
-                text = { Text("Add Stream") },
-                modifier = Modifier
-                    .tvFocusHighlight(shape = RoundedCornerShape(16.dp))
-                    .testTag("streams_add_fab")
-            )
+            if (!isSelectionMode) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editingStream = null
+                        showAddDialog = true
+                    },
+                    icon = { Icon(Icons.Default.AddLink, contentDescription = null) },
+                    text = { Text("Add Stream") },
+                    modifier = Modifier
+                        .tvFocusHighlight(shape = RoundedCornerShape(16.dp))
+                        .testTag("streams_add_fab")
+                )
+            }
         },
         modifier = modifier
     ) { paddingValues ->
@@ -250,6 +389,38 @@ fun NetworkStreamsScreen(
                             .tvFocusHighlight(shape = RoundedCornerShape(16.dp))
                             .testTag("streams_search_input")
                     )
+
+                    // Named IPTV playlist filter chips (when playlists exist)
+                    if (streamPlaylists.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedPlaylistId == null,
+                                onClick = { selectedPlaylistId = null },
+                                label = { Text("All Playlists", maxLines = 1) },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                    .testTag("streams_playlist_chip_all")
+                            )
+                            streamPlaylists.forEach { pl ->
+                                FilterChip(
+                                    selected = selectedPlaylistId == pl.id,
+                                    onClick = { selectedPlaylistId = pl.id },
+                                    label = { Text(pl.name, maxLines = 1) },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                        .testTag("streams_playlist_chip_${pl.id}")
+                                )
+                            }
+                        }
+                    }
 
                     // Filter chips row
                     Row(
@@ -316,17 +487,38 @@ fun NetworkStreamsScreen(
                                 .fillMaxSize()
                                 .testTag("streams_grid")
                         ) {
-                            items(
+                            itemsIndexed(
                                 items = filteredStreams,
-                                key = { it.id },
-                                contentType = { "network_stream_card" }
-                            ) { stream ->
+                                key = { _, item -> item.id },
+                                contentType = { _, _ -> "network_stream_card" }
+                            ) { idx, stream ->
+                                val epgNowNext = remember(stream.epgChannelId, epgByChannel) {
+                                    val chId = stream.epgChannelId?.lowercase()?.takeIf { it.isNotBlank() }
+                                        ?: return@remember null
+                                    val rows = epgByChannel[chId] ?: return@remember null
+                                    val parsed = rows.map {
+                                        ParsedEpgProgramme(it.channelId, it.title, it.description, it.startMs, it.stopMs)
+                                    }
+                                    EpgXmltvParser.findNowAndNext(parsed, System.currentTimeMillis())
+                                }
                                 NetworkStreamCard(
                                     stream = stream,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = selectedIds.contains(stream.id),
+                                    epgNow = epgNowNext?.first,
+                                    epgNext = epgNowNext?.second,
                                     onPlay = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.playSavedNetworkStream(stream) { video ->
-                                            onVideoClick(video)
+                                        if (isSelectionMode) {
+                                            selectedIds = if (selectedIds.contains(stream.id)) {
+                                                selectedIds - stream.id
+                                            } else {
+                                                selectedIds + stream.id
+                                            }
+                                        } else {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.playStreamQueue(filteredStreams, idx) { video ->
+                                                onVideoClick(video)
+                                            }
                                         }
                                     },
                                     onToggleFavorite = { viewModel.toggleNetworkStreamFavorite(stream) },
@@ -385,7 +577,11 @@ fun NetworkStreamsScreen(
                 showAddDialog = false
                 editingStream = null
                 isImporting = true
-                viewModel.importM3uPlaylistFromUrl(url, userAgent, headersText) { result ->
+                viewModel.importM3uPlaylistFromUrl(
+                    playlistUrl = url,
+                    userAgent = userAgent,
+                    headersText = headersText
+                ) { result ->
                     isImporting = false
                     result.fold(
                         onSuccess = { count ->
@@ -399,11 +595,76 @@ fun NetworkStreamsScreen(
             }
         )
     }
+
+    if (showPlaylistManager) {
+        StreamPlaylistManagerDialog(
+            playlists = streamPlaylists,
+            streamCountsByPlaylist = streamCountsByPlaylist,
+            isBusy = isImporting,
+            onAddPlaylistUrl = { name, m3uUrl, epgUrl ->
+                isImporting = true
+                viewModel.importM3uPlaylistFromUrl(
+                    playlistUrl = m3uUrl,
+                    playlistName = name,
+                    epgUrl = epgUrl
+                ) { res ->
+                    isImporting = false
+                    res.fold(
+                        onSuccess = { count ->
+                            Toast.makeText(context, "Saved '$name' ($count channels)", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, err.message ?: "Import failed", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+            },
+            onRefreshPlaylist = { pl ->
+                isImporting = true
+                viewModel.refreshStreamPlaylist(pl) { res ->
+                    isImporting = false
+                    res.fold(
+                        onSuccess = { count ->
+                            Toast.makeText(context, "Refreshed ${pl.name} ($count channels)", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, err.message ?: "Refresh failed", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+            },
+            onRefreshEpg = { pl ->
+                isImporting = true
+                viewModel.refreshEpgForPlaylist(pl) { res ->
+                    isImporting = false
+                    res.fold(
+                        onSuccess = { count ->
+                            Toast.makeText(context, "Updated EPG ($count programs)", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, err.message ?: "EPG update failed", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+            },
+            onDeletePlaylist = { pl ->
+                if (selectedPlaylistId == pl.id) selectedPlaylistId = null
+                viewModel.deleteStreamPlaylist(pl.id) {
+                    Toast.makeText(context, "Deleted ${pl.name}", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showPlaylistManager = false }
+        )
+    }
 }
 
 @Composable
 private fun NetworkStreamCard(
     stream: NetworkStreamEntity,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    epgNow: ParsedEpgProgramme? = null,
+    epgNext: ParsedEpgProgramme? = null,
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTogglePin: () -> Unit,
@@ -416,11 +677,12 @@ private fun NetworkStreamCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = if (stream.isPinned) {
-            BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
-        } else {
-            ToWatchGlass.optionalCardBorder()
+        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        else MaterialTheme.colorScheme.surfaceContainer,
+        border = when {
+            isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            stream.isPinned -> BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
+            else -> ToWatchGlass.optionalCardBorder()
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -480,19 +742,27 @@ private fun NetworkStreamCard(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .tvFocusHighlight(shape = CircleShape)
-                            .testTag("stream_fav_btn_${stream.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (stream.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (stream.isFavorite) "Remove favorite" else "Add favorite",
-                            tint = if (stream.isFavorite) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onPlay() },
+                            modifier = Modifier.testTag("stream_checkbox_${stream.id}")
                         )
+                    } else {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .tvFocusHighlight(shape = CircleShape)
+                                .testTag("stream_fav_btn_${stream.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (stream.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (stream.isFavorite) "Remove favorite" else "Add favorite",
+                                tint = if (stream.isFavorite) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                     Box {
                         IconButton(
@@ -582,6 +852,35 @@ private fun NetworkStreamCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            if (epgNow != null) {
+                val nowMs = System.currentTimeMillis()
+                val progress = ((nowMs - epgNow.startMs).toFloat() / (epgNow.stopMs - epgNow.startMs).coerceAtLeast(1L))
+                    .coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Now: ${epgNow.title}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
+                    )
+                    if (epgNext != null) {
+                        Text(
+                            text = "Next: ${epgNext.title}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
 
             if (!stream.isLive && stream.lastPositionMs > 1_000L && stream.durationMs > 0L) {
                 val resumeLabel = "${MediaRepository.formatDuration(stream.lastPositionMs)} / ${MediaRepository.formatDuration(stream.durationMs)}"

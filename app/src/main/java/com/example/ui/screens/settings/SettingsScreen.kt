@@ -89,6 +89,9 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomOutMap
 import com.example.BuildConfig
@@ -236,6 +239,7 @@ fun SettingsScreen(
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val cacheBreakdown by viewModel.cacheBreakdown.collectAsStateWithLifecycle()
+    val allFolderSummaries by viewModel.allFolderSummaries.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val lastUpdateCheckedAtMs by viewModel.lastUpdateCheckedAtMs.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -347,6 +351,50 @@ fun SettingsScreen(
     var cleanExoPlayer by remember { mutableStateOf(true) }
     var cleanScreenshots by remember { mutableStateOf(false) }
     var cleanTempShare by remember { mutableStateOf(true) }
+    var showExcludedFoldersDialog by remember { mutableStateOf(false) }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = viewModel.exportBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file.")
+                }.onSuccess {
+                    Toast.makeText(context, "Backup exported successfully", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "Export failed: ${err.message ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val readResult = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: error("Unable to read backup file.")
+                }
+                readResult.onSuccess { text ->
+                    viewModel.restoreBackupJson(text) { restoreRes ->
+                        restoreRes.onSuccess { summary ->
+                            Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Restore failed: ${err.message ?: "invalid file"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(context, "Read failed: ${err.message ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     val estimatedSavingsBytes = remember(cleanThumbnails, cleanExoPlayer, cleanScreenshots, cleanTempShare, cacheBreakdown) {
         var sum = 0L
@@ -1207,6 +1255,17 @@ fun SettingsScreen(
                                                     viewModel.refreshLibrary(force = true)
                                                     Toast.makeText(context, "Scanning storage library...", Toast.LENGTH_SHORT).show()
                                                 }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsItem(
+                                                title = "Excluded Folders",
+                                                subtitle = if (preferences.excludedFolders.isEmpty()) {
+                                                    "No folders hidden from library"
+                                                } else {
+                                                    "${preferences.excludedFolders.size} folder(s) hidden from scanning"
+                                                },
+                                                icon = Icons.Default.FolderOff,
+                                                onClick = { showExcludedFoldersDialog = true }
                                             )
                                         }
                                     }
@@ -2245,6 +2304,44 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+
+                                item(key = "backup_and_restore") {
+                                    SettingsSectionHeader("Backup & Restore")
+                                    Card(
+                                        shape = ToWatchGlass.CardShape,
+                                        colors = ToWatchGlass.cardColors(),
+                                        border = ToWatchGlass.optionalCardBorder(),
+                                        elevation = ToWatchGlass.cardElevation(),
+                                        modifier = Modifier.testTag("settings_backup_restore_card")
+                                    ) {
+                                        Column {
+                                            SettingsItem(
+                                                title = "Export Backup (JSON)",
+                                                subtitle = "Save settings, excluded folders, playlists & streams",
+                                                icon = Icons.Default.CloudUpload,
+                                                onClick = {
+                                                    backupExportLauncher.launch("towatch-backup.json")
+                                                }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsItem(
+                                                title = "Restore Backup (JSON)",
+                                                subtitle = "Import a previous backup file safely",
+                                                icon = Icons.Default.CloudDownload,
+                                                onClick = {
+                                                    backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            Text(
+                                                text = "Private Vault files, PIN, and encryption keys are always excluded from backups.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -2827,6 +2924,91 @@ fun SettingsScreen(
                     modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showExcludedFoldersDialog) {
+        val folderNames = remember(allFolderSummaries, preferences.excludedFolders) {
+            (allFolderSummaries.map { it.folderName } + preferences.excludedFolders)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+                .sortedBy { it.lowercase() }
+        }
+        AlertDialog(
+            onDismissRequest = { showExcludedFoldersDialog = false },
+            shape = ToWatchGlass.DialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { Icon(Icons.Default.FolderOff, contentDescription = null) },
+            title = { Text("Excluded Folders") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxDialogHeightDp)
+                        .verticalScroll(rememberScrollState())
+                        .testTag("excluded_folders_dialog_list"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Checked folders are hidden from Home, Videos, Folders, and search.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (folderNames.isEmpty()) {
+                        Text(
+                            text = "No folders detected yet. Scan your library first.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        folderNames.forEach { folderName ->
+                            val isExcluded = preferences.excludedFolders.any { it.equals(folderName, ignoreCase = true) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                    .clickable { viewModel.toggleExcludedFolder(folderName) }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isExcluded,
+                                    onCheckedChange = null
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = folderName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showExcludedFoldersDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                ) {
+                    Text("Done")
+                }
+            },
+            dismissButton = {
+                if (preferences.excludedFolders.isNotEmpty()) {
+                    TextButton(
+                        onClick = { viewModel.setExcludedFolders(emptySet()) },
+                        modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
+                    ) {
+                        Text("Restore All")
+                    }
                 }
             }
         )

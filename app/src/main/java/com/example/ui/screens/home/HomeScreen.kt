@@ -130,6 +130,7 @@ fun HomeScreen(
     val watchLater by viewModel.watchLater.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
+    val favoriteOrPinnedStreams by viewModel.favoriteOrPinnedStreams.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var selectedVideoForAction by remember { mutableStateOf<VideoEntity?>(null) }
@@ -572,6 +573,82 @@ fun HomeScreen(
                                                 )
                                                 .then(if (reducedMotion) Modifier else Modifier.animateItem())
                                         )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                        }
+                    }
+
+                    // 2b. Favorite / Pinned Network Streams Carousel (only shown when non-empty)
+                    if (favoriteOrPinnedStreams.isNotEmpty()) {
+                        item(
+                            key = "home_fav_streams_section",
+                            contentType = "fav_streams_section",
+                            span = { GridItemSpan(metrics.listColumns) }
+                        ) {
+                            Column {
+                                SectionHeader(
+                                    title = "Favorite Streams",
+                                    subtitle = "${favoriteOrPinnedStreams.size} saved channels",
+                                    horizontalPadding = metrics.horizontalPadding
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.testTag("home_favorite_streams_row")
+                                ) {
+                                    itemsIndexed(
+                                        items = favoriteOrPinnedStreams,
+                                        key = { _, s -> "fav_stream_${s.id}" },
+                                        contentType = { _, _ -> "fav_stream_chip" }
+                                    ) { idx, stream ->
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            border = ToWatchGlass.optionalCardBorder(),
+                                            modifier = Modifier
+                                                .widthIn(min = 148.dp, max = 210.dp)
+                                                .defaultMinSize(minHeight = 56.dp)
+                                                .tvFocusHighlight(shape = RoundedCornerShape(14.dp))
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.playStreamQueue(favoriteOrPinnedStreams, idx) { video ->
+                                                        onVideoClick(video)
+                                                    }
+                                                }
+                                                .testTag("home_fav_stream_${stream.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (stream.isLive) Icons.Default.LiveTv else Icons.Default.WifiTethering,
+                                                    contentDescription = null,
+                                                    tint = if (stream.isLive) Color(0xFFEF4444) else MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = stream.title,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (stream.isLive) "LIVE" else (stream.groupTitle ?: "Stream"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (stream.isLive) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))

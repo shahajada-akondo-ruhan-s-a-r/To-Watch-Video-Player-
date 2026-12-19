@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.media.AudioManager
@@ -110,6 +111,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.database.entities.VideoChapterEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.player.*
@@ -157,6 +159,7 @@ fun PlayerScreen(
     val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
     val hiddenVideos by viewModel.hiddenVideos.collectAsStateWithLifecycle()
     val networkStreams by viewModel.networkStreams.collectAsStateWithLifecycle()
+    val epgEntries by viewModel.epgEntries.collectAsStateWithLifecycle()
     val allVideos = remember(rawVideos, hiddenVideos) { rawVideos + hiddenVideos }
     var hasInitializedQueue by remember(videoId) { mutableStateOf(false) }
     val currentVideo = remember(allVideos, networkStreams, videoId, playerState.currentVideo, hasInitializedQueue) {
@@ -686,11 +689,45 @@ fun PlayerScreen(
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showQualityDecoderSheet by remember { mutableStateOf(false) }
+    var showVideoFiltersSheet by remember { mutableStateOf(false) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
+
+    val activeVideoIdForChapters = playerState.currentVideo?.id ?: currentVideo?.id ?: videoId
+    val videoChapters by remember(activeVideoIdForChapters) {
+        viewModel.observeChapters(activeVideoIdForChapters)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val activeStreamEntity = remember(networkStreams, playerState.currentVideo?.id, videoId) {
+        val id = playerState.currentVideo?.id ?: videoId
+        if (NetworkStreamUtils.isStreamVideoId(id)) {
+            val streamId = NetworkStreamUtils.streamIdFromVideoId(id)
+            networkStreams.find { it.id == streamId }
+        } else null
+    }
+
+    val activeEpgPair = remember(activeStreamEntity, epgEntries) {
+        val channelId = activeStreamEntity?.epgChannelId?.takeIf { it.isNotBlank() } ?: return@remember null
+        val now = System.currentTimeMillis()
+        val progs = epgEntries
+            .filter { it.channelId.equals(channelId, ignoreCase = true) }
+            .map {
+                ParsedEpgProgramme(
+                    channelId = it.channelId,
+                    title = it.title,
+                    description = it.description,
+                    startMs = it.startMs,
+                    stopMs = it.stopMs
+                )
+            }
+        if (progs.isEmpty()) null else EpgXmltvParser.findNowAndNext(progs, now)
+    }
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     val hasOpenPlayerModal = showAudioSheet || showSubtitleSheet || showEqualizerSheet ||
-        showSleepTimerDialog || showDetailsDialog || showSpeedDialog || showQueueSheet || showMoreMenu
+        showSleepTimerDialog || showDetailsDialog || showSpeedDialog || showQueueSheet || showMoreMenu ||
+        showQualityDecoderSheet || showVideoFiltersSheet || showChaptersSheet
 
     // Root Full-Screen Canvas with Responsive Container Metrics & TV Remote / Keyboard Support
     BoxWithConstraints(
@@ -700,6 +737,25 @@ fun PlayerScreen(
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // TV remote Up/Down channel zapping for IPTV stream queues when controls are hidden
+                if (playerState.isNetworkStream && playerState.queueItems.size > 1 && !areControlsVisible && !hasOpenPlayerModal) {
+                    when (keyEvent.nativeKeyEvent.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DPAD_UP,
+                        android.view.KeyEvent.KEYCODE_CHANNEL_UP -> {
+                            playerManager.playPreviousInQueue()
+                            gestureHudText = playerManager.uiState.value.currentVideo?.title
+                            gestureHudIcon = Icons.Default.LiveTv
+                            return@onPreviewKeyEvent true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                        android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                            playerManager.playNextInQueue()
+                            gestureHudText = playerManager.uiState.value.currentVideo?.title
+                            gestureHudIcon = Icons.Default.LiveTv
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
                 val action = resolvePlayerRemoteKeyAction(
                     keyCode = keyEvent.nativeKeyEvent.keyCode,
                     controlsVisible = areControlsVisible,
@@ -770,6 +826,9 @@ fun PlayerScreen(
                         when {
                             showMoreMenu -> showMoreMenu = false
                             showQueueSheet -> showQueueSheet = false
+                            showChaptersSheet -> showChaptersSheet = false
+                            showVideoFiltersSheet -> showVideoFiltersSheet = false
+                            showQualityDecoderSheet -> showQualityDecoderSheet = false
                             showEqualizerSheet -> showEqualizerSheet = false
                             showSubtitleSheet -> showSubtitleSheet = false
                             showAudioSheet -> showAudioSheet = false
@@ -867,7 +926,10 @@ fun PlayerScreen(
                                     playerView = this,
                                     fontSizeSp = preferences.subtitleFontSizeSp,
                                     fontColorHex = preferences.subtitleFontColor,
-                                    bgOpacity = preferences.subtitleBgOpacity
+                                    bgOpacity = preferences.subtitleBgOpacity,
+                                    isBold = preferences.subtitleBold,
+                                    edgeStyle = preferences.subtitleEdgeStyle,
+                                    bottomMarginDp = preferences.subtitleBottomMarginDp
                                 )
                             }
                         },
@@ -895,7 +957,10 @@ fun PlayerScreen(
                                 playerView = view,
                                 fontSizeSp = preferences.subtitleFontSizeSp,
                                 fontColorHex = preferences.subtitleFontColor,
-                                bgOpacity = preferences.subtitleBgOpacity
+                                bgOpacity = preferences.subtitleBgOpacity,
+                                isBold = preferences.subtitleBold,
+                                edgeStyle = preferences.subtitleEdgeStyle,
+                                bottomMarginDp = preferences.subtitleBottomMarginDp
                             )
                         },
                         onRelease = { view ->
@@ -907,7 +972,27 @@ fun PlayerScreen(
                         },
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(
+                                if (!playerState.videoFilter.isNeutral && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Modifier.graphicsLayer {
+                                        val cm = android.graphics.ColorMatrixColorFilter(
+                                            playerState.videoFilter.toAndroidColorMatrix()
+                                        )
+                                        renderEffect = android.graphics.RenderEffect.createColorFilterEffect(cm)
+                                            .asComposeRenderEffect()
+                                    }
+                                } else Modifier
+                            )
                             .testTag("player_video_surface")
+                    )
+                }
+                if (!playerState.videoFilter.isNeutral && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    val warmthAlpha = (abs(playerState.videoFilter.warmth) * 0.2f).coerceIn(0f, 0.2f)
+                    val tintColor = if (playerState.videoFilter.warmth >= 0f) Color(0xFFFFA726) else Color(0xFF42A5F5)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tintColor.copy(alpha = warmthAlpha))
                     )
                 }
                 SphericalRawGyroFallbackEffect(
@@ -2385,6 +2470,13 @@ fun PlayerScreen(
                                 maxLines = 1,
                                 softWrap = false
                             )
+                            if (playerState.isNetworkStream) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                SignalHealthBadge(
+                                    signalQuality = playerState.signalQuality,
+                                    bufferAheadSec = playerState.bufferAheadSec
+                                )
+                            }
                             if (playerState.isRetryingStream) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Surface(
@@ -2749,6 +2841,69 @@ fun PlayerScreen(
                                 }
                             )
 
+                            // Pro Tools: Quality/Decoder, Video Filters, Chapters, Stats for Nerds
+                            DropdownMenuItem(
+                                text = { Text("Quality & Decoder") },
+                                leadingIcon = { Icon(Icons.Default.HighQuality, contentDescription = null) },
+                                trailingIcon = {
+                                    Text(
+                                        text = playerState.decoderMode.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showQualityDecoderSheet = true
+                                },
+                                modifier = Modifier.testTag("player_menu_quality_decoder")
+                            )
+                            if (!playerState.isAudioOnly) {
+                                DropdownMenuItem(
+                                    text = { Text("Video Filters & Color") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Tune,
+                                            contentDescription = null,
+                                            tint = if (!playerState.videoFilter.isNeutral) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showVideoFiltersSheet = true
+                                    },
+                                    modifier = Modifier.testTag("player_menu_video_filters")
+                                )
+                            }
+                            if (!playerState.isLiveStream) {
+                                DropdownMenuItem(
+                                    text = { Text("Chapters & Bookmarks (${videoChapters.size})") },
+                                    leadingIcon = { Icon(Icons.Default.Bookmarks, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showChaptersSheet = true
+                                    },
+                                    modifier = Modifier.testTag("player_menu_chapters")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (playerState.showStatsOverlay) "Hide Stats for Nerds" else "Stats for Nerds") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Assessment,
+                                        contentDescription = null,
+                                        tint = if (playerState.showStatsOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    playerManager.toggleStatsOverlay()
+                                },
+                                modifier = Modifier.testTag("player_menu_stats")
+                            )
+
+                            HorizontalDivider()
+
                             // Video Details
                             DropdownMenuItem(
                                 text = { Text("Video Details") },
@@ -2960,6 +3115,7 @@ fun PlayerScreen(
                         nextScrubBitmap = nextScrubBitmap,
                         abLoopStartMs = playerState.abLoopStartMs,
                         abLoopEndMs = playerState.abLoopEndMs,
+                        chapterTimestampsMs = videoChapters.map { it.timestampMs },
                         onScrubChange = {
                             isSliderDragging = true
                             dragPosition = it
@@ -3433,8 +3589,152 @@ fun PlayerScreen(
                 }
             },
             onAdjustDelay = { playerManager.setSubtitleDelay(it) },
-            onDismiss = { showSubtitleSheet = false }
+            onDismiss = { showSubtitleSheet = false },
+            extraContent = {
+                SecondarySubtitleControlsSection(
+                    secondarySubtitleName = playerState.secondarySubtitleName,
+                    subtitleBold = preferences.subtitleBold,
+                    subtitleEdgeStyle = preferences.subtitleEdgeStyle,
+                    subtitleBottomMarginDp = preferences.subtitleBottomMarginDp,
+                    onImportSecondarySubtitle = { uri -> playerManager.loadSecondarySubtitle(uri) },
+                    onClearSecondarySubtitle = { playerManager.clearSecondarySubtitle() },
+                    onBoldChanged = { viewModel.setSubtitleBold(it) },
+                    onEdgeStyleChanged = { viewModel.setSubtitleEdgeStyle(it) },
+                    onBottomMarginChanged = { viewModel.setSubtitleBottomMarginDp(it) }
+                )
+            }
         )
+    }
+
+    if (showQualityDecoderSheet) {
+        QualityAndDecoderBottomSheet(
+            qualityOptions = playerState.videoQualityOptions,
+            selectedQualityId = playerState.selectedQualityId,
+            decoderMode = playerState.decoderMode,
+            signalQuality = playerState.signalQuality,
+            bufferAheadSec = playerState.bufferAheadSec,
+            isNetworkStream = playerState.isNetworkStream,
+            onSelectQuality = { playerManager.selectVideoQuality(it) },
+            onSelectDecoderMode = { viewModel.setPreferredDecoderMode(it) },
+            onDismiss = { showQualityDecoderSheet = false }
+        )
+    }
+
+    if (showVideoFiltersSheet) {
+        VideoFiltersBottomSheet(
+            currentFilter = playerState.videoFilter,
+            onFilterChanged = { playerManager.setVideoFilter(it) },
+            onReset = { playerManager.resetVideoFilter() },
+            onDismiss = { showVideoFiltersSheet = false }
+        )
+    }
+
+    if (showChaptersSheet) {
+        ChaptersBottomSheet(
+            chapters = videoChapters,
+            currentPositionMs = playerManager.progressState.value.positionMs,
+            onSeekTo = { playerManager.seekTo(it) },
+            onAddChapter = { title, ts ->
+                viewModel.addVideoChapter(activeVideoIdForChapters, title, ts)
+            },
+            onDeleteChapter = { chapterId -> viewModel.deleteVideoChapter(chapterId) },
+            onDismiss = { showChaptersSheet = false }
+        )
+    }
+
+    // Secondary dual-subtitle floating cue overlay
+    if (!isInPipMode && playerState.isSubtitlesEnabled && playerState.secondarySubtitleCues.isNotEmpty()) {
+        val progressStateForSub by playerManager.progressState.collectAsStateWithLifecycle()
+        val secondaryText = remember(
+            progressStateForSub.positionMs,
+            playerState.secondarySubtitleCues,
+            playerState.secondarySubtitleDelayMs
+        ) {
+            SubtitleUtils.findActiveCueText(
+                playerState.secondarySubtitleCues,
+                progressStateForSub.positionMs - playerState.secondarySubtitleDelayMs
+            )
+        }
+        if (!secondaryText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = (preferences.subtitleBottomMarginDp + 64).dp),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = (preferences.subtitleBgOpacity * 0.85f).coerceIn(0.25f, 0.85f))
+                ) {
+                    Text(
+                        text = secondaryText,
+                        color = Color(0xFFFFF59D),
+                        fontSize = (preferences.subtitleFontSizeSp * 0.9f).coerceAtLeast(12f).sp,
+                        fontWeight = if (preferences.subtitleBold) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("player_secondary_subtitle_text")
+                    )
+                }
+            }
+        }
+    }
+
+    // EPG Now/Next chip when streaming a channel with matching program guide
+    val activeNow = activeEpgPair?.first
+    if (!isInPipMode && areControlsVisible && playerState.isNetworkStream && activeNow != null) {
+        val nextProg = activeEpgPair.second
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(top = 66.dp, start = 16.dp, end = 16.dp),
+            contentAlignment = Alignment.TopStart
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xBF0A0F1A),
+                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier.testTag("player_epg_now_chip")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(
+                        text = "NOW: ${activeNow.title}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (nextProg != null) {
+                        Text(
+                            text = "NEXT: ${nextProg.title}",
+                            color = Color.White.copy(alpha = 0.68f),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Stats for Nerds Overlay HUD
+    if (!isInPipMode && playerState.showStatsOverlay) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(top = 64.dp, end = 16.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            StatsForNerdsOverlay(
+                stats = playerState.statsSnapshot,
+                measuredBitrateBps = playerState.measuredBitrateBps,
+                onClose = { playerManager.toggleStatsOverlay() }
+            )
+        }
     }
 
     // Equalizer Bottom Sheet
@@ -3553,6 +3853,7 @@ private fun PlayerSeekBarWithPreview(
     nextScrubBitmap: Bitmap? = null,
     abLoopStartMs: Long? = null,
     abLoopEndMs: Long? = null,
+    chapterTimestampsMs: List<Long> = emptyList(),
     onScrubChange: (Float) -> Unit,
     onScrubFinished: () -> Unit
 ) {
@@ -3880,6 +4181,20 @@ private fun PlayerSeekBarWithPreview(
                 )
             }
 
+            // Chapter bookmark tick markers
+            if (maxDuration > 0f && chapterTimestampsMs.isNotEmpty()) {
+                chapterTimestampsMs.forEach { ts ->
+                    val frac = (ts.toFloat() / maxDuration).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .size(width = 2.dp, height = 11.dp)
+                            .graphicsLayer { translationX = (trackMaxPx * frac).coerceIn(0f, (trackMaxPx - 4f).coerceAtLeast(0f)) }
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.85f))
+                    )
+                }
+            }
+
             // Compact circular scrub thumb positioned cleanly along track
             val thumbSizePx = with(density) { thumbSize.toPx() }
             val thumbX = ((trackMaxPx * progressFraction) - (thumbSizePx / 2f))
@@ -3917,7 +4232,10 @@ private fun applySubtitleAppearanceToPlayerView(
     playerView: PlayerView,
     fontSizeSp: Float,
     fontColorHex: String,
-    bgOpacity: Float
+    bgOpacity: Float,
+    isBold: Boolean = false,
+    edgeStyle: String = "shadow",
+    bottomMarginDp: Int = 24
 ) {
     val subView = playerView.subtitleView ?: return
     val spec = SubtitleUtils.buildStyleSpec(
@@ -3925,6 +4243,12 @@ private fun applySubtitleAppearanceToPlayerView(
         bgOpacity = bgOpacity,
         fontSizeSp = fontSizeSp
     )
+    val edgeType = when (edgeStyle.lowercase(java.util.Locale.ROOT)) {
+        "none" -> CaptionStyleCompat.EDGE_TYPE_NONE
+        "outline" -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        else -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+    }
+    val typeface = if (isBold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
     subView.setApplyEmbeddedStyles(false)
     subView.setApplyEmbeddedFontSizes(false)
     subView.setStyle(
@@ -3932,12 +4256,18 @@ private fun applySubtitleAppearanceToPlayerView(
             spec.foregroundColorArgb,
             spec.backgroundColorArgb,
             android.graphics.Color.TRANSPARENT,
-            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            edgeType,
             android.graphics.Color.BLACK,
-            null
+            typeface
         )
     )
     subView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, spec.fontSizeSp)
+    val bottomPx = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP,
+        bottomMarginDp.toFloat(),
+        playerView.resources.displayMetrics
+    ).toInt()
+    subView.setPadding(subView.paddingLeft, subView.paddingTop, subView.paddingRight, bottomPx)
 }
 
 @Composable
