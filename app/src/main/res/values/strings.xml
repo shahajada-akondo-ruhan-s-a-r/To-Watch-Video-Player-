@@ -58,6 +58,8 @@
     <string name="resume_last_position_subtitle">Automatically resume videos where you left off</string>
     <string name="background_playback">Background Playback</string>
     <string name="background_playback_subtitle">Keep audio playing when app is minimized</string>
+    <string name="auto_enter_pip">Auto-enter Picture-in-Picture</string>
+    <string name="auto_enter_pip_subtitle">Open floating PiP automatically when pressing Home during video playback</string>
     <string name="player_gestures">Player Gestures</string>
     <string name="player_gestures_subtitle">Swipe for volume, brightness &amp; seeking</string>
     <string name="audio_effects">Audio &amp; Effects</string>
@@ -90,10 +92,14 @@
     <string name="widget_mini_player_desc">Control audio and video playback directly from your home screen</string>
     <string name="widget_default_title">To Watch Player</string>
     <string name="widget_default_subtitle">Tap Play to resume your latest video</string>
-    <string name="shortcut_resume_short">Resume playback</string>
-    <string name="shortcut_resume_long">Resume audio playback</string>
-    <string name="shortcut_directories_short">Directories</string>
+    <string name="shortcut_resume_short">Resume</string>
+    <string name="shortcut_resume_long">Resume last video</string>
+    <string name="shortcut_directories_short">Folders</string>
     <string name="shortcut_directories_long">Browse video folders</string>
+    <string name="shortcut_share_short">Share</string>
+    <string name="shortcut_share_long">Offline Wi-Fi video share</string>
+    <string name="shortcut_saved_short">Saved</string>
+    <string name="shortcut_saved_long">Favorites, watch later &amp; history</string>
 
     <!-- QR Scanner -->
     <string name="qr_scan_title">Scan To Watch QR</string>

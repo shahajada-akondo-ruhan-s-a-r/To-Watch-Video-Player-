@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureInPicture
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -1196,6 +1197,17 @@ fun SettingsScreen(
                                                         }
                                                     }
                                                 }
+                                            )
+                                            ToWatchGlass.subtleDivider()
+                                            SettingsSwitchItem(
+                                                title = stringResource(R.string.auto_enter_pip),
+                                                subtitle = stringResource(R.string.auto_enter_pip_subtitle),
+                                                icon = Icons.Default.PictureInPictureAlt,
+                                                checked = preferences.autoEnterPipEnabled,
+                                                onCheckedChange = { enabled ->
+                                                    viewModel.setAutoEnterPipEnabled(enabled)
+                                                },
+                                                modifier = Modifier.testTag("settings_auto_enter_pip_switch")
                                             )
                                             ToWatchGlass.subtleDivider()
                                             SettingsSwitchItem(

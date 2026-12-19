@@ -49,7 +49,8 @@ object PipParamsHelper {
         videoHeight: Int,
         isPlaying: Boolean,
         hasNext: Boolean,
-        sourceRect: Rect? = null
+        sourceRect: Rect? = null,
+        autoEnterPipEnabled: Boolean = false
     ): PictureInPictureParams {
         val aspect = LocaleHelper.computeSafePipAspectRatio(videoWidth, videoHeight)
         val actions = resolvePipActions(isPlaying = isPlaying, hasNext = hasNext).mapIndexed { index, kind ->
@@ -60,8 +61,8 @@ object PipParamsHelper {
             .setActions(actions)
         sourceRect?.takeIf { !it.isEmpty }?.let { builder.setSourceRectHint(it) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Keep auto-enter disabled so leaving Video Mode stops playback cleanly unless user explicitly taps PiP
-            builder.setAutoEnterEnabled(false)
+            builder.setAutoEnterEnabled(autoEnterPipEnabled && isPlaying)
+            builder.setSeamlessResizeEnabled(true)
         }
         return builder.build()
     }

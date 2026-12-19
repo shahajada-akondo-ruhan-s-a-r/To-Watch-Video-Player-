@@ -24,10 +24,19 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.firstOrNull
 import java.util.Collections
 
+import android.content.res.Configuration
+import com.example.data.datastore.PreferencesManager
+
 enum class WidgetLayoutTier {
     COMPACT,
     STANDARD,
     EXPANDED
+}
+
+enum class WidgetThemePalette {
+    LIGHT,
+    DARK,
+    AMOLED
 }
 
 class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
@@ -41,6 +50,8 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
 
         const val ACTION_RESUME_PLAYBACK = "com.towatch.videoplayer.ACTION_RESUME_PLAYBACK"
         const val ACTION_OPEN_DIRECTORIES = "com.towatch.videoplayer.ACTION_OPEN_DIRECTORIES"
+        const val ACTION_OPEN_SHARE = "com.towatch.videoplayer.ACTION_OPEN_SHARE"
+        const val ACTION_OPEN_SAVED = "com.towatch.videoplayer.ACTION_OPEN_SAVED"
         const val EXTRA_VIDEO_ID = "extra_video_id"
 
         private val widgetScope = CoroutineScope(
@@ -52,12 +63,74 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
         private val initializedWidgetIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
         @Volatile
         private var cachedAppIconBitmap: Bitmap? = null
+        @Volatile
+        private var cachedThemePalette: WidgetThemePalette? = null
 
         fun resolveWidgetLayoutTier(minWidthDp: Int, minHeightDp: Int): WidgetLayoutTier {
             return when {
                 minHeightDp >= 110 && minWidthDp >= 200 -> WidgetLayoutTier.EXPANDED
                 minWidthDp in 1 until 220 -> WidgetLayoutTier.COMPACT
                 else -> WidgetLayoutTier.STANDARD
+            }
+        }
+
+        fun resolveLayoutResId(tier: WidgetLayoutTier): Int = when (tier) {
+            WidgetLayoutTier.COMPACT -> R.layout.widget_mini_player_compact
+            WidgetLayoutTier.STANDARD -> R.layout.widget_mini_player
+            WidgetLayoutTier.EXPANDED -> R.layout.widget_mini_player_expanded
+        }
+
+        fun resolveWidgetThemePalette(themeMode: String, isSystemNight: Boolean): WidgetThemePalette =
+            when (themeMode.lowercase()) {
+                "light" -> WidgetThemePalette.LIGHT
+                "amoled" -> WidgetThemePalette.AMOLED
+                "dark" -> WidgetThemePalette.DARK
+                else -> if (isSystemNight) WidgetThemePalette.DARK else WidgetThemePalette.LIGHT
+            }
+
+        private fun readCurrentThemePalette(context: Context): WidgetThemePalette {
+            val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val mode = runCatching {
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(400L) {
+                        PreferencesManager(context.applicationContext).preferencesFlow.firstOrNull()?.themeMode
+                    }
+                }
+            }.getOrNull() ?: "system"
+            return resolveWidgetThemePalette(mode, isNight)
+        }
+
+        private fun applyThemeToRemoteViews(
+            views: RemoteViews,
+            tier: WidgetLayoutTier,
+            palette: WidgetThemePalette
+        ) {
+            val bgRes = when (palette) {
+                WidgetThemePalette.LIGHT -> R.drawable.widget_mini_bg_light
+                WidgetThemePalette.DARK -> R.drawable.widget_mini_bg
+                WidgetThemePalette.AMOLED -> R.drawable.widget_mini_bg_amoled
+            }
+            val titleColor = if (palette == WidgetThemePalette.LIGHT) Color.parseColor("#FF1A1822") else Color.WHITE
+            val subtitleColor = if (palette == WidgetThemePalette.LIGHT) Color.parseColor("#FF6D28D9") else Color.parseColor("#FFC4B5FD")
+            val iconTint = if (palette == WidgetThemePalette.LIGHT) Color.parseColor("#FF1A1822") else Color.WHITE
+            val playBgRes = if (palette == WidgetThemePalette.LIGHT) R.drawable.widget_play_circle_bg_light else R.drawable.widget_play_circle_bg
+            val rippleBgRes = if (palette == WidgetThemePalette.LIGHT) R.drawable.widget_btn_ripple_light else R.drawable.widget_btn_ripple
+
+            views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
+            views.setTextColor(R.id.widget_title, titleColor)
+            views.setTextColor(R.id.widget_subtitle, subtitleColor)
+            views.setInt(R.id.widget_btn_play_pause, "setBackgroundResource", playBgRes)
+            views.setInt(R.id.widget_btn_next, "setColorFilter", iconTint)
+            views.setInt(R.id.widget_btn_next, "setBackgroundResource", rippleBgRes)
+
+            if (tier != WidgetLayoutTier.COMPACT) {
+                views.setInt(R.id.widget_btn_prev, "setColorFilter", iconTint)
+                views.setInt(R.id.widget_btn_prev, "setBackgroundResource", rippleBgRes)
+                views.setInt(R.id.widget_btn_rewind, "setColorFilter", iconTint)
+                views.setInt(R.id.widget_btn_rewind, "setBackgroundResource", rippleBgRes)
+                views.setInt(R.id.widget_btn_forward, "setColorFilter", iconTint)
+                views.setInt(R.id.widget_btn_forward, "setBackgroundResource", rippleBgRes)
             }
         }
 
@@ -150,15 +223,26 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                             appContext.getString(R.string.widget_default_subtitle)
                         }
 
-                        val partial = RemoteViews(appContext.packageName, R.layout.widget_mini_player).apply {
-                            setTextViewText(R.id.widget_subtitle, subtitle)
-                            setProgressBar(R.id.widget_progress, 1000, permille, false)
-                            setImageViewResource(
-                                R.id.widget_btn_play_pause,
-                                if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
-                            )
+                        val isNight = (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                            Configuration.UI_MODE_NIGHT_YES
+                        val palette = cachedThemePalette ?: resolveWidgetThemePalette("system", isNight)
+
+                        for (widgetId in initialized) {
+                            val opts = runCatching { manager.getAppWidgetOptions(widgetId) }.getOrNull()
+                            val minW = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
+                            val minH = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 56) ?: 56
+                            val tier = resolveWidgetLayoutTier(minW, minH)
+                            val partial = RemoteViews(appContext.packageName, resolveLayoutResId(tier)).apply {
+                                setTextViewText(R.id.widget_subtitle, subtitle)
+                                setProgressBar(R.id.widget_progress, 1000, permille, false)
+                                setImageViewResource(
+                                    R.id.widget_btn_play_pause,
+                                    if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+                                )
+                                applyThemeToRemoteViews(this, tier, palette)
+                            }
+                            manager.partiallyUpdateAppWidget(widgetId, partial)
                         }
-                        manager.partiallyUpdateAppWidget(initialized, partial)
                     }
                 }
 
@@ -214,6 +298,8 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                 context.getString(R.string.widget_default_subtitle)
             }
 
+            val palette = readCurrentThemePalette(context).also { cachedThemePalette = it }
+
             val artBitmap = targetVideo?.let { loadRoundedArtwork(context, it) }
                 ?: loadRoundedAppIcon(context)
 
@@ -236,6 +322,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                     val compact = buildTierRemoteViews(
                         context = context,
                         tier = WidgetLayoutTier.COMPACT,
+                        palette = palette,
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
@@ -246,6 +333,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                     val standard = buildTierRemoteViews(
                         context = context,
                         tier = WidgetLayoutTier.STANDARD,
+                        palette = palette,
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
@@ -256,6 +344,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                     val expanded = buildTierRemoteViews(
                         context = context,
                         tier = WidgetLayoutTier.EXPANDED,
+                        palette = palette,
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
@@ -277,6 +366,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                     val views = buildTierRemoteViews(
                         context = context,
                         tier = tier,
+                        palette = palette,
                         title = title,
                         subtitle = subtitle,
                         permille = permille,
@@ -293,6 +383,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
         private fun buildTierRemoteViews(
             context: Context,
             tier: WidgetLayoutTier,
+            palette: WidgetThemePalette,
             title: String,
             subtitle: String,
             permille: Int,
@@ -300,12 +391,9 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
             artBitmap: Bitmap?,
             openPendingIntent: PendingIntent
         ): RemoteViews {
-            val layoutId = when (tier) {
-                WidgetLayoutTier.COMPACT -> R.layout.widget_mini_player_compact
-                WidgetLayoutTier.STANDARD -> R.layout.widget_mini_player
-                WidgetLayoutTier.EXPANDED -> R.layout.widget_mini_player_expanded
-            }
+            val layoutId = resolveLayoutResId(tier)
             val views = RemoteViews(context.packageName, layoutId)
+            applyThemeToRemoteViews(views, tier, palette)
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_subtitle, subtitle)
             views.setProgressBar(R.id.widget_progress, 1000, permille, false)
@@ -527,6 +615,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
 
                 if (hasActiveItem) {
                     withContext(Dispatchers.Main) {
+                        playerManager.ensureMediaServiceConnected()
                         when (action) {
                             ACTION_WIDGET_PLAY_PAUSE -> {
                                 if (!playerManager.exoPlayer.isPlaying) {
@@ -540,7 +629,7 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                             ACTION_WIDGET_FORWARD -> playerManager.seekDelta(10_000L)
                         }
                     }
-                } else if (action == ACTION_WIDGET_PLAY_PAUSE || action == ACTION_WIDGET_NEXT || action == ACTION_WIDGET_PREV) {
+                } else {
                     val repo = MediaRepository(appContext)
                     val allVisible = repo.allVisibleVideos.firstOrNull().orEmpty()
                     val latestContinue = repo.continueWatchingVideos.firstOrNull()?.firstOrNull()
@@ -550,15 +639,25 @@ class ToWatchMiniPlayerWidgetProvider : AppWidgetProvider() {
                             it.folderName.equals(target.folderName, ignoreCase = true)
                         }.ifEmpty { listOf(target) }
                         val idx = folderQueue.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
-                        val resumePos = ToWatchPlayerManager.computeSanitizedResumePosition(
+                        val basePos = ToWatchPlayerManager.computeSanitizedResumePosition(
                             savedPositionMs = target.playbackPosition,
                             durationMs = target.duration,
                             autoResume = true
                         )
+                        val startPos = when (action) {
+                            ACTION_WIDGET_REWIND -> (basePos - 10_000L).coerceAtLeast(0L)
+                            ACTION_WIDGET_FORWARD -> if (target.duration > 0L) {
+                                (basePos + 10_000L).coerceAtMost(target.duration)
+                            } else {
+                                basePos + 10_000L
+                            }
+                            else -> basePos
+                        }
                         withContext(Dispatchers.Main) {
+                            playerManager.ensureMediaServiceConnected()
                             playerManager.setAudioOnly(true)
                             playerManager.setQueue(folderQueue, idx)
-                            playerManager.playVideo(target, resumePos)
+                            playerManager.playVideo(target, startPos)
                         }
                     }
                 }

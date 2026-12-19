@@ -29,6 +29,7 @@ data class PlayerPreferences(
     val autoPlayNextEnabled: Boolean = true,
     val ambientModeEnabled: Boolean = false,
     val backgroundPlayback: Boolean = false,
+    val autoEnterPipEnabled: Boolean = false,
     val gesturesEnabled: Boolean = true,
     val brightnessGestureEnabled: Boolean = true,
     val volumeGestureEnabled: Boolean = true,
@@ -82,6 +83,7 @@ class PreferencesManager(private val context: Context) {
         val AUTO_PLAY_NEXT_ENABLED = booleanPreferencesKey("auto_play_next_enabled")
         val AMBIENT_MODE_ENABLED = booleanPreferencesKey("ambient_mode_enabled")
         val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
+        val AUTO_ENTER_PIP_ENABLED = booleanPreferencesKey("auto_enter_pip_enabled")
         val GESTURES_ENABLED = booleanPreferencesKey("gestures_enabled")
         val BRIGHTNESS_GESTURE_ENABLED = booleanPreferencesKey("brightness_gesture_enabled")
         val VOLUME_GESTURE_ENABLED = booleanPreferencesKey("volume_gesture_enabled")
@@ -142,6 +144,7 @@ class PreferencesManager(private val context: Context) {
                 autoPlayNextEnabled = preferences[PreferenceKeys.AUTO_PLAY_NEXT_ENABLED] ?: true,
                 ambientModeEnabled = preferences[PreferenceKeys.AMBIENT_MODE_ENABLED] ?: false,
                 backgroundPlayback = preferences[PreferenceKeys.BACKGROUND_PLAYBACK] ?: false,
+                autoEnterPipEnabled = preferences[PreferenceKeys.AUTO_ENTER_PIP_ENABLED] ?: false,
                 gesturesEnabled = preferences[PreferenceKeys.GESTURES_ENABLED] ?: true,
                 brightnessGestureEnabled = preferences[PreferenceKeys.BRIGHTNESS_GESTURE_ENABLED] ?: true,
                 volumeGestureEnabled = preferences[PreferenceKeys.VOLUME_GESTURE_ENABLED] ?: true,
@@ -191,6 +194,7 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setThemeMode(mode: String) {
         editPreferences { it[PreferenceKeys.THEME_MODE] = mode }
+        com.example.widget.ToWatchMiniPlayerWidgetProvider.notifyStateChanged(context)
     }
 
     suspend fun setAccentColor(accent: String) {
@@ -247,6 +251,10 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setBackgroundPlayback(enabled: Boolean) {
         editPreferences { it[PreferenceKeys.BACKGROUND_PLAYBACK] = enabled }
+    }
+
+    suspend fun setAutoEnterPipEnabled(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.AUTO_ENTER_PIP_ENABLED] = enabled }
     }
 
     suspend fun setGesturesEnabled(enabled: Boolean) {

@@ -1608,8 +1608,21 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             }
             savePlaybackPosition(vid, pos, dur, ended)
         }
-        if (ToWatchPlayerManager.shouldPausePlayback(isAudioOnly = state.isAudioOnly, isInPipMode = false)) {
+        val isPrivate = state.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
+        if (ToWatchPlayerManager.shouldPausePlayback(
+                isAudioOnly = state.isAudioOnly,
+                isInPipMode = false,
+                backgroundPlaybackEnabled = false,
+                isPrivateVideo = isPrivate
+            )
+        ) {
             playerManager.pausePlayback(resetAudioOnly = false, saveProgress = false)
+        }
+    }
+
+    fun setAutoEnterPipEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setAutoEnterPipEnabled(enabled)
         }
     }
 
@@ -1617,6 +1630,7 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         val state = playerManager.uiState.value
         val prog = playerManager.progressState.value
         val vid = state.currentVideo?.id
+        val isPrivate = state.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
         val hasActivePlaybackSession = isPlayerScreenActive || state.isAudioOnly || state.isPlaying
         if (vid != null && hasActivePlaybackSession) {
             val pos = try { playerManager.exoPlayer.currentPosition } catch (_: Exception) { prog.positionMs }
@@ -1628,7 +1642,14 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             }
             savePlaybackPosition(vid, pos, dur, ended)
         }
-        if (ToWatchPlayerManager.shouldPausePlayback(isAudioOnly = state.isAudioOnly, isInPipMode = isInPipMode)) {
+        val allowBgPlayback = preferences.value.backgroundPlayback || preferences.value.autoEnterPipEnabled && isInPipMode
+        if (ToWatchPlayerManager.shouldPausePlayback(
+                isAudioOnly = state.isAudioOnly,
+                isInPipMode = isInPipMode,
+                backgroundPlaybackEnabled = allowBgPlayback,
+                isPrivateVideo = isPrivate
+            )
+        ) {
             playerManager.pausePlayback(resetAudioOnly = false, saveProgress = false)
         }
     }

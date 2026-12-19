@@ -322,6 +322,8 @@ fun PlayerScreen(
         currentVideo?.height,
         playerState.isPlaying,
         playerState.hasNext,
+        playerState.isAudioOnly,
+        preferences.autoEnterPipEnabled,
         videoSurfaceRect,
         isPrivateVideo,
         activity
@@ -343,7 +345,8 @@ fun PlayerScreen(
                             videoHeight = currentVideo?.height ?: 0,
                             isPlaying = playerState.isPlaying,
                             hasNext = playerState.hasNext,
-                            sourceRect = videoSurfaceRect
+                            sourceRect = videoSurfaceRect,
+                            autoEnterPipEnabled = preferences.autoEnterPipEnabled && !playerState.isAudioOnly
                         )
                         targetAct.setPictureInPictureParams(params)
                     }

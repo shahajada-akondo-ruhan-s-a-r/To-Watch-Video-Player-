@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,10 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +62,52 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+data class MiniPlayerControlPlan(
+    val showSkipTrackButtons: Boolean,
+    val showSeek10Buttons: Boolean,
+    val showPipButton: Boolean,
+    val showVideoButton: Boolean
+)
+
+fun resolveMiniPlayerControlPlan(
+    maxWidthDp: Float,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    supportsPip: Boolean
+): MiniPlayerControlPlan {
+    return when {
+        maxWidthDp >= 640f -> MiniPlayerControlPlan(
+            showSkipTrackButtons = hasPrevious || hasNext,
+            showSeek10Buttons = true,
+            showPipButton = supportsPip,
+            showVideoButton = true
+        )
+        maxWidthDp >= 520f -> MiniPlayerControlPlan(
+            showSkipTrackButtons = hasPrevious || hasNext,
+            showSeek10Buttons = false,
+            showPipButton = supportsPip,
+            showVideoButton = true
+        )
+        maxWidthDp >= 390f -> MiniPlayerControlPlan(
+            showSkipTrackButtons = false,
+            showSeek10Buttons = false,
+            showPipButton = supportsPip,
+            showVideoButton = true
+        )
+        else -> MiniPlayerControlPlan(
+            showSkipTrackButtons = false,
+            showSeek10Buttons = false,
+            showPipButton = false,
+            showVideoButton = true
+        )
+    }
+}
+
+fun computeMiniPlayerScrubMs(fraction: Float, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    return (durationMs.toDouble() * fraction.coerceIn(0f, 1f).toDouble()).toLong().coerceIn(0L, durationMs)
+}
+
 @Composable
 fun MiniAudioPlayerBar(
     video: VideoEntity,
@@ -74,7 +118,11 @@ fun MiniAudioPlayerBar(
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
     onCloseClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSeekTo: (Long) -> Unit = {},
+    onSeekDelta: (Long) -> Unit = {},
+    onOpenVideoClick: () -> Unit = onOpenPlayer,
+    onPipClick: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
@@ -86,11 +134,18 @@ fun MiniAudioPlayerBar(
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
+    var scrubPreviewFraction by remember { mutableStateOf<Float?>(null) }
+
     val barInteraction = remember { MutableInteractionSource() }
     val prevInteraction = remember { MutableInteractionSource() }
+    val rewindInteraction = remember { MutableInteractionSource() }
     val playInteraction = remember { MutableInteractionSource() }
+    val forwardInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
+    val videoInteraction = remember { MutableInteractionSource() }
+    val pipInteraction = remember { MutableInteractionSource() }
     val closeInteraction = remember { MutableInteractionSource() }
+
     val folderLabel = remember(video.id, video.folderName) { video.folderName.ifBlank { "To Watch" } }
     val barContainerColor = when {
         isAmoled -> MaterialTheme.colorScheme.surfaceContainer
@@ -105,7 +160,7 @@ fun MiniAudioPlayerBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
             .graphicsLayer {
                 translationX = offsetX.value
                 translationY = offsetY.value
@@ -115,7 +170,8 @@ fun MiniAudioPlayerBar(
                 scaleX = dismissScale
                 scaleY = dismissScale
             }
-            .pointerInput(playerState.hasNext, playerState.hasPrevious, reducedMotion, motionStyle) {
+            .pointerInput(playerState.hasNext, playerState.hasPrevious, reducedMotion, motionStyle, scrubPreviewFraction != null) {
+                if (scrubPreviewFraction != null) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startPos = down.position
@@ -194,209 +250,313 @@ fun MiniAudioPlayerBar(
         shadowElevation = if (isAmoled) 0.dp else 10.dp,
         border = ToWatchGlass.optionalCardBorder()
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Isolated high-frequency progress strip — only this bar recomposes on 250ms ticks
-            MiniPlayerLiveProgressBar(
-                videoDurationMs = video.duration,
-                fallbackDurationMs = playerState.durationMs,
-                progressFlow = progressFlow
-            )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val controlPlan = remember(maxWidth, playerState.hasPrevious, playerState.hasNext, onPipClick != null) {
+                resolveMiniPlayerControlPlan(
+                    maxWidthDp = maxWidth.value,
+                    hasPrevious = playerState.hasPrevious,
+                    hasNext = playerState.hasNext,
+                    supportsPip = onPipClick != null
+                )
+            }
+            val thumbWidth = if (maxWidth.value < 390f) 56.dp else 68.dp
+            val thumbHeight = if (maxWidth.value < 390f) 38.dp else 42.dp
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val thumbGlowAlpha = if (playerState.isPlaying && !reducedMotion && motionStyle != MotionStyle.REDUCED) {
-                    val glowTransition = rememberInfiniteTransition(label = "mini_thumb_glow")
-                    val alpha by glowTransition.animateFloat(
-                        initialValue = 0.35f,
-                        targetValue = 0.85f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "mini_thumb_glow_alpha"
-                    )
-                    alpha
-                } else if (playerState.isPlaying) {
-                    0.75f
-                } else {
-                    0f
-                }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Interactive scrubbable progress bar with isolated high-frequency ticks
+                MiniPlayerLiveScrubBar(
+                    videoDurationMs = video.duration,
+                    fallbackDurationMs = playerState.durationMs,
+                    progressFlow = progressFlow,
+                    scrubPreviewFraction = scrubPreviewFraction,
+                    onScrubStartOrUpdate = { frac -> scrubPreviewFraction = frac },
+                    onScrubCommit = { targetMs ->
+                        scrubPreviewFraction = null
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSeekTo(targetMs)
+                    },
+                    onScrubCancel = { scrubPreviewFraction = null }
+                )
 
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(width = 72.dp, height = 42.dp)
-                        .clip(ToWatchGlass.ThumbShape)
-                        .then(
-                            if (thumbGlowAlpha > 0f) {
-                                Modifier.border(
-                                    width = 1.4.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = thumbGlowAlpha),
-                                    shape = ToWatchGlass.ThumbShape
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VideoThumbnail(
-                        video = video,
-                        showDuration = false,
-                        showBadges = false,
-                        showProgressBar = false,
-                        isCompact = true,
-                        cornerShape = ToWatchGlass.ThumbShape,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (playerState.isPlaying) {
-                        Box(
+                    val thumbGlowAlpha = if (playerState.isPlaying && !reducedMotion && motionStyle != MotionStyle.REDUCED) {
+                        val glowTransition = rememberInfiniteTransition(label = "mini_thumb_glow")
+                        val alpha by glowTransition.animateFloat(
+                            initialValue = 0.35f,
+                            targetValue = 0.85f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "mini_thumb_glow_alpha"
+                        )
+                        alpha
+                    } else if (playerState.isPlaying) {
+                        0.75f
+                    } else {
+                        0f
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = thumbWidth, height = thumbHeight)
+                            .clip(ToWatchGlass.ThumbShape)
+                            .then(
+                                if (thumbGlowAlpha > 0f) {
+                                    Modifier.border(
+                                        width = 1.4.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = thumbGlowAlpha),
+                                        shape = ToWatchGlass.ThumbShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        VideoThumbnail(
+                            video = video,
+                            showDuration = false,
+                            showBadges = false,
+                            showProgressBar = false,
+                            isCompact = true,
+                            cornerShape = ToWatchGlass.ThumbShape,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (playerState.isPlaying) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(3.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                MiniEqualizerPulse(reducedMotion = reducedMotion || motionStyle == MotionStyle.REDUCED)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        AnimatedContent(
+                            targetState = video.title,
+                            transitionSpec = {
+                                if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
+                                    MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                                } else {
+                                    (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180)) +
+                                        slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 3 }) togetherWith
+                                        (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 120)) +
+                                            slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { -it / 3 })
+                                }
+                            },
+                            label = "mini_player_title_switch"
+                        ) { activeTitle ->
+                            Text(
+                                text = activeTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        MiniPlayerLiveSubtitle(
+                            folderLabel = folderLabel,
+                            videoDurationMs = video.duration,
+                            fallbackDurationMs = playerState.durationMs,
+                            progressFlow = progressFlow,
+                            scrubPreviewFraction = scrubPreviewFraction
+                        )
+                    }
+
+                    if (controlPlan.showSkipTrackButtons && playerState.hasPrevious) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPreviousClick()
+                            },
+                            interactionSource = prevInteraction,
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(3.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .size(48.dp)
+                                .applePressScale(prevInteraction, pressedScale = 0.90f)
+                                .testTag("mini_player_prev_btn")
                         ) {
-                            MiniEqualizerPulse(reducedMotion = reducedMotion || motionStyle == MotionStyle.REDUCED)
+                            Icon(
+                                imageVector = Icons.Default.SkipPrevious,
+                                contentDescription = "Previous track",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    AnimatedContent(
-                        targetState = video.title,
-                        transitionSpec = {
-                            if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
-                                MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
-                            } else {
-                                (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180)) +
-                                    slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it / 3 }) togetherWith
-                                    (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 120)) +
-                                        slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { -it / 3 })
-                            }
-                        },
-                        label = "mini_player_title_switch"
-                    ) { activeTitle ->
-                        Text(
-                            text = activeTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (controlPlan.showSeek10Buttons) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSeekDelta(-10_000L)
+                            },
+                            interactionSource = rewindInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(rewindInteraction, pressedScale = 0.90f)
+                                .testTag("mini_player_rewind_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Replay10,
+                                contentDescription = "Rewind 10 seconds",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    MiniPlayerLiveSubtitle(
-                        folderLabel = folderLabel,
-                        videoDurationMs = video.duration,
-                        fallbackDurationMs = playerState.durationMs,
-                        progressFlow = progressFlow
-                    )
-                }
 
-                if (playerState.hasPrevious) {
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onPreviousClick()
+                            onPlayPauseClick()
                         },
-                        interactionSource = prevInteraction,
+                        interactionSource = playInteraction,
                         modifier = Modifier
                             .size(48.dp)
-                            .applePressScale(prevInteraction, pressedScale = 0.90f)
-                            .testTag("mini_player_prev_btn")
+                            .applePressScale(playInteraction, pressedScale = 0.88f)
+                            .testTag("mini_player_play_pause_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.SkipPrevious,
-                            contentDescription = "Previous track",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onPlayPauseClick()
-                    },
-                    interactionSource = playInteraction,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .applePressScale(playInteraction, pressedScale = 0.88f)
-                        .testTag("mini_player_play_pause_btn")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            AnimatedContent(
-                                targetState = playerState.isPlaying,
-                                transitionSpec = {
-                                    if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
-                                        MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
-                                    } else {
-                                        (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 130)) +
-                                            scaleIn(initialScale = 0.66f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))) togetherWith
-                                            (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 100)) + scaleOut(targetScale = 0.70f))
-                                    }
-                                },
-                                label = "mini_play_pause_morph"
-                            ) { playing ->
-                                Icon(
-                                    imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (playing) "Pause audio" else "Play audio",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                AnimatedContent(
+                                    targetState = playerState.isPlaying,
+                                    transitionSpec = {
+                                        if (reducedMotion || motionStyle == MotionStyle.REDUCED) {
+                                            MotionSpecs.reducedEnter togetherWith MotionSpecs.reducedExit
+                                        } else {
+                                            (fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 130)) +
+                                                scaleIn(initialScale = 0.66f, animationSpec = MotionSpecs.adaptiveBounceSpring(motionStyle, reducedMotion))) togetherWith
+                                                (fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 100)) + scaleOut(targetScale = 0.70f))
+                                        }
+                                    },
+                                    label = "mini_play_pause_morph"
+                                ) { playing ->
+                                    Icon(
+                                        imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = if (playing) "Pause audio" else "Play audio",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                if (playerState.hasNext) {
+                    if (controlPlan.showSeek10Buttons) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSeekDelta(10_000L)
+                            },
+                            interactionSource = forwardInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(forwardInteraction, pressedScale = 0.90f)
+                                .testTag("mini_player_forward_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forward10,
+                                contentDescription = "Forward 10 seconds",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    if (controlPlan.showSkipTrackButtons && playerState.hasNext) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNextClick()
+                            },
+                            interactionSource = nextInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(nextInteraction, pressedScale = 0.90f)
+                                .testTag("mini_player_next_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SkipNext,
+                                contentDescription = "Next track",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    if (controlPlan.showPipButton && onPipClick != null) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPipClick()
+                            },
+                            interactionSource = pipInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(pipInteraction, pressedScale = 0.90f)
+                                .testTag("mini_player_pip_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Open Picture-in-Picture",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (controlPlan.showVideoButton) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenVideoClick()
+                            },
+                            interactionSource = videoInteraction,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .applePressScale(videoInteraction, pressedScale = 0.90f)
+                                .testTag("mini_player_video_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "Return to video player",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNextClick()
+                            onCloseClick()
                         },
-                        interactionSource = nextInteraction,
+                        interactionSource = closeInteraction,
                         modifier = Modifier
                             .size(48.dp)
-                            .applePressScale(nextInteraction, pressedScale = 0.90f)
-                            .testTag("mini_player_next_btn")
+                            .applePressScale(closeInteraction, pressedScale = 0.90f)
+                            .testTag("mini_player_close_btn")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next track",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Audio-Only mini player",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                }
-
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCloseClick()
-                    },
-                    interactionSource = closeInteraction,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .applePressScale(closeInteraction, pressedScale = 0.90f)
-                        .testTag("mini_player_close_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close Audio-Only mini player",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
             }
         }
@@ -457,29 +617,89 @@ private fun MiniEqualizerPulse(reducedMotion: Boolean) {
 }
 
 @Composable
-private fun MiniPlayerLiveProgressBar(
+private fun MiniPlayerLiveScrubBar(
     videoDurationMs: Long,
     fallbackDurationMs: Long,
-    progressFlow: StateFlow<PlaybackProgressState>
+    progressFlow: StateFlow<PlaybackProgressState>,
+    scrubPreviewFraction: Float?,
+    onScrubStartOrUpdate: (Float) -> Unit,
+    onScrubCommit: (Long) -> Unit,
+    onScrubCancel: () -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
     val motionStyle = LocalMotionStyle.current
     val progressState by progressFlow.collectAsStateWithLifecycle()
     val totalMs = videoDurationMs.coerceAtLeast(progressState.durationMs).coerceAtLeast(fallbackDurationMs).coerceAtLeast(1L)
-    val rawProgress = (progressState.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    val liveProgress = (progressState.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    val isScrubbing = scrubPreviewFraction != null
+    val displayedFraction = scrubPreviewFraction ?: liveProgress
     val animatedProgress by animateFloatAsState(
-        targetValue = rawProgress,
-        animationSpec = MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 220),
+        targetValue = displayedFraction,
+        animationSpec = if (isScrubbing) tween(0) else MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 220),
         label = "mini_player_progress"
     )
-    LinearProgressIndicator(
-        progress = { animatedProgress },
+    val trackHeight by animateDpAsState(
+        targetValue = if (isScrubbing) 5.dp else 3.dp,
+        animationSpec = tween(120),
+        label = "mini_scrub_height"
+    )
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.5.dp),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    )
+            .height(14.dp)
+            .pointerInput(totalMs) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    var lastFrac = (down.position.x / w).coerceIn(0f, 1f)
+                    onScrubStartOrUpdate(lastFrac)
+                    down.consume()
+
+                    var pointerUp = false
+                    while (!pointerUp) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            pointerUp = true
+                            change.consume()
+                        } else {
+                            lastFrac = (change.position.x / w).coerceIn(0f, 1f)
+                            onScrubStartOrUpdate(lastFrac)
+                            change.consume()
+                        }
+                    }
+
+                    if (pointerUp) {
+                        onScrubCommit(computeMiniPlayerScrubMs(lastFrac, totalMs))
+                    } else {
+                        onScrubCancel()
+                    }
+                }
+            }
+            .testTag("mini_player_scrub_bar"),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LinearProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+        if (isScrubbing) {
+            val thumbOffset = (maxWidth - 10.dp) * animatedProgress
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = thumbOffset, y = 0.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
 }
 
 @Composable
@@ -487,13 +707,24 @@ private fun MiniPlayerLiveSubtitle(
     folderLabel: String,
     videoDurationMs: Long,
     fallbackDurationMs: Long,
-    progressFlow: StateFlow<PlaybackProgressState>
+    progressFlow: StateFlow<PlaybackProgressState>,
+    scrubPreviewFraction: Float?
 ) {
     val progressState by progressFlow.collectAsStateWithLifecycle()
     val totalMs = videoDurationMs.coerceAtLeast(progressState.durationMs).coerceAtLeast(fallbackDurationMs).coerceAtLeast(1L)
-    val timeLabel = "${MediaRepository.formatDuration(progressState.positionMs)} / ${MediaRepository.formatDuration(totalMs)}"
+    val effectivePos = if (scrubPreviewFraction != null) {
+        computeMiniPlayerScrubMs(scrubPreviewFraction, totalMs)
+    } else {
+        progressState.positionMs
+    }
+    val timeLabel = "${MediaRepository.formatDuration(effectivePos)} / ${MediaRepository.formatDuration(totalMs)}"
+    val text = if (scrubPreviewFraction != null) {
+        "Seeking • $timeLabel"
+    } else {
+        "Audio • $folderLabel • $timeLabel"
+    }
     Text(
-        text = "Audio Mode • $folderLabel • $timeLabel",
+        text = text,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,

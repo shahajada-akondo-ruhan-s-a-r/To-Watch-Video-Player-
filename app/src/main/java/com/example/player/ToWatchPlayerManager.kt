@@ -1,10 +1,13 @@
 package com.example.player
 
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.annotation.OptIn
 import androidx.annotation.VisibleForTesting
@@ -15,13 +18,20 @@ import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.example.MainActivity
+import com.example.R
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.widget.ToWatchMiniPlayerWidgetProvider
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -165,15 +175,23 @@ class ToWatchPlayerManager private constructor(context: Context) {
             return safePos
         }
 
+        const val CMD_SESSION_REWIND = "com.towatch.videoplayer.SESSION_REWIND_10"
+        const val CMD_SESSION_FORWARD = "com.towatch.videoplayer.SESSION_FORWARD_10"
+        const val CMD_SESSION_STOP = "com.towatch.videoplayer.SESSION_STOP"
+
         /**
-         * In Video Mode (!isAudioOnly), playback must always pause when exiting PlayerScreen
-         * or leaving the app to background (unless actively inside a PiP window).
+         * In Video Mode (!isAudioOnly), playback pauses when exiting PlayerScreen or leaving the
+         * app to background unless actively inside PiP or the user opted into Background Playback.
+         * Private Vault videos always pause & lock when leaving the foreground outside PiP.
          */
         fun shouldPausePlayback(
             isAudioOnly: Boolean,
-            isInPipMode: Boolean
+            isInPipMode: Boolean,
+            backgroundPlaybackEnabled: Boolean = false,
+            isPrivateVideo: Boolean = false
         ): Boolean {
-            return !isAudioOnly && !isInPipMode
+            if (isPrivateVideo && !isInPipMode) return true
+            return !isAudioOnly && !isInPipMode && !backgroundPlaybackEnabled
         }
 
         /**
@@ -391,7 +409,73 @@ class ToWatchPlayerManager private constructor(context: Context) {
     fun getOrCreateMediaSession(): MediaSession? {
         if (activeMediaSession == null) {
             try {
-                activeMediaSession = MediaSession.Builder(appContext, exoPlayer).build()
+                val rewindCmd = SessionCommand(CMD_SESSION_REWIND, Bundle.EMPTY)
+                val forwardCmd = SessionCommand(CMD_SESSION_FORWARD, Bundle.EMPTY)
+                val stopCmd = SessionCommand(CMD_SESSION_STOP, Bundle.EMPTY)
+
+                val rewindButton = CommandButton.Builder()
+                    .setDisplayName("Rewind 10s")
+                    .setIconResId(R.drawable.ic_pip_replay_10)
+                    .setSessionCommand(rewindCmd)
+                    .build()
+                val forwardButton = CommandButton.Builder()
+                    .setDisplayName("Forward 10s")
+                    .setIconResId(R.drawable.ic_pip_forward_10)
+                    .setSessionCommand(forwardCmd)
+                    .build()
+                val stopButton = CommandButton.Builder()
+                    .setDisplayName("Close")
+                    .setIconResId(R.drawable.ic_pip_close)
+                    .setSessionCommand(stopCmd)
+                    .build()
+
+                val resumeIntent = Intent(appContext, MainActivity::class.java).apply {
+                    action = ToWatchMiniPlayerWidgetProvider.ACTION_RESUME_PLAYBACK
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val sessionActivity = PendingIntent.getActivity(
+                    appContext,
+                    300,
+                    resumeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val callback = object : MediaSession.Callback {
+                    override fun onConnect(
+                        session: MediaSession,
+                        controller: MediaSession.ControllerInfo
+                    ): MediaSession.ConnectionResult {
+                        val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                            .buildUpon()
+                            .add(rewindCmd)
+                            .add(forwardCmd)
+                            .add(stopCmd)
+                            .build()
+                        return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                            .setAvailableSessionCommands(sessionCommands)
+                            .build()
+                    }
+
+                    override fun onCustomCommand(
+                        session: MediaSession,
+                        controller: MediaSession.ControllerInfo,
+                        customCommand: SessionCommand,
+                        args: Bundle
+                    ): ListenableFuture<SessionResult> {
+                        when (customCommand.customAction) {
+                            CMD_SESSION_REWIND -> seekDelta(-10_000L)
+                            CMD_SESSION_FORWARD -> seekDelta(10_000L)
+                            CMD_SESSION_STOP -> stopAndExitAudioOnly()
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                }
+
+                activeMediaSession = MediaSession.Builder(appContext, exoPlayer)
+                    .setSessionActivity(sessionActivity)
+                    .setCallback(callback)
+                    .setCustomLayout(listOf(rewindButton, forwardButton, stopButton))
+                    .build()
             } catch (e: Exception) {
                 e.printStackTrace()
             }

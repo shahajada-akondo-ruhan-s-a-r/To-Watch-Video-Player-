@@ -23,4 +23,28 @@
             android:targetClass="com.example.MainActivity"
             android:targetPackage="com.towatch.videoplayer.debug" />
     </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_share"
+        android:shortcutId="share_videos"
+        android:shortcutLongLabel="@string/shortcut_share_long"
+        android:shortcutShortLabel="@string/shortcut_share_short">
+        <intent
+            android:action="com.towatch.videoplayer.ACTION_OPEN_SHARE"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.towatch.videoplayer.debug" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_saved"
+        android:shortcutId="saved_media"
+        android:shortcutLongLabel="@string/shortcut_saved_long"
+        android:shortcutShortLabel="@string/shortcut_saved_short">
+        <intent
+            android:action="com.towatch.videoplayer.ACTION_OPEN_SAVED"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.towatch.videoplayer.debug" />
+    </shortcut>
 </shortcuts>

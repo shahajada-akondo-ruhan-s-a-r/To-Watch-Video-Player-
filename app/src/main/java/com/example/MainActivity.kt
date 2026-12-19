@@ -211,6 +211,13 @@ class MainActivity : FragmentActivity() {
                                 isPlayerDestinationActive = isActive
                                 updateAutoPipState()
                             },
+                            onRequestPipMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                            ) {
+                                { enterPipForActiveVideo() }
+                            } else {
+                                null
+                            },
                             onOpenAppSettings = {
                                 val intent = Intent(
                                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -266,8 +273,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Auto-PiP on Home is disabled so Video Mode stops playback cleanly on background;
-        // users can still enter PiP explicitly via the PlayerScreen PiP button.
+        // On Android 8–11 (API 26–30), setAutoEnterEnabled doesn't exist yet, so honor the toggle here.
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O..Build.VERSION_CODES.R &&
+            viewModel.preferences.value.autoEnterPipEnabled &&
+            isPlayerDestinationActive
+        ) {
+            enterPipForActiveVideo(requirePlayingVideoMode = true)
+        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -288,6 +300,27 @@ class MainActivity : FragmentActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun enterPipForActiveVideo(requirePlayingVideoMode: Boolean = false) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) return
+        val state = viewModel.playerManager.uiState.value
+        val vid = state.currentVideo ?: return
+        if (vid.isHidden || vid.id.startsWith("vault_")) return
+        if (requirePlayingVideoMode && (state.isAudioOnly || !state.isPlaying)) return
+        try {
+            val params = PipParamsHelper.buildPipParams(
+                context = this,
+                videoWidth = vid.width,
+                videoHeight = vid.height,
+                isPlaying = state.isPlaying,
+                hasNext = state.hasNext,
+                autoEnterPipEnabled = viewModel.preferences.value.autoEnterPipEnabled && isPlayerDestinationActive && !state.isAudioOnly
+            )
+            enterPictureInPictureMode(params)
+        } catch (_: Exception) {}
+    }
+
     private fun updateAutoPipState() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -301,17 +334,22 @@ class MainActivity : FragmentActivity() {
                         videoWidth = 0,
                         videoHeight = 0,
                         isPlaying = false,
-                        hasNext = false
+                        hasNext = false,
+                        autoEnterPipEnabled = false
                     )
                     setPictureInPictureParams(safeParams)
                     return
                 }
+                val allowAutoEnter = viewModel.preferences.value.autoEnterPipEnabled &&
+                    isPlayerDestinationActive &&
+                    !state.isAudioOnly
                 val params = PipParamsHelper.buildPipParams(
                     context = this,
                     videoWidth = vid?.width ?: 0,
                     videoHeight = vid?.height ?: 0,
                     isPlaying = state.isPlaying,
-                    hasNext = state.hasNext
+                    hasNext = state.hasNext,
+                    autoEnterPipEnabled = allowAutoEnter
                 )
                 setPictureInPictureParams(params)
             } catch (_: Exception) {}
@@ -332,6 +370,8 @@ class MainActivity : FragmentActivity() {
             }
             ToWatchMiniPlayerWidgetProvider.ACTION_RESUME_PLAYBACK,
             ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_DIRECTORIES,
+            ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_SHARE,
+            ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_SAVED,
             ToWatchNotificationManager.ACTION_OPEN_DESTINATION -> {
                 _pendingShortcutIntent.value = intent
             }
@@ -352,6 +392,7 @@ fun MainAppContent(
     onConsumeShortcutIntent: () -> Unit = {},
     onSyncPipParams: () -> Unit = {},
     onPlayerRouteActiveChanged: (Boolean) -> Unit = {},
+    onRequestPipMode: (() -> Unit)? = null,
     onOpenAppSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -517,6 +558,16 @@ fun MainAppContent(
                 }
                 onConsumeShortcutIntent()
             }
+            ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_SHARE -> {
+                navController.navigate(Screen.ROUTE_SHARE) {
+                    launchSingleTop = true
+                }
+                onConsumeShortcutIntent()
+            }
+            ToWatchMiniPlayerWidgetProvider.ACTION_OPEN_SAVED -> {
+                selectTopTab(Screen.Library)
+                onConsumeShortcutIntent()
+            }
             ToWatchMiniPlayerWidgetProvider.ACTION_RESUME_PLAYBACK -> {
                 val preferredId = intent.getStringExtra(ToWatchMiniPlayerWidgetProvider.EXTRA_VIDEO_ID)
                 onConsumeShortcutIntent()
@@ -551,9 +602,15 @@ fun MainAppContent(
 
     AdaptiveContainer { metrics ->
         val isTopLevelRoute = currentRoute == null || currentRoute in topLevelRoutes
+        val isMiniBarAllowedRoute = isTopLevelRoute ||
+            currentRoute == Screen.ROUTE_FOLDER_DETAIL ||
+            currentRoute == Screen.ROUTE_PLAYLISTS ||
+            currentRoute == Screen.ROUTE_PLAYLIST_DETAIL ||
+            currentRoute == Screen.ROUTE_SEARCH
         val showChrome = isTopLevelRoute && !isPlayerScreen && !isInPipMode
         val isPrivateActive = playerState.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
-        val showMiniAudioBar = showChrome && playerState.isAudioOnly && playerState.currentVideo != null && !isPrivateActive
+        val showMiniAudioBar = isMiniBarAllowedRoute && !isPlayerScreen && !isInPipMode &&
+            playerState.isAudioOnly && playerState.currentVideo != null && !isPrivateActive
         val useRail = showChrome && metrics.useNavigationRail
         val reducedMotion = LocalReducedMotion.current
         val motionStyle = LocalMotionStyle.current
@@ -561,6 +618,8 @@ fun MainAppContent(
         val dockBottomClearance = if (showChrome && !useRail) {
             val baseClearance = if (showMiniAudioBar) 186.dp else ToWatchGlass.DockBottomClearance
             baseClearance + navBarInsetBottom
+        } else if (showMiniAudioBar && !useRail) {
+            88.dp + navBarInsetBottom
         } else {
             16.dp + navBarInsetBottom
         }
@@ -983,9 +1042,83 @@ fun MainAppContent(
                                             onPreviousClick = { viewModel.playPrevious() },
                                             onPlayPauseClick = { viewModel.playerManager.togglePlayPause() },
                                             onNextClick = { viewModel.playNext() },
-                                            onCloseClick = { viewModel.playerManager.stopAndExitAudioOnly() }
+                                            onCloseClick = { viewModel.playerManager.stopAndExitAudioOnly() },
+                                            onSeekTo = { targetMs -> viewModel.playerManager.seekTo(targetMs) },
+                                            onSeekDelta = { deltaMs -> viewModel.playerManager.seekDelta(deltaMs) },
+                                            onOpenVideoClick = {
+                                                viewModel.playerManager.setAudioOnly(false)
+                                                navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onPipClick = onRequestPipMode?.let { triggerPip ->
+                                                {
+                                                    viewModel.playerManager.setAudioOnly(false)
+                                                    navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                        launchSingleTop = true
+                                                    }
+                                                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                                        triggerPip()
+                                                    }, 180L)
+                                                }
+                                            }
                                         )
                                     }
+                                }
+                            }
+
+                            // Floating Mini Player Overlay for sub-routes (Folders, Playlists, Search) without bottom dock
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showMiniAudioBar && !showChrome && !useRail,
+                                enter = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedEnter else {
+                                    slideInVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                        fadeIn(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 180))
+                                },
+                                exit = if (reducedMotion || motionStyle == MotionStyle.REDUCED) MotionSpecs.reducedExit else {
+                                    slideOutVertically(animationSpec = MotionSpecs.adaptiveOffsetSpring(motionStyle, reducedMotion)) { it } +
+                                        fadeOut(MotionSpecs.adaptiveTween(motionStyle, reducedMotion, 140))
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .windowInsetsPadding(
+                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                                    )
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                playerState.currentVideo?.let { activeVideo ->
+                                    MiniAudioPlayerBar(
+                                        video = activeVideo,
+                                        playerState = playerState,
+                                        progressFlow = viewModel.playerManager.progressState,
+                                        onOpenPlayer = {
+                                            navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onPreviousClick = { viewModel.playPrevious() },
+                                        onPlayPauseClick = { viewModel.playerManager.togglePlayPause() },
+                                        onNextClick = { viewModel.playNext() },
+                                        onCloseClick = { viewModel.playerManager.stopAndExitAudioOnly() },
+                                        onSeekTo = { targetMs -> viewModel.playerManager.seekTo(targetMs) },
+                                        onSeekDelta = { deltaMs -> viewModel.playerManager.seekDelta(deltaMs) },
+                                        onOpenVideoClick = {
+                                            viewModel.playerManager.setAudioOnly(false)
+                                            navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onPipClick = onRequestPipMode?.let { triggerPip ->
+                                            {
+                                                viewModel.playerManager.setAudioOnly(false)
+                                                navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                    launchSingleTop = true
+                                                }
+                                                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                                    triggerPip()
+                                                }, 180L)
+                                            }
+                                        }
+                                    )
                                 }
                             }
 
@@ -1047,6 +1180,25 @@ fun MainAppContent(
                                                 onPlayPauseClick = { viewModel.playerManager.togglePlayPause() },
                                                 onNextClick = { viewModel.playNext() },
                                                 onCloseClick = { viewModel.playerManager.stopAndExitAudioOnly() },
+                                                onSeekTo = { targetMs -> viewModel.playerManager.seekTo(targetMs) },
+                                                onSeekDelta = { deltaMs -> viewModel.playerManager.seekDelta(deltaMs) },
+                                                onOpenVideoClick = {
+                                                    viewModel.playerManager.setAudioOnly(false)
+                                                    navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                        launchSingleTop = true
+                                                    }
+                                                },
+                                                onPipClick = onRequestPipMode?.let { triggerPip ->
+                                                    {
+                                                        viewModel.playerManager.setAudioOnly(false)
+                                                        navController.navigate(Screen.playerRoute(activeVideo.id)) {
+                                                            launchSingleTop = true
+                                                        }
+                                                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                                            triggerPip()
+                                                        }, 180L)
+                                                    }
+                                                },
                                                 modifier = Modifier.padding(bottom = 6.dp)
                                             )
                                         }
