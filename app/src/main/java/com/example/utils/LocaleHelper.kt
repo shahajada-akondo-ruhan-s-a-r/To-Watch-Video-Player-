@@ -51,6 +51,43 @@ object LocaleHelper {
         LanguageOption("in", "Indonesian", "Bahasa Indonesia")
     )
 
+    private const val LOCALE_PREFS_NAME = "towatch_locale_prefs"
+    private const val KEY_LANGUAGE_CODE = "app_language"
+
+    fun persistLanguageCode(context: Context, languageCode: String) {
+        runCatching {
+            val safe = supportedLanguages.firstOrNull { it.code == languageCode }?.code ?: "en"
+            context.applicationContext
+                .getSharedPreferences(LOCALE_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LANGUAGE_CODE, safe)
+                .apply()
+        }
+    }
+
+    fun readPersistedLanguageCode(context: Context): String {
+        return runCatching {
+            val saved = context
+                .getSharedPreferences(LOCALE_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LANGUAGE_CODE, null)
+            supportedLanguages.firstOrNull { it.code == saved }?.code ?: "en"
+        }.getOrDefault("en")
+    }
+
+    fun buildLocalizedConfiguration(
+        baseConfiguration: Configuration,
+        languageCode: String
+    ): Configuration {
+        val locale = resolveLocale(languageCode)
+        val config = Configuration(baseConfiguration)
+        config.setLocale(locale)
+        config.setLayoutDirection(locale)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            config.setLocales(LocaleList(locale))
+        }
+        return config
+    }
+
     fun applyLanguage(
         context: Context,
         languageCode: String,
@@ -59,17 +96,16 @@ object LocaleHelper {
         val locale = resolveLocale(languageCode)
         Locale.setDefault(locale)
 
-        val config = Configuration(baseConfiguration ?: context.resources.configuration)
-        config.setLocale(locale)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.setLocales(LocaleList(locale))
-        }
-
+        val config = buildLocalizedConfiguration(
+            baseConfiguration ?: context.resources.configuration,
+            languageCode
+        )
         val configContext = context.createConfigurationContext(config)
         return LocalizedContextWrapper(context, configContext)
     }
 
     fun syncSystemLocale(context: Context, languageCode: String) {
+        persistLanguageCode(context, languageCode)
         val locale = resolveLocale(languageCode)
         Locale.setDefault(locale)
         try {
@@ -85,7 +121,7 @@ object LocaleHelper {
         }
     }
 
-    private fun resolveLocale(languageCode: String): Locale {
+    fun resolveLocale(languageCode: String): Locale {
         return when (languageCode) {
             "zh" -> Locale.SIMPLIFIED_CHINESE
             "in" -> Locale.Builder().setLanguage("in").setRegion("ID").build()

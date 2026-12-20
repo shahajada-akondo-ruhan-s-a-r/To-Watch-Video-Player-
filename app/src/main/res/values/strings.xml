@@ -8,7 +8,6 @@
     <string name="nav_settings">Settings</string>
     <string name="to_watch_share">To Watch Share</string>
     <string name="share_offline_subtitle">High-speed offline peer-to-peer transfer</string>
-
     <string name="continue_watching">Continue Watching</string>
     <string name="smart_categories">Smart Categories</string>
     <string name="ai_recommended">AI Recommended For You</string>
@@ -36,7 +35,6 @@
     <string name="empty_trash_desc">This permanently deletes all trashed videos from your device and cannot be undone.</string>
     <string name="delete_forever_title">Delete Video Forever?</string>
     <string name="delete_forever_desc">This permanently removes the video file from your device and cannot be undone.</string>
-
     <string name="search_placeholder">Search title, folder, format...</string>
     <string name="play_video">Play Video</string>
     <string name="delete_video">Delete Video</string>
@@ -47,8 +45,6 @@
     <string name="equalizer">Equalizer &amp; DSP Effects</string>
     <string name="playback_speed">Playback Speed</string>
     <string name="sleep_timer">Sleep Timer</string>
-
-    <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
     <string name="playback_engine">Playback Engine</string>
     <string name="default_playback_speed">Default Playback Speed</string>
@@ -100,8 +96,6 @@
     <string name="shortcut_share_long">Offline Wi-Fi video share</string>
     <string name="shortcut_saved_short">Saved</string>
     <string name="shortcut_saved_long">Favorites, watch later &amp; history</string>
-
-    <!-- QR Scanner -->
     <string name="qr_scan_title">Scan To Watch QR</string>
     <string name="qr_scan_subtitle">Point camera at the sender\'s QR code or pick a QR image</string>
     <string name="qr_align_hint">Align QR code inside the frame</string>
@@ -114,8 +108,6 @@
     <string name="qr_invalid_code">Not a valid To Watch Share QR code</string>
     <string name="qr_no_qr_in_photo">No QR code detected in the selected photo</string>
     <string name="qr_camera_unavailable">Camera preview unavailable on this device</string>
-
-    <!-- Real Radar Discovery & Handshake -->
     <string name="radar_nearby_permission_title">Enable Wi-Fi Direct Radar</string>
     <string name="radar_nearby_permission_desc">Allow Nearby Wi-Fi Devices to discover phones directly without a router or hotspot.</string>
     <string name="radar_grant_nearby">Allow Nearby</string>
@@ -123,14 +115,10 @@
     <string name="radar_incoming_request_title">Incoming Receive Request</string>
     <string name="radar_accept_transfer">Accept &amp; Send</string>
     <string name="radar_decline_transfer">Decline</string>
-
-    <!-- Continue Watching Controls -->
     <string name="clear_all">Clear All</string>
     <string name="remove_from_continue_watching">Remove from Continue Watching</string>
     <string name="clear_continue_watching_title">Clear Continue Watching?</string>
     <string name="clear_continue_watching_desc">This removes all unfinished videos from Continue Watching by resetting their resume position. Your original video files will not be deleted.</string>
-
-    <!-- Permission System -->
     <string name="permissions_section_title">Permissions &amp; Access</string>
     <string name="permission_allow">Allow Access</string>
     <string name="permission_open_settings">App Settings</string>
@@ -139,8 +127,6 @@
     <string name="permission_home_banner_desc">Scan device folders automatically for local videos, or use Open File without granting folder access.</string>
     <string name="permission_home_limited_title">Limited Video Access</string>
     <string name="permission_home_limited_desc">Only selected videos appear in your library. Add more or manage access anytime.</string>
-
-    <!-- Immersive Player & Three-Dot Features -->
     <string name="auto_play_next">Auto-play Next Video</string>
     <string name="auto_play_next_subtitle">Show a 5s Up Next countdown when a video finishes</string>
     <string name="view_360">360° View</string>
@@ -151,5 +137,76 @@
     <string name="up_next_label">Up Next</string>
     <string name="play_now">Play Now</string>
     <string name="screen_locked_hint">Locked • Tap to unlock</string>
+    <string name="settings_cat_appearance">Appearance</string>
+    <string name="settings_cat_media_library">Media Library</string>
+    <string name="settings_cat_player">Player</string>
+    <string name="settings_cat_gestures">Gestures</string>
+    <string name="settings_cat_remote">Remote Controls</string>
+    <string name="settings_cat_audio">Audio</string>
+    <string name="settings_cat_subtitles">Subtitles</string>
+    <string name="settings_cat_notifications">Notifications</string>
+    <string name="settings_cat_privacy_storage">Privacy &amp; Storage</string>
+    <string name="settings_cat_language_about">Language &amp; About</string>
+    <string name="settings_preferences_title">Preferences</string>
+    <string name="settings_preferences_subtitle">Appearance, playback, gestures, privacy &amp; updates</string>
+    <string name="change_action">Change</string>
+    <string name="language_subtitle">Display language and localization</string>
+    <string name="reset_action">Reset</string>
+    <string name="done_action">Done</string>
+    <string name="open_file">Open File</string>
+    <string name="reset_filter">Reset filter</string>
+    <string name="group_series">Group Series</string>
+    <string name="network_streams">Network Streams</string>
+    <string name="add_stream">Add Stream</string>
+    <string name="all_playlists">All Playlists</string>
+    <string name="favorite_streams">Favorite Streams</string>
+    <string name="excluded_folders">Excluded Folders</string>
+    <string name="excluded_folders_empty">No folders hidden from library</string>
+    <string name="backup_and_restore">Backup &amp; Restore</string>
+    <string name="export_backup_json">Export Backup (JSON)</string>
+    <string name="restore_backup_json">Restore Backup (JSON)</string>
+    <string name="quality_and_decoder">Quality &amp; Decoder</string>
+    <string name="video_filters_color">Video Filters &amp; Color</string>
+    <string name="chapters_bookmarks">Chapters &amp; Bookmarks</string>
+    <string name="stats_for_nerds">Stats for Nerds</string>
+    <string name="hide_stats_for_nerds">Hide Stats for Nerds</string>
+    <string name="video_details">Video Details</string>
+    <string name="contrast_label">Contrast</string>
+    <string name="saturation_label">Saturation</string>
+    <string name="brightness_label">Brightness</string>
+    <string name="warmth_label">Warmth</string>
+    <string name="custom_label">Custom</string>
+    <string name="dual_subtitle_styling">Dual Subtitle &amp; Styling</string>
+    <string name="load_secondary_sub">Load Secondary Sub</string>
+    <string name="bold_subtitles">Bold Subtitles</string>
+    <string name="edge_style">Edge Style</string>
+    <string name="bottom_margin">Bottom Margin</string>
+    <string name="decoder_auto">Auto</string>
+    <string name="decoder_hw">Hardware</string>
+    <string name="decoder_sw">Software</string>
+    <string name="stream_quality">Stream Quality</string>
+    <string name="auto_adaptive">Auto (Adaptive)</string>
+    <string name="stat_resolution">Resolution</string>
+    <string name="stat_video_codec">Video Codec</string>
+    <string name="stat_audio">Audio</string>
+    <string name="stat_frame_rate">Frame Rate</string>
+    <string name="stat_video_bitrate">Video Bitrate</string>
+    <string name="stat_audio_bitrate">Audio Bitrate</string>
+    <string name="stat_demux_bitrate">Demux Bitrate</string>
+    <string name="stat_input_bitrate">Input Bitrate</string>
+    <string name="stat_network_bw">Network BW</string>
+    <string name="stat_dropped_frames">Dropped Frames</string>
+    <string name="stat_decoder">Decoder</string>
+    <string name="stat_color_space">Color Space</string>
+    <string name="stat_buffer_ahead">Buffer Ahead</string>
+    <string name="stat_source">Source</string>
+    <string name="stat_health">Health</string>
+    <string name="filter_360_note">Full color filters are unavailable in 360° spherical mode; only warmth tint applies.</string>
+    <string name="backup_vault_note">Private Vault files, PIN, and encryption keys are always excluded from backups.</string>
+    <string name="excluded_folders_hint">Checked folders are hidden from Home, Videos, Folders, and search.</string>
+    <string name="add_to_favorites">Add to Favorites</string>
+    <string name="add_to_watch_later">Add to Watch Later</string>
+    <string name="move_to_folder">Move to Folder</string>
+    <string name="copy_to_folder">Copy to Folder</string>
+    <string name="system_share">System Share</string>
 </resources>
-

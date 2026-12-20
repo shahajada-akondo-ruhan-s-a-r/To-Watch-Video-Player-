@@ -274,27 +274,27 @@ fun VideosScreen(
                                 border = ToWatchGlass.optionalCardBorder()
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Add to Favorites") },
+                                    text = { Text(stringResource(R.string.add_to_favorites)) },
                                     leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                     onClick = {
                                         showSelectionOverflow = false
                                         viewModel.batchToggleFavoriteSelected(true)
                                         isSelectionMode = false
-                                        android.widget.Toast.makeText(context, "Added to Favorites", android.widget.Toast.LENGTH_SHORT).show()
+                                        android.widget.Toast.makeText(context, context.getString(R.string.add_to_favorites), android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Add to Watch Later") },
+                                    text = { Text(stringResource(R.string.add_to_watch_later)) },
                                     leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
                                     onClick = {
                                         showSelectionOverflow = false
                                         viewModel.batchToggleWatchLaterSelected(true)
                                         isSelectionMode = false
-                                        android.widget.Toast.makeText(context, "Added to Watch Later", android.widget.Toast.LENGTH_SHORT).show()
+                                        android.widget.Toast.makeText(context, context.getString(R.string.add_to_watch_later), android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Move to Folder") },
+                                    text = { Text(stringResource(R.string.move_to_folder)) },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
                                     onClick = {
                                         showSelectionOverflow = false
@@ -302,7 +302,7 @@ fun VideosScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Copy to Folder") },
+                                    text = { Text(stringResource(R.string.copy_to_folder)) },
                                     leadingIcon = { Icon(Icons.Default.FileCopy, contentDescription = null) },
                                     onClick = {
                                         showSelectionOverflow = false
@@ -310,7 +310,7 @@ fun VideosScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("System Share") },
+                                    text = { Text(stringResource(R.string.system_share)) },
                                     leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                                     onClick = {
                                         showSelectionOverflow = false
@@ -615,7 +615,7 @@ fun VideosScreen(
                             },
                             label = {
                                 Text(
-                                    text = "Group Series",
+                                    text = stringResource(R.string.group_series),
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1
                                 )
@@ -647,7 +647,7 @@ fun VideosScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
-                                Text("Reset filter", style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.reset_filter), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }

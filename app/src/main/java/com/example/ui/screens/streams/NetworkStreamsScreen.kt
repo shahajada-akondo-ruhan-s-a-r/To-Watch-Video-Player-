@@ -33,11 +33,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.database.entities.EpgEntryEntity
 import com.example.data.database.entities.NetworkStreamEntity
 import com.example.data.database.entities.StreamPlaylistEntity
@@ -173,7 +175,7 @@ fun NetworkStreamsScreen(
             ToWatchCompactTopBar(
                 title = {
                     Text(
-                        text = "Network Streams",
+                        text = stringResource(R.string.network_streams),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -342,7 +344,7 @@ fun NetworkStreamsScreen(
                         showAddDialog = true
                     },
                     icon = { Icon(Icons.Default.AddLink, contentDescription = null) },
-                    text = { Text("Add Stream") },
+                    text = { Text(stringResource(R.string.add_stream)) },
                     modifier = Modifier
                         .tvFocusHighlight(shape = RoundedCornerShape(16.dp))
                         .testTag("streams_add_fab")
@@ -402,7 +404,7 @@ fun NetworkStreamsScreen(
                             FilterChip(
                                 selected = selectedPlaylistId == null,
                                 onClick = { selectedPlaylistId = null },
-                                label = { Text("All Playlists", maxLines = 1) },
+                                label = { Text(stringResource(R.string.all_playlists), maxLines = 1) },
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 48.dp)
                                     .tvFocusHighlight(shape = RoundedCornerShape(10.dp))

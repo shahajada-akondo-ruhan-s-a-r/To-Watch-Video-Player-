@@ -888,13 +888,18 @@ fun PlayerScreen(
                     videoId = currentVideo?.id ?: videoId,
                     modifier = Modifier.fillMaxSize()
                 )
-                key(playerState.is360ModeEnabled, sphericalRecenterNonce) {
+                val useTextureForFilters = !playerState.is360ModeEnabled && !playerState.videoFilter.isNeutral
+                key(playerState.is360ModeEnabled, useTextureForFilters, sphericalRecenterNonce) {
                     AndroidView(
                         factory = { ctx ->
-                            val view = if (playerState.is360ModeEnabled) {
-                                LayoutInflater.from(ctx).inflate(R.layout.player_view_spherical, null, false) as PlayerView
-                            } else {
-                                PlayerView(ctx)
+                            val view = when {
+                                playerState.is360ModeEnabled -> {
+                                    LayoutInflater.from(ctx).inflate(R.layout.player_view_spherical, null, false) as PlayerView
+                                }
+                                useTextureForFilters -> {
+                                    LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null, false) as PlayerView
+                                }
+                                else -> PlayerView(ctx)
                             }
                             view.apply {
                                 player = playerManager.exoPlayer
@@ -911,9 +916,10 @@ fun PlayerScreen(
                                 }
                                 setShutterBackgroundColor(surfaceBg)
                                 setBackgroundColor(surfaceBg)
-                                if (Build.VERSION.SDK_INT >= 34) {
+                                if (Build.VERSION.SDK_INT >= 34 && !useTextureForFilters) {
                                     runCatching { setEnableComposeSurfaceSyncWorkaround(true) }
                                 }
+                                applyVideoFilterToPlayerView(this, playerState.videoFilter)
                                 activePlayerView = this
                                 syncSphericalViewSensorState(
                                     playerView = this,
@@ -946,6 +952,7 @@ fun PlayerScreen(
                             }
                             view.setShutterBackgroundColor(surfaceBg)
                             view.setBackgroundColor(surfaceBg)
+                            applyVideoFilterToPlayerView(view, playerState.videoFilter)
                             syncSphericalViewSensorState(
                                 playerView = view,
                                 useGyro = playerState.is360ModeEnabled && playerState.is360GyroEnabled && hasGyroSensor
@@ -967,27 +974,19 @@ fun PlayerScreen(
                             if (playerState.is360ModeEnabled) {
                                 pauseSphericalPlayerView(view)
                             }
+                            runCatching {
+                                view.videoSurfaceView?.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
+                            }
                             view.player = null
                             if (activePlayerView === view) activePlayerView = null
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(
-                                if (!playerState.videoFilter.isNeutral && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    Modifier.graphicsLayer {
-                                        val cm = android.graphics.ColorMatrixColorFilter(
-                                            playerState.videoFilter.toAndroidColorMatrix()
-                                        )
-                                        renderEffect = android.graphics.RenderEffect.createColorFilterEffect(cm)
-                                            .asComposeRenderEffect()
-                                    }
-                                } else Modifier
-                            )
                             .testTag("player_video_surface")
                     )
                 }
-                if (!playerState.videoFilter.isNeutral && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                    val warmthAlpha = (abs(playerState.videoFilter.warmth) * 0.2f).coerceIn(0f, 0.2f)
+                if (playerState.is360ModeEnabled && !playerState.videoFilter.isNeutral) {
+                    val warmthAlpha = (abs(playerState.videoFilter.warmth) * 0.28f).coerceIn(0f, 0.25f)
                     val tintColor = if (playerState.videoFilter.warmth >= 0f) Color(0xFFFFA726) else Color(0xFF42A5F5)
                     Box(
                         modifier = Modifier
@@ -2843,7 +2842,7 @@ fun PlayerScreen(
 
                             // Pro Tools: Quality/Decoder, Video Filters, Chapters, Stats for Nerds
                             DropdownMenuItem(
-                                text = { Text("Quality & Decoder") },
+                                text = { Text(stringResource(R.string.quality_and_decoder)) },
                                 leadingIcon = { Icon(Icons.Default.HighQuality, contentDescription = null) },
                                 trailingIcon = {
                                     Text(
@@ -2860,7 +2859,7 @@ fun PlayerScreen(
                             )
                             if (!playerState.isAudioOnly) {
                                 DropdownMenuItem(
-                                    text = { Text("Video Filters & Color") },
+                                    text = { Text(stringResource(R.string.video_filters_color)) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Default.Tune,
@@ -2877,7 +2876,7 @@ fun PlayerScreen(
                             }
                             if (!playerState.isLiveStream) {
                                 DropdownMenuItem(
-                                    text = { Text("Chapters & Bookmarks (${videoChapters.size})") },
+                                    text = { Text("${stringResource(R.string.chapters_bookmarks)} (${videoChapters.size})") },
                                     leadingIcon = { Icon(Icons.Default.Bookmarks, contentDescription = null) },
                                     onClick = {
                                         showMoreMenu = false
@@ -2887,7 +2886,7 @@ fun PlayerScreen(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text(if (playerState.showStatsOverlay) "Hide Stats for Nerds" else "Stats for Nerds") },
+                                text = { Text(if (playerState.showStatsOverlay) stringResource(R.string.hide_stats_for_nerds) else stringResource(R.string.stats_for_nerds)) },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Default.Assessment,
@@ -2906,7 +2905,7 @@ fun PlayerScreen(
 
                             // Video Details
                             DropdownMenuItem(
-                                text = { Text("Video Details") },
+                                text = { Text(stringResource(R.string.video_details)) },
                                 leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
@@ -3593,17 +3592,27 @@ fun PlayerScreen(
             extraContent = {
                 SecondarySubtitleControlsSection(
                     secondarySubtitleName = playerState.secondarySubtitleName,
+                    secondarySubtitleDelayMs = playerState.secondarySubtitleDelayMs,
                     subtitleBold = preferences.subtitleBold,
                     subtitleEdgeStyle = preferences.subtitleEdgeStyle,
                     subtitleBottomMarginDp = preferences.subtitleBottomMarginDp,
                     onImportSecondarySubtitle = { uri -> playerManager.loadSecondarySubtitle(uri) },
                     onClearSecondarySubtitle = { playerManager.clearSecondarySubtitle() },
+                    onSecondaryDelayChanged = { playerManager.setSecondarySubtitleDelay(it) },
                     onBoldChanged = { viewModel.setSubtitleBold(it) },
                     onEdgeStyleChanged = { viewModel.setSubtitleEdgeStyle(it) },
                     onBottomMarginChanged = { viewModel.setSubtitleBottomMarginDp(it) }
                 )
             }
         )
+    }
+
+    LaunchedEffect(playerState.decoderStatusMessage) {
+        val msg = playerState.decoderStatusMessage
+        if (!msg.isNullOrBlank()) {
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            playerManager.consumeDecoderStatusMessage()
+        }
     }
 
     if (showQualityDecoderSheet) {
@@ -3623,6 +3632,7 @@ fun PlayerScreen(
     if (showVideoFiltersSheet) {
         VideoFiltersBottomSheet(
             currentFilter = playerState.videoFilter,
+            is360ModeActive = playerState.is360ModeEnabled,
             onFilterChanged = { playerManager.setVideoFilter(it) },
             onReset = { playerManager.resetVideoFilter() },
             onDismiss = { showVideoFiltersSheet = false }
@@ -3630,9 +3640,10 @@ fun PlayerScreen(
     }
 
     if (showChaptersSheet) {
+        val livePosForChapter by playerManager.progressState.collectAsStateWithLifecycle()
         ChaptersBottomSheet(
             chapters = videoChapters,
-            currentPositionMs = playerManager.progressState.value.positionMs,
+            currentPositionMs = livePosForChapter.positionMs,
             onSeekTo = { playerManager.seekTo(it) },
             onAddChapter = { title, ts ->
                 viewModel.addVideoChapter(activeVideoIdForChapters, title, ts)
@@ -3642,8 +3653,8 @@ fun PlayerScreen(
         )
     }
 
-    // Secondary dual-subtitle floating cue overlay
-    if (!isInPipMode && playerState.isSubtitlesEnabled && playerState.secondarySubtitleCues.isNotEmpty()) {
+    // Secondary dual-subtitle floating cue overlay (independent of primary track toggle)
+    if (!isInPipMode && playerState.secondarySubtitleCues.isNotEmpty()) {
         val progressStateForSub by playerManager.progressState.collectAsStateWithLifecycle()
         val secondaryText = remember(
             progressStateForSub.positionMs,
@@ -4268,6 +4279,28 @@ private fun applySubtitleAppearanceToPlayerView(
         playerView.resources.displayMetrics
     ).toInt()
     subView.setPadding(subView.paddingLeft, subView.paddingTop, subView.paddingRight, bottomPx)
+}
+
+/**
+ * Applies real-time ColorMatrix video filters directly to a TextureView hardware layer.
+ * Works across Android API 24-36 (unlike Compose renderEffect over SurfaceView, which is a no-op).
+ */
+private fun applyVideoFilterToPlayerView(
+    playerView: PlayerView,
+    filter: com.example.player.VideoFilterSpec
+) {
+    val surface = playerView.videoSurfaceView ?: return
+    if (surface !is android.view.TextureView) return
+    if (filter.isNeutral) {
+        surface.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
+        surface.invalidate()
+    } else {
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(filter.toAndroidColorMatrix())
+        }
+        surface.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, paint)
+        surface.invalidate()
+    }
 }
 
 @Composable

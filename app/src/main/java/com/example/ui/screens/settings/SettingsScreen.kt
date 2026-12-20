@@ -464,19 +464,17 @@ fun SettingsScreen(
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (metrics.supportsSplitPane) {
-                        val splitSidebarItems = remember {
-                            listOf(
-                                Triple(SettingsCategory.APPEARANCE, "Appearance", Icons.Default.Palette),
-                                Triple(SettingsCategory.MEDIA_LIBRARY, "Media Library", Icons.Default.FolderOpen),
-                                Triple(SettingsCategory.PLAYER, "Playback", Icons.Default.PlayCircle),
-                                Triple(SettingsCategory.GESTURES, if (deviceProfile.showTouchOnlyHints) "Gestures" else "Remote Controls", Icons.Default.TouchApp),
-                                Triple(SettingsCategory.AUDIO, "Audio", Icons.AutoMirrored.Filled.VolumeUp),
-                                Triple(SettingsCategory.SUBTITLES, "Subtitles", Icons.Default.Subtitles),
-                                Triple(SettingsCategory.NOTIFICATIONS, "Notifications", Icons.Default.NotificationsActive),
-                                Triple(SettingsCategory.PRIVACY_STORAGE, "Privacy & Storage", Icons.Default.Security),
-                                Triple(SettingsCategory.LANGUAGE_ABOUT, "About & Updates", Icons.Default.Info)
-                            )
-                        }
+                        val splitSidebarItems = listOf(
+                            Triple(SettingsCategory.APPEARANCE, stringResource(R.string.settings_cat_appearance), Icons.Default.Palette),
+                            Triple(SettingsCategory.MEDIA_LIBRARY, stringResource(R.string.settings_cat_media_library), Icons.Default.FolderOpen),
+                            Triple(SettingsCategory.PLAYER, stringResource(R.string.settings_cat_player), Icons.Default.PlayCircle),
+                            Triple(SettingsCategory.GESTURES, if (deviceProfile.showTouchOnlyHints) stringResource(R.string.settings_cat_gestures) else stringResource(R.string.settings_cat_remote), Icons.Default.TouchApp),
+                            Triple(SettingsCategory.AUDIO, stringResource(R.string.settings_cat_audio), Icons.AutoMirrored.Filled.VolumeUp),
+                            Triple(SettingsCategory.SUBTITLES, stringResource(R.string.settings_cat_subtitles), Icons.Default.Subtitles),
+                            Triple(SettingsCategory.NOTIFICATIONS, stringResource(R.string.settings_cat_notifications), Icons.Default.NotificationsActive),
+                            Triple(SettingsCategory.PRIVACY_STORAGE, stringResource(R.string.settings_cat_privacy_storage), Icons.Default.Security),
+                            Triple(SettingsCategory.LANGUAGE_ABOUT, stringResource(R.string.settings_cat_language_about), Icons.Default.Info)
+                        )
                         LazyColumn(
                             modifier = Modifier
                                 .width(if (metrics.isTv) 280.dp else 256.dp)
@@ -571,32 +569,59 @@ fun SettingsScreen(
                                 preferences.notifyShareTransfers,
                                 preferences.notifyNewVideos
                             ).count { it }
-                            val hubEntries = remember(preferences, cacheBreakdown, permissionAudit.mediaAccessLevel, permissionAudit.hasNotificationsPermission, updateState, accentSummary, motionSummary, enabledNotificationCount) {
+                            val titleAppearance = stringResource(R.string.settings_cat_appearance)
+                            val titleMediaLibrary = stringResource(R.string.settings_cat_media_library)
+                            val titlePlayer = stringResource(R.string.settings_cat_player)
+                            val titleGestures = stringResource(R.string.settings_cat_gestures)
+                            val titleAudio = stringResource(R.string.settings_cat_audio)
+                            val titleSubtitles = stringResource(R.string.settings_cat_subtitles)
+                            val titleNotifications = stringResource(R.string.settings_cat_notifications)
+                            val titlePrivacyStorage = stringResource(R.string.settings_cat_privacy_storage)
+                            val titleLanguageAbout = stringResource(R.string.settings_cat_language_about)
+                            val hubEntries = remember(
+                                preferences,
+                                cacheBreakdown,
+                                permissionAudit.mediaAccessLevel,
+                                permissionAudit.hasNotificationsPermission,
+                                updateState,
+                                accentSummary,
+                                motionSummary,
+                                enabledNotificationCount,
+                                titleAppearance,
+                                titleMediaLibrary,
+                                titlePlayer,
+                                titleGestures,
+                                titleAudio,
+                                titleSubtitles,
+                                titleNotifications,
+                                titlePrivacyStorage,
+                                titleLanguageAbout
+                            ) {
                                 listOf(
                                     SettingsHubEntry(
                                         category = SettingsCategory.APPEARANCE,
-                                        title = "Appearance",
+                                        title = titleAppearance,
                                         subtitle = "${resolveThemeModeLabel(preferences.themeMode)} • $accentSummary • $motionSummary",
                                         icon = Icons.Default.Palette,
                                         testTag = "settings_cat_appearance"
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.MEDIA_LIBRARY,
-                                        title = "Media Library",
+                                        title = titleMediaLibrary,
                                         subtitle = "Scan locations, rescan & ${permissionAudit.mediaAccessLevel.name.lowercase().replace('_', ' ')} access",
                                         icon = Icons.Default.FolderOpen,
                                         testTag = "settings_cat_media_library"
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.PLAYER,
-                                        title = "Player",
+                                        title = titlePlayer,
                                         subtitle = "${preferences.defaultSpeed}x speed • ${resizeModeLabel(preferences.defaultResizeMode)} • Auto-play & Glow",
                                         icon = Icons.Default.PlayCircle,
                                         testTag = "settings_cat_player"
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.GESTURES,
-                                        title = "Gestures",
+                                        title = titleGestures,
                                         subtitle = if (preferences.gesturesEnabled) {
                                             val sensLabel = when (preferences.gestureSensitivity.lowercase()) {
                                                 "low" -> "Low"
@@ -612,7 +637,7 @@ fun SettingsScreen(
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.AUDIO,
-                                        title = "Audio",
+                                        title = titleAudio,
                                         subtitle = if (preferences.volumeBoostEnabled) {
                                             "Volume boost ${preferences.volumeBoostLevelPercent}% • 10-band EQ"
                                         } else {
@@ -623,14 +648,14 @@ fun SettingsScreen(
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.SUBTITLES,
-                                        title = "Subtitles",
+                                        title = titleSubtitles,
                                         subtitle = "${preferences.subtitleFontSizeSp.toInt()}sp • ${(preferences.subtitleBgOpacity * 100).toInt()}% backdrop",
                                         icon = Icons.Default.Subtitles,
                                         testTag = "settings_cat_subtitles"
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.NOTIFICATIONS,
-                                        title = "Notifications",
+                                        title = titleNotifications,
                                         subtitle = if (permissionAudit.hasNotificationsPermission) {
                                             "$enabledNotificationCount of 4 alert channels active"
                                         } else {
@@ -642,14 +667,14 @@ fun SettingsScreen(
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.PRIVACY_STORAGE,
-                                        title = "Privacy & Storage",
+                                        title = titlePrivacyStorage,
                                         subtitle = "${if (preferences.privateVaultPin.isEmpty()) "Vault PIN unset" else "Vault protected"} • ${MediaRepository.formatBytes(cacheBreakdown.totalCacheBytes)} cache",
                                         icon = Icons.Default.Security,
                                         testTag = "settings_cat_privacy_storage"
                                     ),
                                     SettingsHubEntry(
                                         category = SettingsCategory.LANGUAGE_ABOUT,
-                                        title = "Language & About",
+                                        title = titleLanguageAbout,
                                         subtitle = "Language, updates, donate & v${BuildConfig.VERSION_NAME}",
                                         icon = Icons.Default.Translate,
                                         testTag = "settings_cat_language_about",
@@ -679,8 +704,8 @@ fun SettingsScreen(
                             ) {
                                 item(key = "settings_editorial_intro") {
                                     ToWatchEditorialHeader(
-                                        title = "Preferences",
-                                        subtitle = "Appearance, playback, gestures, privacy & updates",
+                                        title = stringResource(R.string.settings_preferences_title),
+                                        subtitle = stringResource(R.string.settings_preferences_subtitle),
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                                     )
                                 }
@@ -1258,11 +1283,11 @@ fun SettingsScreen(
                                             )
                                             ToWatchGlass.subtleDivider()
                                             SettingsItem(
-                                                title = "Excluded Folders",
+                                                title = stringResource(R.string.excluded_folders),
                                                 subtitle = if (preferences.excludedFolders.isEmpty()) {
-                                                    "No folders hidden from library"
+                                                    stringResource(R.string.excluded_folders_empty)
                                                 } else {
-                                                    "${preferences.excludedFolders.size} folder(s) hidden from scanning"
+                                                    "${preferences.excludedFolders.size} folder(s) hidden"
                                                 },
                                                 icon = Icons.Default.FolderOff,
                                                 onClick = { showExcludedFoldersDialog = true }
@@ -2306,7 +2331,7 @@ fun SettingsScreen(
                                 }
 
                                 item(key = "backup_and_restore") {
-                                    SettingsSectionHeader("Backup & Restore")
+                                    SettingsSectionHeader(stringResource(R.string.backup_and_restore))
                                     Card(
                                         shape = ToWatchGlass.CardShape,
                                         colors = ToWatchGlass.cardColors(),
@@ -2316,7 +2341,7 @@ fun SettingsScreen(
                                     ) {
                                         Column {
                                             SettingsItem(
-                                                title = "Export Backup (JSON)",
+                                                title = stringResource(R.string.export_backup_json),
                                                 subtitle = "Save settings, excluded folders, playlists & streams",
                                                 icon = Icons.Default.CloudUpload,
                                                 onClick = {
@@ -2325,7 +2350,7 @@ fun SettingsScreen(
                                             )
                                             ToWatchGlass.subtleDivider()
                                             SettingsItem(
-                                                title = "Restore Backup (JSON)",
+                                                title = stringResource(R.string.restore_backup_json),
                                                 subtitle = "Import a previous backup file safely",
                                                 icon = Icons.Default.CloudDownload,
                                                 onClick = {
@@ -2334,7 +2359,7 @@ fun SettingsScreen(
                                             )
                                             ToWatchGlass.subtleDivider()
                                             Text(
-                                                text = "Private Vault files, PIN, and encryption keys are always excluded from backups.",
+                                                text = stringResource(R.string.backup_vault_note),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -2942,7 +2967,7 @@ fun SettingsScreen(
             shape = ToWatchGlass.DialogShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = { Icon(Icons.Default.FolderOff, contentDescription = null) },
-            title = { Text("Excluded Folders") },
+            title = { Text(stringResource(R.string.excluded_folders)) },
             text = {
                 Column(
                     modifier = Modifier
@@ -2953,7 +2978,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Checked folders are hidden from Home, Videos, Folders, and search.",
+                        text = stringResource(R.string.excluded_folders_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2998,7 +3023,7 @@ fun SettingsScreen(
                     onClick = { showExcludedFoldersDialog = false },
                     modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                 ) {
-                    Text("Done")
+                    Text(stringResource(R.string.done_action))
                 }
             },
             dismissButton = {
@@ -3007,7 +3032,7 @@ fun SettingsScreen(
                         onClick = { viewModel.setExcludedFolders(emptySet()) },
                         modifier = Modifier.defaultMinSize(minHeight = ToWatchGlass.ButtonMinHeight)
                     ) {
-                        Text("Restore All")
+                        Text(stringResource(R.string.restore_all))
                     }
                 }
             }

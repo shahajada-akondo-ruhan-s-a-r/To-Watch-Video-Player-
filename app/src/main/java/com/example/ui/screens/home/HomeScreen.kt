@@ -589,7 +589,7 @@ fun HomeScreen(
                         ) {
                             Column {
                                 SectionHeader(
-                                    title = "Favorite Streams",
+                                    title = stringResource(R.string.favorite_streams),
                                     subtitle = "${favoriteOrPinnedStreams.size} saved channels",
                                     horizontalPadding = metrics.horizontalPadding
                                 )
@@ -1048,7 +1048,7 @@ fun StorageOverviewBanner(
                     ) {
                         Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open File", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.open_file), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
 

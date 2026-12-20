@@ -21,15 +21,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.database.entities.VideoChapterEntity
 import com.example.data.repository.MediaRepository
 import com.example.player.PlayerStatsSnapshot
 import com.example.player.SignalQuality
+import com.example.player.StatsTelemetryFormatter
 import com.example.player.VideoFilterSpec
 import com.example.player.VideoQualityOption
 import com.example.ui.theme.ToWatchGlass
@@ -83,11 +86,24 @@ fun StatsForNerdsOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val effectiveBitrate = if (measuredBitrateBps > 0) measuredBitrateBps else stats.videoBitrateBps
-    val bitrateText = if (effectiveBitrate > 0) {
-        String.format(Locale.US, "%.2f Mbps", effectiveBitrate / 1_000_000f)
-    } else "—"
-    val fpsText = if (stats.fps > 0f) String.format(Locale.US, "%.1f fps", stats.fps) else "—"
+    val effectiveVideoBitrate = if (stats.videoBitrateBps > 0) stats.videoBitrateBps else measuredBitrateBps
+    val videoBitrateText = StatsTelemetryFormatter.formatBitrate(effectiveVideoBitrate)
+    val audioBitrateText = StatsTelemetryFormatter.formatBitrate(stats.audioBitrateBps)
+    val demuxBitrateText = StatsTelemetryFormatter.formatBitrate(stats.demuxBitrateBps)
+    val inputBitrateText = StatsTelemetryFormatter.formatBitrate(stats.inputBitrateBps)
+    val networkBwText = StatsTelemetryFormatter.formatBitrate(stats.networkBandwidthBps)
+    val audioDetail = buildString {
+        append(stats.audioCodec)
+        if (stats.audioSampleRateHz > 0) append(" · ${stats.audioSampleRateHz / 1000}kHz")
+        if (stats.audioChannelCount > 0) append(" · ${stats.audioChannelCount}ch")
+    }
+    val fpsText = when {
+        stats.renderedFps > 0.5f && stats.fps > 0f ->
+            String.format(Locale.US, "%.1f / %.1f fps", stats.renderedFps, stats.fps)
+        stats.fps > 0f -> String.format(Locale.US, "%.1f fps", stats.fps)
+        stats.renderedFps > 0.5f -> String.format(Locale.US, "%.1f fps", stats.renderedFps)
+        else -> "—"
+    }
     val decoderTag = if (stats.activeVideoDecoder != "—") {
         "${if (stats.isSoftwareDecoder) "SW" else "HW"} (${stats.activeVideoDecoder.take(22)})"
     } else "—"
@@ -97,7 +113,7 @@ fun StatsForNerdsOverlay(
         color = Color(0xD9090D16),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier
-            .widthIn(min = 230.dp, max = 320.dp)
+            .widthIn(min = 240.dp, max = 330.dp)
             .testTag("player_stats_overlay")
     ) {
         Column(
@@ -110,7 +126,7 @@ fun StatsForNerdsOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Stats for Nerds",
+                    text = stringResource(R.string.stats_for_nerds),
                     color = Color(0xFF93C5FD),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
@@ -124,22 +140,29 @@ fun StatsForNerdsOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Close stats",
+                        contentDescription = stringResource(R.string.close),
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                 }
             }
-            StatRow("Resolution", stats.resolution)
-            StatRow("Video Codec", stats.videoCodec)
-            StatRow("Audio Codec", stats.audioCodec)
-            StatRow("Frame Rate", fpsText)
-            StatRow("Bitrate", bitrateText)
-            StatRow("Dropped Frames", stats.droppedFrames.toString())
-            StatRow("Decoder", decoderTag)
-            StatRow("Buffer Ahead", String.format(Locale.US, "%.1f s", stats.bufferAheadSec))
-            StatRow("Source", if (stats.isLive) "${stats.protocol} (LIVE)" else stats.protocol)
-            StatRow("Health", stats.signalQuality.label)
+            StatRow(stringResource(R.string.stat_resolution), stats.resolution)
+            StatRow(stringResource(R.string.stat_video_codec), stats.videoCodec)
+            StatRow(stringResource(R.string.stat_audio), audioDetail)
+            StatRow(stringResource(R.string.stat_frame_rate), fpsText)
+            StatRow(stringResource(R.string.stat_video_bitrate), videoBitrateText)
+            StatRow(stringResource(R.string.stat_audio_bitrate), audioBitrateText)
+            StatRow(stringResource(R.string.stat_demux_bitrate), demuxBitrateText)
+            StatRow(stringResource(R.string.stat_input_bitrate), inputBitrateText)
+            if (stats.protocol != "LOCAL" || stats.networkBandwidthBps > 0) {
+                StatRow(stringResource(R.string.stat_network_bw), networkBwText)
+            }
+            StatRow(stringResource(R.string.stat_dropped_frames), stats.droppedFrames.toString())
+            StatRow(stringResource(R.string.stat_decoder), decoderTag)
+            StatRow(stringResource(R.string.stat_color_space), stats.videoColorSpace)
+            StatRow(stringResource(R.string.stat_buffer_ahead), String.format(Locale.US, "%.1f s", stats.bufferAheadSec))
+            StatRow(stringResource(R.string.stat_source), if (stats.isLive) "${stats.protocol} (LIVE)" else stats.protocol)
+            StatRow(stringResource(R.string.stat_health), stats.signalQuality.label)
         }
     }
 }
@@ -204,7 +227,7 @@ fun QualityAndDecoderBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Quality & Decoder",
+                    text = stringResource(R.string.quality_and_decoder),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -218,7 +241,7 @@ fun QualityAndDecoderBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "Video Decoder",
+                text = stringResource(R.string.stat_decoder),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold
@@ -228,7 +251,11 @@ fun QualityAndDecoderBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("auto" to "Auto", "hw" to "Hardware", "sw" to "Software").forEach { (mode, label) ->
+                listOf(
+                    "auto" to stringResource(R.string.decoder_auto),
+                    "hw" to stringResource(R.string.decoder_hw),
+                    "sw" to stringResource(R.string.decoder_sw)
+                ).forEach { (mode, label) ->
                     FilterChip(
                         selected = decoderMode.equals(mode, ignoreCase = true),
                         onClick = { onSelectDecoderMode(mode) },
@@ -244,7 +271,7 @@ fun QualityAndDecoderBottomSheet(
 
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "Stream Quality",
+                text = stringResource(R.string.stream_quality),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold
@@ -252,7 +279,7 @@ fun QualityAndDecoderBottomSheet(
             Spacer(modifier = Modifier.height(6.dp))
 
             QualityOptionRow(
-                label = "Auto (Adaptive)",
+                label = stringResource(R.string.auto_adaptive),
                 selected = selectedQualityId == null,
                 onClick = {
                     onSelectQuality(null)
@@ -316,6 +343,7 @@ private fun QualityOptionRow(
 @Composable
 fun VideoFiltersBottomSheet(
     currentFilter: VideoFilterSpec,
+    is360ModeActive: Boolean = false,
     onFilterChanged: (VideoFilterSpec) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit
@@ -342,7 +370,7 @@ fun VideoFiltersBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Video Filters & Color",
+                    text = stringResource(R.string.video_filters_color),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -353,8 +381,16 @@ fun VideoFiltersBottomSheet(
                         .tvFocusHighlight(shape = CircleShape)
                         .testTag("player_filters_reset_btn")
                 ) {
-                    Text("Reset")
+                    Text(stringResource(R.string.reset_action))
                 }
+            }
+            if (is360ModeActive) {
+                Text(
+                    text = stringResource(R.string.filter_360_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -376,39 +412,49 @@ fun VideoFiltersBottomSheet(
                             .testTag("player_filter_preset_${preset.presetName.lowercase(Locale.ROOT)}")
                     )
                 }
+                if (currentFilter.presetName == "Custom") {
+                    FilterChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text(stringResource(R.string.custom_label), maxLines = 1) },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("player_filter_preset_custom")
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
             FilterSliderRow(
-                label = "Contrast",
+                label = stringResource(R.string.contrast_label),
                 value = currentFilter.contrast,
-                valueRange = 0.5f..1.6f,
+                valueRange = 0.6f..1.6f,
                 displayText = "${(currentFilter.contrast * 100).toInt()}%",
-                onValueChange = { onFilterChanged(currentFilter.copy(contrast = it)) },
+                onValueChange = { onFilterChanged(currentFilter.copy(presetName = "Custom", contrast = it)) },
                 testTag = "player_filter_contrast_slider"
             )
             FilterSliderRow(
-                label = "Saturation",
+                label = stringResource(R.string.saturation_label),
                 value = currentFilter.saturation,
                 valueRange = 0.0f..1.8f,
                 displayText = "${(currentFilter.saturation * 100).toInt()}%",
-                onValueChange = { onFilterChanged(currentFilter.copy(saturation = it)) },
+                onValueChange = { onFilterChanged(currentFilter.copy(presetName = "Custom", saturation = it)) },
                 testTag = "player_filter_saturation_slider"
             )
             FilterSliderRow(
-                label = "Brightness",
+                label = stringResource(R.string.brightness_label),
                 value = currentFilter.brightness,
                 valueRange = -0.35f..0.35f,
                 displayText = String.format(Locale.US, "%+d", (currentFilter.brightness * 100).toInt()),
-                onValueChange = { onFilterChanged(currentFilter.copy(brightness = it)) },
+                onValueChange = { onFilterChanged(currentFilter.copy(presetName = "Custom", brightness = it)) },
                 testTag = "player_filter_brightness_slider"
             )
             FilterSliderRow(
-                label = "Warmth",
+                label = stringResource(R.string.warmth_label),
                 value = currentFilter.warmth,
-                valueRange = -0.5f..0.5f,
+                valueRange = -0.3f..0.3f,
                 displayText = String.format(Locale.US, "%+d", (currentFilter.warmth * 100).toInt()),
-                onValueChange = { onFilterChanged(currentFilter.copy(warmth = it)) },
+                onValueChange = { onFilterChanged(currentFilter.copy(presetName = "Custom", warmth = it)) },
                 testTag = "player_filter_warmth_slider"
             )
         }
@@ -474,7 +520,7 @@ fun ChaptersBottomSheet(
                 .testTag("player_chapters_sheet")
         ) {
             Text(
-                text = "Chapters & Bookmarks",
+                text = stringResource(R.string.chapters_bookmarks),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -587,11 +633,13 @@ fun ChaptersBottomSheet(
 @Composable
 fun SecondarySubtitleControlsSection(
     secondarySubtitleName: String?,
+    secondarySubtitleDelayMs: Long = 0L,
     subtitleBold: Boolean,
     subtitleEdgeStyle: String,
     subtitleBottomMarginDp: Int,
     onImportSecondarySubtitle: (Uri) -> Unit,
     onClearSecondarySubtitle: () -> Unit,
+    onSecondaryDelayChanged: (Long) -> Unit = {},
     onBoldChanged: (Boolean) -> Unit,
     onEdgeStyleChanged: (String) -> Unit,
     onBottomMarginChanged: (Int) -> Unit
@@ -606,7 +654,7 @@ fun SecondarySubtitleControlsSection(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = "Dual Subtitle & Styling",
+            text = stringResource(R.string.dual_subtitle_styling),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.SemiBold
@@ -630,7 +678,7 @@ fun SecondarySubtitleControlsSection(
                 Icon(Icons.Default.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = secondarySubtitleName ?: "Load Secondary Sub",
+                    text = secondarySubtitleName ?: stringResource(R.string.load_secondary_sub),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -648,13 +696,41 @@ fun SecondarySubtitleControlsSection(
             }
         }
 
+        if (secondarySubtitleName != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = String.format(Locale.US, "Secondary Delay: %+.1fs", secondarySubtitleDelayMs / 1000f),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = { onSecondaryDelayChanged(secondarySubtitleDelayMs - 500L) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("subtitle_secondary_delay_minus")
+                    ) { Text("-0.5s") }
+                    TextButton(
+                        onClick = { onSecondaryDelayChanged(0L) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("subtitle_secondary_delay_reset")
+                    ) { Text("0s") }
+                    TextButton(
+                        onClick = { onSecondaryDelayChanged(secondarySubtitleDelayMs + 500L) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("subtitle_secondary_delay_plus")
+                    ) { Text("+0.5s") }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Bold Subtitles", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.bold_subtitles), style = MaterialTheme.typography.bodyMedium)
             Switch(
                 checked = subtitleBold,
                 onCheckedChange = onBoldChanged,
@@ -663,7 +739,7 @@ fun SecondarySubtitleControlsSection(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
-        Text("Edge Style", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.edge_style), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -687,7 +763,7 @@ fun SecondarySubtitleControlsSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Bottom Margin", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.bottom_margin), style = MaterialTheme.typography.bodySmall)
             Text(
                 "${subtitleBottomMarginDp} dp",
                 style = MaterialTheme.typography.bodySmall,

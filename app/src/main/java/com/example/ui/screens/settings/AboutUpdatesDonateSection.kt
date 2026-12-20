@@ -179,7 +179,7 @@ internal fun LazyListScope.languageAboutItems(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ExpressiveSectionHeader(
                 title = stringResource(R.string.language_region),
-                subtitle = "Display language and localization"
+                subtitle = stringResource(R.string.language_subtitle)
             )
             Card(
                 shape = ExpressiveCardShape,
@@ -238,7 +238,7 @@ internal fun LazyListScope.languageAboutItems(
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
-                            text = "Change",
+                            text = stringResource(R.string.change_action),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,

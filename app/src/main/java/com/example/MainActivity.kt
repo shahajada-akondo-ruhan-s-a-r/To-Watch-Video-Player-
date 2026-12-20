@@ -153,6 +153,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val savedLang = LocaleHelper.readPersistedLanguageCode(newBase)
+        super.attachBaseContext(LocaleHelper.applyLanguage(newBase, savedLang))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -185,8 +190,12 @@ class MainActivity : FragmentActivity() {
         setContent {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val currentConfig = LocalConfiguration.current
-            val localizedContext = remember(preferences.appLanguage, currentConfig) {
-                LocaleHelper.applyLanguage(this@MainActivity, preferences.appLanguage, currentConfig)
+            val localizedConfig = remember(preferences.appLanguage, currentConfig) {
+                LocaleHelper.buildLocalizedConfiguration(currentConfig, preferences.appLanguage)
+            }
+            val localizedContext = remember(preferences.appLanguage, localizedConfig) {
+                LocaleHelper.persistLanguageCode(this@MainActivity, preferences.appLanguage)
+                LocaleHelper.applyLanguage(this@MainActivity, preferences.appLanguage, localizedConfig)
             }
             val isRtl = preferences.appLanguage == "ar"
             val layoutDirection = if (isRtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
@@ -195,19 +204,19 @@ class MainActivity : FragmentActivity() {
             val deviceProfile = remember(currentConfig) { detectDeviceFormFactorProfile(this@MainActivity) }
 
             CompositionLocalProvider(
+                LocalConfiguration provides localizedConfig,
                 androidx.compose.ui.platform.LocalContext provides localizedContext,
                 androidx.compose.ui.platform.LocalLayoutDirection provides layoutDirection,
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalDeviceProfile provides deviceProfile
             ) {
-                key(preferences.appLanguage) {
-                    ToWatchTheme(
-                        themeMode = preferences.themeMode,
-                        accentColor = preferences.accentColor,
-                        useDynamicColor = preferences.useDynamicColor,
-                        motionStyle = preferences.motionStyle
-                    ) {
-                        MainAppContent(
+                ToWatchTheme(
+                    themeMode = preferences.themeMode,
+                    accentColor = preferences.accentColor,
+                    useDynamicColor = preferences.useDynamicColor,
+                    motionStyle = preferences.motionStyle
+                ) {
+                    MainAppContent(
                             viewModel = viewModel,
                             isInPipMode = isInPipMode,
                             hasInitialMediaPermission = hasMediaPermission(),
@@ -234,7 +243,6 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                     }
-                }
             }
         }
     }

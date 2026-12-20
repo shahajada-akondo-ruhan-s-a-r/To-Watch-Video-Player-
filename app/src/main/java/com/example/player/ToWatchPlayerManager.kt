@@ -17,6 +17,7 @@ import androidx.compose.runtime.Immutable
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -25,6 +26,8 @@ import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import okhttp3.OkHttpClient
@@ -105,8 +108,16 @@ data class PlayerStatsSnapshot(
     val audioCodec: String = "—",
     val resolution: String = "—",
     val fps: Float = 0f,
+    val renderedFps: Float = 0f,
     val videoBitrateBps: Int = 0,
     val audioBitrateBps: Int = 0,
+    val audioSampleRateHz: Int = 0,
+    val audioChannelCount: Int = 0,
+    val demuxBitrateBps: Int = 0,
+    val inputBitrateBps: Int = 0,
+    val containerBitrateBps: Int = 0,
+    val networkBandwidthBps: Int = 0,
+    val videoColorSpace: String = "—",
     val droppedFrames: Int = 0,
     val activeVideoDecoder: String = "—",
     val isSoftwareDecoder: Boolean = false,
@@ -115,6 +126,37 @@ data class PlayerStatsSnapshot(
     val isLive: Boolean = false,
     val signalQuality: SignalQuality = SignalQuality.GOOD
 )
+
+object StatsTelemetryFormatter {
+    fun formatBitrate(bps: Int): String = when {
+        bps >= 1_000_000 -> String.format(Locale.US, "%.2f Mbps", bps / 1_000_000f)
+        bps >= 1_000 -> String.format(Locale.US, "%d kbps", bps / 1_000)
+        bps > 0 -> "$bps bps"
+        else -> "—"
+    }
+
+    fun computeContainerBitrateBps(fileSizeBytes: Long, durationMs: Long): Int {
+        if (fileSizeBytes <= 0L || durationMs <= 0L) return 0
+        val bits = fileSizeBytes.toDouble() * 8.0
+        val seconds = durationMs.toDouble() / 1000.0
+        return (bits / seconds).toLong().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun resolveInputBitrateBps(
+        videoBitrateBps: Int,
+        audioBitrateBps: Int,
+        demuxBitrateBps: Int,
+        containerBitrateBps: Int
+    ): Int {
+        val combinedTracks = videoBitrateBps.coerceAtLeast(0) + audioBitrateBps.coerceAtLeast(0)
+        return when {
+            demuxBitrateBps > 0 -> demuxBitrateBps
+            combinedTracks > 0 -> combinedTracks
+            containerBitrateBps > 0 -> containerBitrateBps
+            else -> 0
+        }
+    }
+}
 
 @Immutable
 data class PlayerUiState(
@@ -174,7 +216,8 @@ data class PlayerUiState(
     val videoFilter: VideoFilterSpec = VideoFilterSpec.DEFAULT,
     val secondarySubtitleName: String? = null,
     val secondarySubtitleCues: List<SubtitleUtils.SubtitleCue> = emptyList(),
-    val secondarySubtitleDelayMs: Long = 0L
+    val secondarySubtitleDelayMs: Long = 0L,
+    val decoderStatusMessage: String? = null
 )
 
 @Immutable
@@ -310,6 +353,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
             CoroutineExceptionHandler { _, _ -> }
     )
     private var progressJob: Job? = null
+    private var statsLoopJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var upNextCountdownJob: Job? = null
 
@@ -371,6 +415,23 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private var droppedVideoFramesCount: Int = 0
     @Volatile
     private var measuredVideoBitrateBps: Int = 0
+    @Volatile
+    private var measuredNetworkBandwidthBps: Int = 0
+    @Volatile
+    private var probedContainerBitrateBps: Int = 0
+    @Volatile
+    private var lastLoadedVideoBitrateBps: Int = 0
+    @Volatile
+    private var lastLoadedAudioBitrateBps: Int = 0
+    @Volatile
+    private var demuxSampleLock = Any()
+    private val demuxSamples = ArrayDeque<Pair<Long, Long>>()
+    private var activeVideoCounters: DecoderCounters? = null
+    private var lastRenderedFramesSample: Int = 0
+    private var lastRenderedSampleTimeMs: Long = 0L
+    @Volatile
+    private var smoothedRenderedFps: Float = 0f
+    private var containerProbeJob: Job? = null
 
     private val streamHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -407,6 +468,15 @@ class ToWatchPlayerManager private constructor(context: Context) {
     }
 
     private val statsAnalyticsListener = object : AnalyticsListener {
+        override fun onVideoEnabled(
+            eventTime: AnalyticsListener.EventTime,
+            decoderCounters: DecoderCounters
+        ) {
+            activeVideoCounters = decoderCounters
+            lastRenderedFramesSample = decoderCounters.renderedOutputBufferCount
+            lastRenderedSampleTimeMs = android.os.SystemClock.elapsedRealtime()
+        }
+
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
             decoderName: String,
@@ -414,6 +484,24 @@ class ToWatchPlayerManager private constructor(context: Context) {
             initializationDurationMs: Long
         ) {
             activeVideoDecoderName = decoderName
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
+        ) {
+            val br = listOf(format.bitrate, format.peakBitrate, format.averageBitrate).firstOrNull { it > 0 } ?: 0
+            if (br > 0) lastLoadedVideoBitrateBps = br
+        }
+
+        override fun onAudioInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
+        ) {
+            val br = listOf(format.bitrate, format.peakBitrate, format.averageBitrate).firstOrNull { it > 0 } ?: 0
+            if (br > 0) lastLoadedAudioBitrateBps = br
         }
 
         override fun onDroppedVideoFrames(
@@ -424,6 +512,34 @@ class ToWatchPlayerManager private constructor(context: Context) {
             droppedVideoFramesCount += droppedFrames.coerceAtLeast(0)
         }
 
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData
+        ) {
+            if (loadEventInfo.bytesLoaded > 0L) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                synchronized(demuxSampleLock) {
+                    demuxSamples.addLast(now to loadEventInfo.bytesLoaded)
+                    val cutoff = now - 3_500L
+                    while (demuxSamples.isNotEmpty() && demuxSamples.first().first < cutoff) {
+                        demuxSamples.removeFirst()
+                    }
+                }
+            }
+            val fmt = mediaLoadData.trackFormat
+            if (fmt != null) {
+                val br = listOf(fmt.bitrate, fmt.peakBitrate, fmt.averageBitrate).firstOrNull { it > 0 } ?: 0
+                if (br > 0) {
+                    if (mediaLoadData.trackType == C.TRACK_TYPE_VIDEO) {
+                        lastLoadedVideoBitrateBps = br
+                    } else if (mediaLoadData.trackType == C.TRACK_TYPE_AUDIO) {
+                        lastLoadedAudioBitrateBps = br
+                    }
+                }
+            }
+        }
+
         override fun onBandwidthEstimate(
             eventTime: AnalyticsListener.EventTime,
             totalLoadTimeMs: Int,
@@ -431,7 +547,9 @@ class ToWatchPlayerManager private constructor(context: Context) {
             bitrateEstimate: Long
         ) {
             if (bitrateEstimate > 0L) {
-                measuredVideoBitrateBps = bitrateEstimate.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val clamped = bitrateEstimate.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                measuredNetworkBandwidthBps = clamped
+                measuredVideoBitrateBps = clamped
             }
         }
     }
@@ -826,6 +944,9 @@ class ToWatchPlayerManager private constructor(context: Context) {
         queueSwitchJob?.cancel()
         cancelUpNextCountdownInternal()
         stopProgressTracker()
+        stopStatsLoop()
+        containerProbeJob?.cancel()
+        containerProbeJob = null
         sleepTimerJob?.cancel()
         cleanupVaultTempFile(_uiState.value.currentVideo)
         queue.forEach { cleanupVaultTempFile(it) }
@@ -1214,6 +1335,33 @@ class ToWatchPlayerManager private constructor(context: Context) {
             droppedVideoFramesCount = 0
             activeVideoDecoderName = "—"
             measuredVideoBitrateBps = 0
+            measuredNetworkBandwidthBps = 0
+            probedContainerBitrateBps = 0
+            lastLoadedVideoBitrateBps = 0
+            lastLoadedAudioBitrateBps = 0
+            smoothedRenderedFps = 0f
+            lastRenderedFramesSample = 0
+            lastRenderedSampleTimeMs = 0L
+            activeVideoCounters = null
+            synchronized(demuxSampleLock) { demuxSamples.clear() }
+            containerProbeJob?.cancel()
+            if (!isNetworkUrl && !isPrivateVideo) {
+                containerProbeJob = scope.launch(Dispatchers.IO) {
+                    val probed = runCatching {
+                        val mmr = MediaMetadataRetriever()
+                        try {
+                            mmr.setDataSource(appContext, Uri.parse(video.uri))
+                            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
+                        } finally {
+                            mmr.release()
+                        }
+                    }.getOrDefault(0)
+                    val fallback = if (probed > 0) probed else StatsTelemetryFormatter.computeContainerBitrateBps(video.fileSize, video.duration)
+                    probedContainerBitrateBps = fallback
+                }
+            } else if (!isNetworkUrl) {
+                probedContainerBitrateBps = StatsTelemetryFormatter.computeContainerBitrateBps(video.fileSize, video.duration)
+            }
         }
         _uiState.value = _uiState.value.copy(
             currentVideo = video,
@@ -1913,9 +2061,18 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
         val changed = activeDecoderMode != safe
         activeDecoderMode = safe
-        _uiState.value = _uiState.value.copy(decoderMode = safe)
+        val statusMsg = when (safe) {
+            "hw" -> "Hardware decoder selected"
+            "sw" -> "Software decoder selected"
+            else -> "Auto decoder selected"
+        }
+        _uiState.value = _uiState.value.copy(
+            decoderMode = safe,
+            decoderStatusMessage = statusMsg
+        )
         val current = _uiState.value.currentVideo
         if (changed && current != null) {
+            val wasPlaying = exoPlayer.playWhenReady
             val pos = if (_uiState.value.isLiveStream) C.TIME_UNSET else exoPlayer.currentPosition.coerceAtLeast(0L)
             if (_uiState.value.isNetworkStream) {
                 prepareAndPlayNetworkSource(
@@ -1924,14 +2081,21 @@ class ToWatchPlayerManager private constructor(context: Context) {
                     userAgent = activeStreamUserAgent,
                     headers = activeStreamHeaders
                 )
+                exoPlayer.playWhenReady = wasPlaying
             } else {
                 val mediaItem = exoPlayer.currentMediaItem
                 if (mediaItem != null) {
                     exoPlayer.setMediaItem(mediaItem, pos.coerceAtLeast(0L))
                     exoPlayer.prepare()
-                    exoPlayer.play()
+                    exoPlayer.playWhenReady = wasPlaying
                 }
             }
+        }
+    }
+
+    fun consumeDecoderStatusMessage() {
+        if (_uiState.value.decoderStatusMessage != null) {
+            _uiState.value = _uiState.value.copy(decoderStatusMessage = null)
         }
     }
 
@@ -1946,7 +2110,27 @@ class ToWatchPlayerManager private constructor(context: Context) {
     fun toggleStatsOverlay() {
         val next = !_uiState.value.showStatsOverlay
         _uiState.value = _uiState.value.copy(showStatsOverlay = next)
-        if (next) updateStatsAndHealthSnapshot()
+        if (next) {
+            updateStatsAndHealthSnapshot()
+            startStatsLoop()
+        } else {
+            stopStatsLoop()
+        }
+    }
+
+    private fun startStatsLoop() {
+        if (statsLoopJob?.isActive == true) return
+        statsLoopJob = scope.launch {
+            while (isActive && _uiState.value.showStatsOverlay) {
+                updateStatsAndHealthSnapshot()
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun stopStatsLoop() {
+        statsLoopJob?.cancel()
+        statsLoopJob = null
     }
 
     fun loadSecondarySubtitle(uri: Uri) {
@@ -2010,15 +2194,107 @@ class ToWatchPlayerManager private constructor(context: Context) {
             } else "—"
             val decoderName = activeVideoDecoderName.ifBlank { "—" }
             val isSw = decoderName != "—" && isSoftwareCodecName(decoderName)
-            val bitrate = if (measuredVideoBitrateBps > 0) measuredVideoBitrateBps else videoFmt?.bitrate?.coerceAtLeast(0) ?: 0
+
+            val videoBitrate = listOfNotNull(
+                videoFmt?.bitrate?.takeIf { it > 0 },
+                videoFmt?.peakBitrate?.takeIf { it > 0 },
+                videoFmt?.averageBitrate?.takeIf { it > 0 },
+                lastLoadedVideoBitrateBps.takeIf { it > 0 }
+            ).firstOrNull() ?: 0
+
+            val audioBitrate = listOfNotNull(
+                audioFmt?.bitrate?.takeIf { it > 0 },
+                audioFmt?.peakBitrate?.takeIf { it > 0 },
+                audioFmt?.averageBitrate?.takeIf { it > 0 },
+                lastLoadedAudioBitrateBps.takeIf { it > 0 }
+            ).firstOrNull() ?: 0
+
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val demuxRollingBps = synchronized(demuxSampleLock) {
+                val cutoff = nowElapsed - 3_500L
+                while (demuxSamples.isNotEmpty() && demuxSamples.first().first < cutoff) {
+                    demuxSamples.removeFirst()
+                }
+                if (demuxSamples.isEmpty()) 0
+                else {
+                    val totalBytes = demuxSamples.sumOf { it.second }
+                    val spanMs = (nowElapsed - demuxSamples.first().first).coerceAtLeast(1_000L)
+                    ((totalBytes.toDouble() * 8.0 * 1000.0) / spanMs.toDouble())
+                        .toLong().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+                }
+            }
+
+            val localContainerBps = if (probedContainerBitrateBps > 0) {
+                probedContainerBitrateBps
+            } else {
+                val cv = state.currentVideo
+                if (cv != null && !state.isNetworkStream) {
+                    StatsTelemetryFormatter.computeContainerBitrateBps(cv.fileSize, cv.duration)
+                } else 0
+            }
+            val effectiveDemuxBps = if (demuxRollingBps > 0) demuxRollingBps else localContainerBps
+            val effectiveInputBps = StatsTelemetryFormatter.resolveInputBitrateBps(
+                videoBitrateBps = videoBitrate,
+                audioBitrateBps = audioBitrate,
+                demuxBitrateBps = effectiveDemuxBps,
+                containerBitrateBps = localContainerBps
+            )
+
+            val counters = activeVideoCounters
+            if (counters != null) {
+                counters.ensureUpdated()
+                val curRendered = counters.renderedOutputBufferCount
+                if (lastRenderedSampleTimeMs > 0L && nowElapsed > lastRenderedSampleTimeMs) {
+                    val dtSec = (nowElapsed - lastRenderedSampleTimeMs) / 1000f
+                    val df = (curRendered - lastRenderedFramesSample).coerceAtLeast(0)
+                    if (dtSec >= 0.4f && exoPlayer.isPlaying) {
+                        val instantFps = df / dtSec
+                        smoothedRenderedFps = if (smoothedRenderedFps > 0f) {
+                            smoothedRenderedFps * 0.45f + instantFps * 0.55f
+                        } else instantFps
+                    }
+                }
+                lastRenderedFramesSample = curRendered
+                lastRenderedSampleTimeMs = nowElapsed
+            }
+
+            val colorLabel = videoFmt?.colorInfo?.let { ci ->
+                val space = when (ci.colorSpace) {
+                    C.COLOR_SPACE_BT2020 -> "BT.2020"
+                    C.COLOR_SPACE_BT709 -> "BT.709"
+                    C.COLOR_SPACE_BT601 -> "BT.601"
+                    else -> "SDR"
+                }
+                val transfer = when (ci.colorTransfer) {
+                    C.COLOR_TRANSFER_ST2084 -> "HDR10"
+                    C.COLOR_TRANSFER_HLG -> "HLG"
+                    else -> ""
+                }
+                if (transfer.isNotEmpty()) "$space $transfer" else space
+            } ?: "—"
+
+            val bitrateForDisplay = when {
+                videoBitrate > 0 -> videoBitrate
+                effectiveInputBps > 0 -> effectiveInputBps
+                measuredNetworkBandwidthBps > 0 -> measuredNetworkBandwidthBps
+                else -> 0
+            }
 
             val snapshot = PlayerStatsSnapshot(
                 videoCodec = codecV,
                 audioCodec = codecA,
                 resolution = resStr,
                 fps = videoFmt?.frameRate?.takeIf { it > 0f } ?: 0f,
-                videoBitrateBps = videoFmt?.bitrate?.coerceAtLeast(0) ?: bitrate,
-                audioBitrateBps = audioFmt?.bitrate?.coerceAtLeast(0) ?: 0,
+                renderedFps = smoothedRenderedFps,
+                videoBitrateBps = videoBitrate,
+                audioBitrateBps = audioBitrate,
+                audioSampleRateHz = audioFmt?.sampleRate?.takeIf { it > 0 } ?: 0,
+                audioChannelCount = audioFmt?.channelCount?.takeIf { it > 0 } ?: 0,
+                demuxBitrateBps = effectiveDemuxBps,
+                inputBitrateBps = effectiveInputBps,
+                containerBitrateBps = localContainerBps,
+                networkBandwidthBps = measuredNetworkBandwidthBps,
+                videoColorSpace = colorLabel,
                 droppedFrames = droppedVideoFramesCount,
                 activeVideoDecoder = decoderName,
                 isSoftwareDecoder = isSw,
@@ -2030,7 +2306,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
             _uiState.value = state.copy(
                 signalQuality = signal,
                 bufferAheadSec = bufAheadSec,
-                measuredBitrateBps = bitrate,
+                measuredBitrateBps = bitrateForDisplay,
                 statsSnapshot = snapshot
             )
         } catch (_: Exception) {}
@@ -2172,6 +2448,9 @@ class ToWatchPlayerManager private constructor(context: Context) {
         streamRetryJob?.cancel()
         streamRetryJob = null
         stopProgressTracker()
+        stopStatsLoop()
+        containerProbeJob?.cancel()
+        containerProbeJob = null
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         subtitleShiftJob?.cancel()
