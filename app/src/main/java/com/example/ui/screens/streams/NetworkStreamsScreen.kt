@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -39,14 +41,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
-import com.example.data.database.entities.EpgEntryEntity
 import com.example.data.database.entities.NetworkStreamEntity
-import com.example.data.database.entities.StreamPlaylistEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
-import com.example.player.EpgXmltvParser
+import com.example.player.EpgNowNextResolver
+import com.example.player.EpgNowNextSummary
 import com.example.player.ParsedEpgProgramme
+import com.example.player.StreamHealthResult
+import com.example.player.StreamHealthStatus
 import com.example.player.StreamProtocol
 import com.example.ui.components.MinimalEmptyState
 import com.example.ui.theme.AdaptiveContainer
@@ -73,9 +78,13 @@ fun NetworkStreamsScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val deviceProfile = LocalDeviceProfile.current
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val streams by viewModel.networkStreams.collectAsStateWithLifecycle()
     val streamPlaylists by viewModel.streamPlaylists.collectAsStateWithLifecycle()
     val epgEntries by viewModel.epgEntries.collectAsStateWithLifecycle()
+    val streamLogoUrls by viewModel.streamLogoUrls.collectAsStateWithLifecycle()
+    val healthMap by viewModel.streamHealthMap.collectAsStateWithLifecycle()
+    val isTestingHealth by viewModel.isTestingStreamHealth.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
@@ -83,6 +92,8 @@ fun NetworkStreamsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showPlaylistManager by remember { mutableStateOf(false) }
     var editingStream by remember { mutableStateOf<NetworkStreamEntity?>(null) }
+    var epgSheetStream by remember { mutableStateOf<NetworkStreamEntity?>(null) }
+    var showCleanDeadDialog by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -114,17 +125,17 @@ fun NetworkStreamsScreen(
                         isImporting = false
                         result.fold(
                             onSuccess = { count ->
-                                Toast.makeText(context, "Imported $count streams", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.imported_streams_toast, count), Toast.LENGTH_SHORT).show()
                             },
                             onFailure = { err ->
-                                Toast.makeText(context, err.message ?: "Import failed", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                             }
                         )
                     }
                 },
                 onFailure = { err ->
                     isImporting = false
-                    Toast.makeText(context, err.message ?: "Failed to read file", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                 }
             )
         }
@@ -150,6 +161,18 @@ fun NetworkStreamsScreen(
         epgEntries.groupBy { it.channelId.lowercase() }
     }
 
+    val lastStream = remember(preferences.lastStreamId, streams) {
+        if (preferences.lastStreamId.isBlank()) null
+        else streams.firstOrNull { it.id == preferences.lastStreamId }
+    }
+
+    val deadStreamIds = remember(healthMap, streams) {
+        val validIds = streams.map { it.id }.toSet()
+        healthMap.entries
+            .filter { it.key in validIds && it.value.status == StreamHealthStatus.UNREACHABLE }
+            .map { it.key }
+    }
+
     val filteredStreams = remember(streams, selectedFilter, selectedPlaylistId, searchQuery) {
         val q = searchQuery.trim().lowercase()
         streams.filter { stream ->
@@ -168,6 +191,11 @@ fun NetworkStreamsScreen(
             matchesPlaylist && matchesFilter && matchesSearch
         }
     }
+
+    val labelAll = stringResource(R.string.all_label)
+    val labelFavorites = stringResource(R.string.nav_favorites)
+    val labelPinned = stringResource(R.string.pinned_label)
+    val labelLive = stringResource(R.string.live_label)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -188,11 +216,52 @@ fun NetworkStreamsScreen(
                             .tvFocusHighlight(shape = CircleShape)
                             .testTag("streams_back_btn")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 actions = {
                     if (streams.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                if (isTestingHealth) {
+                                    viewModel.cancelStreamHealthCheck()
+                                } else {
+                                    viewModel.testStreamsHealth(filteredStreams.ifEmpty { streams })
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .tvFocusHighlight(shape = CircleShape)
+                                .testTag("streams_health_check_btn")
+                        ) {
+                            if (isTestingHealth) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.NetworkCheck,
+                                    contentDescription = stringResource(R.string.test_stream_health)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { viewModel.setCompactTvGridStreams(!preferences.compactTvGridStreams) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .tvFocusHighlight(shape = CircleShape)
+                                .testTag("streams_grid_mode_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (preferences.compactTvGridStreams) {
+                                    Icons.AutoMirrored.Filled.ViewList
+                                } else {
+                                    Icons.Default.GridView
+                                },
+                                contentDescription = stringResource(R.string.compact_tv_grid)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 isSelectionMode = !isSelectionMode
@@ -205,7 +274,7 @@ fun NetworkStreamsScreen(
                         ) {
                             Icon(
                                 imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Checklist,
-                                contentDescription = if (isSelectionMode) "Exit selection" else "Select streams",
+                                contentDescription = if (isSelectionMode) stringResource(R.string.close) else stringResource(R.string.select_label),
                                 tint = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -217,7 +286,7 @@ fun NetworkStreamsScreen(
                             .tvFocusHighlight(shape = CircleShape)
                             .testTag("streams_manage_playlists_btn")
                     ) {
-                        Icon(Icons.Default.LiveTv, contentDescription = "Manage M3U Playlists")
+                        Icon(Icons.Default.LiveTv, contentDescription = stringResource(R.string.manage_playlists))
                     }
                     IconButton(
                         onClick = {
@@ -237,7 +306,7 @@ fun NetworkStreamsScreen(
                             .tvFocusHighlight(shape = CircleShape)
                             .testTag("streams_import_m3u_btn")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Import M3U Playlist")
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = stringResource(R.string.import_m3u))
                     }
                     IconButton(
                         onClick = {
@@ -249,7 +318,7 @@ fun NetworkStreamsScreen(
                             .tvFocusHighlight(shape = CircleShape)
                             .testTag("streams_add_url_btn")
                     ) {
-                        Icon(Icons.Default.AddLink, contentDescription = "Open Stream URL")
+                        Icon(Icons.Default.AddLink, contentDescription = stringResource(R.string.add_stream))
                     }
                 }
             )
@@ -280,7 +349,7 @@ fun NetworkStreamsScreen(
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("streams_batch_select_all")
                         ) {
-                            Text(if (selectedIds.size == filteredStreams.size) "None" else "All (${selectedIds.size})")
+                            Text(if (selectedIds.size == filteredStreams.size) stringResource(R.string.none_label) else "$labelAll (${selectedIds.size})")
                         }
                         Row {
                             IconButton(
@@ -288,7 +357,6 @@ fun NetworkStreamsScreen(
                                     val targets = selectedIds.toList()
                                     if (targets.isNotEmpty()) {
                                         viewModel.setStreamsFavoriteBatch(targets, true) {
-                                            Toast.makeText(context, "Favorited ${targets.size}", Toast.LENGTH_SHORT).show()
                                             isSelectionMode = false
                                             selectedIds = emptySet()
                                         }
@@ -297,14 +365,13 @@ fun NetworkStreamsScreen(
                                 enabled = selectedIds.isNotEmpty(),
                                 modifier = Modifier.size(48.dp).testTag("streams_batch_fav")
                             ) {
-                                Icon(Icons.Default.Favorite, contentDescription = "Favorite selected")
+                                Icon(Icons.Default.Favorite, contentDescription = labelFavorites)
                             }
                             IconButton(
                                 onClick = {
                                     val targets = selectedIds.toList()
                                     if (targets.isNotEmpty()) {
                                         viewModel.setStreamsPinnedBatch(targets, true) {
-                                            Toast.makeText(context, "Pinned ${targets.size}", Toast.LENGTH_SHORT).show()
                                             isSelectionMode = false
                                             selectedIds = emptySet()
                                         }
@@ -313,14 +380,13 @@ fun NetworkStreamsScreen(
                                 enabled = selectedIds.isNotEmpty(),
                                 modifier = Modifier.size(48.dp).testTag("streams_batch_pin")
                             ) {
-                                Icon(Icons.Default.PushPin, contentDescription = "Pin selected")
+                                Icon(Icons.Default.PushPin, contentDescription = labelPinned)
                             }
                             IconButton(
                                 onClick = {
                                     val targets = selectedIds.toList()
                                     if (targets.isNotEmpty()) {
                                         viewModel.deleteStreamsBatch(targets) {
-                                            Toast.makeText(context, "Deleted ${targets.size}", Toast.LENGTH_SHORT).show()
                                             isSelectionMode = false
                                             selectedIds = emptySet()
                                         }
@@ -329,7 +395,7 @@ fun NetworkStreamsScreen(
                                 enabled = selectedIds.isNotEmpty(),
                                 modifier = Modifier.size(48.dp).testTag("streams_batch_delete")
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete_label), tint = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -363,7 +429,7 @@ fun NetworkStreamsScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (isImporting) {
+                    if (isImporting || isTestingHealth) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
 
@@ -371,7 +437,7 @@ fun NetworkStreamsScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search streams, groups, or URLs...") },
+                        placeholder = { Text(stringResource(R.string.search_streams_hint)) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -379,7 +445,7 @@ fun NetworkStreamsScreen(
                                     onClick = { searchQuery = "" },
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
                                 }
                             }
                         },
@@ -391,6 +457,84 @@ fun NetworkStreamsScreen(
                             .tvFocusHighlight(shape = RoundedCornerShape(16.dp))
                             .testTag("streams_search_input")
                     )
+
+                    // Resume Last Channel banner + Dead-Link Cleanup + Auto-Reconnect quick row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        lastStream?.let { ch ->
+                            AssistChip(
+                                onClick = {
+                                    val idx = streams.indexOfFirst { it.id == ch.id }.coerceAtLeast(0)
+                                    viewModel.playStreamQueue(streams, idx) { video -> onVideoClick(video) }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.resume_last_channel, ch.title),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                    .testTag("streams_resume_last_btn")
+                            )
+                        }
+                        FilterChip(
+                            selected = preferences.autoReconnectStream,
+                            onClick = { viewModel.setAutoReconnectStream(!preferences.autoReconnectStream) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Sync,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.auto_reconnect_label), maxLines = 1) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                .testTag("streams_auto_reconnect_chip")
+                        )
+                        if (deadStreamIds.isNotEmpty()) {
+                            AssistChip(
+                                onClick = { showCleanDeadDialog = true },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.clean_dead_links, deadStreamIds.size),
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
+                                    .testTag("streams_clean_dead_btn")
+                            )
+                        }
+                    }
 
                     // Named IPTV playlist filter chips (when playlists exist)
                     if (streamPlaylists.isNotEmpty()) {
@@ -432,15 +576,22 @@ fun NetworkStreamsScreen(
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        filters.forEach { label ->
+                        filters.forEach { key ->
+                            val chipLabel = when (key) {
+                                "All" -> labelAll
+                                "Favorites" -> labelFavorites
+                                "Pinned" -> labelPinned
+                                "Live" -> labelLive
+                                else -> key
+                            }
                             FilterChip(
-                                selected = selectedFilter == label,
-                                onClick = { selectedFilter = label },
-                                label = { Text(label, maxLines = 1) },
+                                selected = selectedFilter == key,
+                                onClick = { selectedFilter = key },
+                                label = { Text(chipLabel, maxLines = 1) },
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 48.dp)
                                     .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
-                                    .testTag("streams_filter_${label.lowercase().replace(' ', '_')}")
+                                    .testTag("streams_filter_${key.lowercase().replace(' ', '_')}")
                             )
                         }
                     }
@@ -454,13 +605,13 @@ fun NetworkStreamsScreen(
                         ) {
                             MinimalEmptyState(
                                 icon = Icons.Default.WifiTethering,
-                                title = if (streams.isEmpty()) "No saved streams yet" else "No matching streams",
+                                title = if (streams.isEmpty()) stringResource(R.string.no_streams_yet) else stringResource(R.string.no_matching_streams),
                                 subtitle = if (streams.isEmpty()) {
-                                    "Open any HTTP, HLS (.m3u8), DASH (.mpd), or RTSP link—or import an M3U playlist."
+                                    stringResource(R.string.no_streams_subtitle)
                                 } else {
-                                    "Try a different filter or search term."
+                                    stringResource(R.string.try_different_filter)
                                 },
-                                actionLabel = if (streams.isEmpty()) "Add Stream URL" else null,
+                                actionLabel = if (streams.isEmpty()) stringResource(R.string.add_stream) else null,
                                 onActionClick = if (streams.isEmpty()) {
                                     {
                                         editingStream = null
@@ -470,7 +621,10 @@ fun NetworkStreamsScreen(
                             )
                         }
                     } else {
+                        val isCompactGrid = preferences.compactTvGridStreams
                         val columns = when {
+                            isCompactGrid && (deviceProfile.isTvDevice || metrics.supportsSplitPane || metrics.widthClass != AppWidthClass.COMPACT) -> 4
+                            isCompactGrid -> 2
                             deviceProfile.isTvDevice -> 3
                             metrics.supportsSplitPane || metrics.widthClass != AppWidthClass.COMPACT -> 2
                             else -> 1
@@ -483,8 +637,8 @@ fun NetworkStreamsScreen(
                                 top = 8.dp,
                                 bottom = 96.dp
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactGrid) 10.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isCompactGrid) 10.dp else 10.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("streams_grid")
@@ -492,23 +646,25 @@ fun NetworkStreamsScreen(
                             itemsIndexed(
                                 items = filteredStreams,
                                 key = { _, item -> item.id },
-                                contentType = { _, _ -> "network_stream_card" }
+                                contentType = { _, _ -> if (isCompactGrid) "stream_compact" else "network_stream_card" }
                             ) { idx, stream ->
-                                val epgNowNext = remember(stream.epgChannelId, epgByChannel) {
+                                val epgSummary = remember(stream.epgChannelId, epgByChannel) {
                                     val chId = stream.epgChannelId?.lowercase()?.takeIf { it.isNotBlank() }
-                                        ?: return@remember null
-                                    val rows = epgByChannel[chId] ?: return@remember null
+                                        ?: return@remember EpgNowNextSummary(null, null, emptyList(), 0f)
+                                    val rows = epgByChannel[chId] ?: return@remember EpgNowNextSummary(null, null, emptyList(), 0f)
                                     val parsed = rows.map {
                                         ParsedEpgProgramme(it.channelId, it.title, it.description, it.startMs, it.stopMs)
                                     }
-                                    EpgXmltvParser.findNowAndNext(parsed, System.currentTimeMillis())
+                                    EpgNowNextResolver.resolve(parsed, System.currentTimeMillis())
                                 }
                                 NetworkStreamCard(
                                     stream = stream,
+                                    logoUrl = streamLogoUrls[stream.url],
+                                    healthResult = healthMap[stream.id],
+                                    isCompactGrid = isCompactGrid,
                                     isSelectionMode = isSelectionMode,
                                     isSelected = selectedIds.contains(stream.id),
-                                    epgNow = epgNowNext?.first,
-                                    epgNext = epgNowNext?.second,
+                                    epgSummary = epgSummary,
                                     onPlay = {
                                         if (isSelectionMode) {
                                             selectedIds = if (selectedIds.contains(stream.id)) {
@@ -523,6 +679,7 @@ fun NetworkStreamsScreen(
                                             }
                                         }
                                     },
+                                    onOpenEpg = { epgSheetStream = stream },
                                     onToggleFavorite = { viewModel.toggleNetworkStreamFavorite(stream) },
                                     onTogglePin = { viewModel.toggleNetworkStreamPinned(stream) },
                                     onEdit = {
@@ -532,7 +689,7 @@ fun NetworkStreamsScreen(
                                     onCopyUrl = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                         clipboard?.setPrimaryClip(ClipData.newPlainText("Stream URL", stream.url))
-                                        Toast.makeText(context, "Stream URL copied", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.stream_url_copied), Toast.LENGTH_SHORT).show()
                                     },
                                     onDelete = { viewModel.deleteNetworkStream(stream) }
                                 )
@@ -542,6 +699,58 @@ fun NetworkStreamsScreen(
                 }
             }
         }
+    }
+
+    epgSheetStream?.let { stream ->
+        val summary = remember(stream.epgChannelId, epgByChannel) {
+            val chId = stream.epgChannelId?.lowercase()?.takeIf { it.isNotBlank() }
+                ?: return@remember EpgNowNextSummary(null, null, emptyList(), 0f)
+            val rows = epgByChannel[chId] ?: return@remember EpgNowNextSummary(null, null, emptyList(), 0f)
+            val parsed = rows.map {
+                ParsedEpgProgramme(it.channelId, it.title, it.description, it.startMs, it.stopMs)
+            }
+            EpgNowNextResolver.resolve(parsed, System.currentTimeMillis())
+        }
+        EpgProgramGuideSheet(
+            stream = stream,
+            summary = summary,
+            onWatchNow = {
+                val idx = streams.indexOfFirst { it.id == stream.id }.coerceAtLeast(0)
+                viewModel.playStreamQueue(streams, idx) { video -> onVideoClick(video) }
+            },
+            onDismiss = { epgSheetStream = null }
+        )
+    }
+
+    if (showCleanDeadDialog) {
+        AlertDialog(
+            onDismissRequest = { showCleanDeadDialog = false },
+            title = { Text(stringResource(R.string.clean_dead_links_title)) },
+            text = { Text(stringResource(R.string.clean_dead_links_message, deadStreamIds.size)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCleanDeadDialog = false
+                        val targets = deadStreamIds.toList()
+                        viewModel.deleteStreamsBatch(targets) {
+                            viewModel.clearStreamHealthResults()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("streams_confirm_clean_dead_btn")
+                ) {
+                    Text(stringResource(R.string.delete_label))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCleanDeadDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
     }
 
     if (showAddDialog) {
@@ -570,7 +779,7 @@ fun NetworkStreamsScreen(
                             if (playNow) onVideoClick(video)
                         },
                         onFailure = { err ->
-                            Toast.makeText(context, err.message ?: "Unable to open stream", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                         }
                     )
                 }
@@ -587,10 +796,10 @@ fun NetworkStreamsScreen(
                     isImporting = false
                     result.fold(
                         onSuccess = { count ->
-                            Toast.makeText(context, "Imported $count streams", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.imported_streams_toast, count), Toast.LENGTH_SHORT).show()
                         },
                         onFailure = { err ->
-                            Toast.makeText(context, err.message ?: "Playlist import failed", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                         }
                     )
                 }
@@ -613,10 +822,10 @@ fun NetworkStreamsScreen(
                     isImporting = false
                     res.fold(
                         onSuccess = { count ->
-                            Toast.makeText(context, "Saved '$name' ($count channels)", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.imported_streams_toast, count), Toast.LENGTH_SHORT).show()
                         },
                         onFailure = { err ->
-                            Toast.makeText(context, err.message ?: "Import failed", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                         }
                     )
                 }
@@ -627,10 +836,10 @@ fun NetworkStreamsScreen(
                     isImporting = false
                     res.fold(
                         onSuccess = { count ->
-                            Toast.makeText(context, "Refreshed ${pl.name} ($count channels)", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.imported_streams_toast, count), Toast.LENGTH_SHORT).show()
                         },
                         onFailure = { err ->
-                            Toast.makeText(context, err.message ?: "Refresh failed", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                         }
                     )
                 }
@@ -641,19 +850,17 @@ fun NetworkStreamsScreen(
                     isImporting = false
                     res.fold(
                         onSuccess = { count ->
-                            Toast.makeText(context, "Updated EPG ($count programs)", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "EPG: $count", Toast.LENGTH_SHORT).show()
                         },
                         onFailure = { err ->
-                            Toast.makeText(context, err.message ?: "EPG update failed", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, err.message ?: context.getString(R.string.import_failed), Toast.LENGTH_LONG).show()
                         }
                     )
                 }
             },
             onDeletePlaylist = { pl ->
                 if (selectedPlaylistId == pl.id) selectedPlaylistId = null
-                viewModel.deleteStreamPlaylist(pl.id) {
-                    Toast.makeText(context, "Deleted ${pl.name}", Toast.LENGTH_SHORT).show()
-                }
+                viewModel.deleteStreamPlaylist(pl.id) {}
             },
             onDismiss = { showPlaylistManager = false }
         )
@@ -661,13 +868,97 @@ fun NetworkStreamsScreen(
 }
 
 @Composable
+private fun ChannelLogoBadge(
+    logoUrl: String?,
+    protocolLabel: String,
+    sizeDp: Int = 40
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier.size(sizeDp.dp)
+    ) {
+        if (!logoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(logoUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = protocolLabel,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamHealthDot(result: StreamHealthResult?) {
+    result ?: return
+    when (result.status) {
+        StreamHealthStatus.CHECKING -> {
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
+        }
+        StreamHealthStatus.HEALTHY -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF22C55E))
+                )
+                if (result.latencyMs > 0L) {
+                    Text(
+                        text = "${result.latencyMs}ms",
+                        fontSize = 9.sp,
+                        color = Color(0xFF22C55E),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+        StreamHealthStatus.UNREACHABLE -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444))
+                )
+                Text(
+                    text = stringResource(R.string.stream_offline),
+                    fontSize = 9.sp,
+                    color = Color(0xFFEF4444),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        StreamHealthStatus.UNKNOWN -> Unit
+    }
+}
+
+@Composable
 private fun NetworkStreamCard(
     stream: NetworkStreamEntity,
+    logoUrl: String?,
+    healthResult: StreamHealthResult?,
+    isCompactGrid: Boolean,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
-    epgNow: ParsedEpgProgramme? = null,
-    epgNext: ParsedEpgProgramme? = null,
+    epgSummary: EpgNowNextSummary,
     onPlay: () -> Unit,
+    onOpenEpg: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTogglePin: () -> Unit,
     onEdit: () -> Unit,
@@ -683,6 +974,7 @@ private fun NetworkStreamCard(
         else MaterialTheme.colorScheme.surfaceContainer,
         border = when {
             isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            healthResult?.status == StreamHealthStatus.UNREACHABLE -> BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f))
             stream.isPinned -> BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
             else -> ToWatchGlass.optionalCardBorder()
         },
@@ -693,204 +985,249 @@ private fun NetworkStreamCard(
             .clickable(onClick = onPlay)
             .testTag("stream_card_${stream.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        if (isCompactGrid) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.align(Alignment.Center)) {
+                        ChannelLogoBadge(logoUrl = logoUrl, protocolLabel = proto.displayLabel, sizeDp = 52)
+                    }
                     if (stream.isLive) {
                         Surface(
                             color = Color(0xFFEF4444),
-                            shape = RoundedCornerShape(4.dp)
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.align(Alignment.TopStart)
                         ) {
                             Text(
-                                text = "LIVE",
+                                text = stringResource(R.string.live_label),
                                 color = Color.White,
-                                fontSize = 9.sp,
+                                fontSize = 8.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = proto.displayLabel,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    stream.groupTitle?.takeIf { it.isNotBlank() }?.let { group ->
-                        Text(
-                            text = group,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isSelectionMode) {
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = { onPlay() },
-                            modifier = Modifier.testTag("stream_checkbox_${stream.id}")
-                        )
-                    } else {
-                        IconButton(
-                            onClick = onToggleFavorite,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .tvFocusHighlight(shape = CircleShape)
-                                .testTag("stream_fav_btn_${stream.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (stream.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = if (stream.isFavorite) "Remove favorite" else "Add favorite",
-                                tint = if (stream.isFavorite) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
+                    if (healthResult != null) {
+                        Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                            StreamHealthDot(healthResult)
                         }
                     }
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .tvFocusHighlight(shape = CircleShape)
-                                .testTag("stream_menu_btn_${stream.id}")
-                        ) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "Stream options",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (stream.isPinned) "Unpin" else "Pin to top") },
-                                leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onTogglePin()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Edit details & headers") },
-                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onEdit()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Copy URL") },
-                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCopyUrl()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onDelete()
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (stream.isPinned) {
-                    Icon(
-                        imageVector = Icons.Default.PushPin,
-                        contentDescription = "Pinned",
-                        tint = Color(0xFFF59E0B),
-                        modifier = Modifier
-                            .size(14.dp)
-                            .padding(end = 4.dp)
-                    )
                 }
                 Text(
                     text = stream.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Text(
-                text = stream.url,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (epgNow != null) {
-                val nowMs = System.currentTimeMillis()
-                val progress = ((nowMs - epgNow.startMs).toFloat() / (epgNow.stopMs - epgNow.startMs).coerceAtLeast(1L))
-                    .coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                epgSummary.now?.let { nowProg ->
+                    LinearProgressIndicator(
+                        progress = { epgSummary.progressFraction },
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
+                    )
                     Text(
-                        text = "Now: ${epgNow.title}",
+                        text = nowProg.title,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
-                    )
-                    if (epgNext != null) {
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ChannelLogoBadge(logoUrl = logoUrl, protocolLabel = proto.displayLabel, sizeDp = 38)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (stream.isLive) {
+                                    Surface(color = Color(0xFFEF4444), shape = RoundedCornerShape(4.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.live_label),
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                StreamHealthDot(healthResult)
+                                stream.groupTitle?.takeIf { it.isNotBlank() }?.let { group ->
+                                    Text(
+                                        text = group,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (stream.isPinned) {
+                                    Icon(
+                                        imageVector = Icons.Default.PushPin,
+                                        contentDescription = stringResource(R.string.pinned_label),
+                                        tint = Color(0xFFF59E0B),
+                                        modifier = Modifier.size(13.dp).padding(end = 4.dp)
+                                    )
+                                }
+                                Text(
+                                    text = stream.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (epgSummary.now != null || epgSummary.upcoming.isNotEmpty() || !stream.epgChannelId.isNullOrBlank()) {
+                            IconButton(
+                                onClick = onOpenEpg,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusHighlight(shape = CircleShape)
+                                    .testTag("stream_epg_btn_${stream.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarMonth,
+                                    contentDescription = stringResource(R.string.epg_program_guide),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (isSelectionMode) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { onPlay() },
+                                modifier = Modifier.testTag("stream_checkbox_${stream.id}")
+                            )
+                        } else {
+                            IconButton(
+                                onClick = onToggleFavorite,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusHighlight(shape = CircleShape)
+                                    .testTag("stream_fav_btn_${stream.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (stream.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = stringResource(R.string.nav_favorites),
+                                    tint = if (stream.isFavorite) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusHighlight(shape = CircleShape)
+                                    .testTag("stream_menu_btn_${stream.id}")
+                            ) {
+                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options), modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.epg_program_guide)) },
+                                    leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenEpg() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (stream.isPinned) stringResource(R.string.unpin_label) else stringResource(R.string.pin_to_top)) },
+                                    leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onTogglePin() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.edit_stream)) },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onEdit() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.copy_url)) },
+                                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onCopyUrl() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.delete_label), color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = { menuExpanded = false; onDelete() }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = stream.url,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                epgSummary.now?.let { nowProg ->
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenEpg)
+                            .padding(vertical = 2.dp)
+                    ) {
                         Text(
-                            text = "Next: ${epgNext.title}",
+                            text = "${stringResource(R.string.epg_now_label)}: ${nowProg.title}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        LinearProgressIndicator(
+                            progress = { epgSummary.progressFraction },
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
+                        )
+                        epgSummary.next?.let { nextProg ->
+                            Text(
+                                text = "${stringResource(R.string.epg_next_label)}: ${nextProg.title}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-            }
 
-            if (!stream.isLive && stream.lastPositionMs > 1_000L && stream.durationMs > 0L) {
-                val resumeLabel = "${MediaRepository.formatDuration(stream.lastPositionMs)} / ${MediaRepository.formatDuration(stream.durationMs)}"
-                Text(
-                    text = "Resume at $resumeLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                if (!stream.isLive && stream.lastPositionMs > 1_000L && stream.durationMs > 0L) {
+                    val resumeLabel = "${MediaRepository.formatDuration(stream.lastPositionMs)} / ${MediaRepository.formatDuration(stream.durationMs)}"
+                    Text(
+                        text = stringResource(R.string.resume_at, resumeLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }

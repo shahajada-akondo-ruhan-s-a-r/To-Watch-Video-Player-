@@ -70,7 +70,13 @@ data class PlayerPreferences(
     val subtitleBold: Boolean = false,
     val subtitleEdgeStyle: String = "shadow", // none, shadow, outline
     val subtitleBottomMarginDp: Int = 24,
-    val excludedFolders: Set<String> = emptySet()
+    val excludedFolders: Set<String> = emptySet(),
+    val lastPlayerBrightness: Float = -1f,
+    val gestureLockMode: String = "FULL",
+    val lastStreamId: String = "",
+    val autoReconnectStream: Boolean = true,
+    val playbackProfilesJson: String = "{}",
+    val compactTvGridStreams: Boolean = false
 )
 
 class PreferencesManager(private val context: Context) {
@@ -131,6 +137,12 @@ class PreferencesManager(private val context: Context) {
         val SUBTITLE_EDGE_STYLE = stringPreferencesKey("subtitle_edge_style")
         val SUBTITLE_BOTTOM_MARGIN_DP = intPreferencesKey("subtitle_bottom_margin_dp")
         val EXCLUDED_FOLDERS = stringSetPreferencesKey("excluded_folders")
+        val LAST_PLAYER_BRIGHTNESS = floatPreferencesKey("last_player_brightness")
+        val GESTURE_LOCK_MODE = stringPreferencesKey("gesture_lock_mode")
+        val LAST_STREAM_ID = stringPreferencesKey("last_stream_id")
+        val AUTO_RECONNECT_STREAM = booleanPreferencesKey("auto_reconnect_stream")
+        val PLAYBACK_PROFILES_JSON = stringPreferencesKey("playback_profiles_json")
+        val COMPACT_TV_GRID_STREAMS = booleanPreferencesKey("compact_tv_grid_streams")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data
@@ -200,7 +212,13 @@ class PreferencesManager(private val context: Context) {
                 subtitleBold = preferences[PreferenceKeys.SUBTITLE_BOLD] ?: false,
                 subtitleEdgeStyle = preferences[PreferenceKeys.SUBTITLE_EDGE_STYLE] ?: "shadow",
                 subtitleBottomMarginDp = (preferences[PreferenceKeys.SUBTITLE_BOTTOM_MARGIN_DP] ?: 24).coerceIn(8, 120),
-                excludedFolders = preferences[PreferenceKeys.EXCLUDED_FOLDERS] ?: emptySet()
+                excludedFolders = preferences[PreferenceKeys.EXCLUDED_FOLDERS] ?: emptySet(),
+                lastPlayerBrightness = preferences[PreferenceKeys.LAST_PLAYER_BRIGHTNESS] ?: -1f,
+                gestureLockMode = preferences[PreferenceKeys.GESTURE_LOCK_MODE] ?: "FULL",
+                lastStreamId = preferences[PreferenceKeys.LAST_STREAM_ID] ?: "",
+                autoReconnectStream = preferences[PreferenceKeys.AUTO_RECONNECT_STREAM] ?: true,
+                playbackProfilesJson = preferences[PreferenceKeys.PLAYBACK_PROFILES_JSON] ?: "{}",
+                compactTvGridStreams = preferences[PreferenceKeys.COMPACT_TV_GRID_STREAMS] ?: false
             )
         }
 
@@ -490,6 +508,32 @@ class PreferencesManager(private val context: Context) {
             if (match != null) current.remove(match) else current.add(target)
             prefs[PreferenceKeys.EXCLUDED_FOLDERS] = current
         }
+    }
+
+    suspend fun setLastPlayerBrightness(level: Float) {
+        val safe = if (level < 0f) -1f else level.coerceIn(0.01f, 1.0f)
+        editPreferences { it[PreferenceKeys.LAST_PLAYER_BRIGHTNESS] = safe }
+    }
+
+    suspend fun setGestureLockMode(mode: String) {
+        val safe = if (mode.equals("GESTURES_ONLY", ignoreCase = true)) "GESTURES_ONLY" else "FULL"
+        editPreferences { it[PreferenceKeys.GESTURE_LOCK_MODE] = safe }
+    }
+
+    suspend fun setLastStreamId(streamId: String) {
+        editPreferences { it[PreferenceKeys.LAST_STREAM_ID] = streamId.trim() }
+    }
+
+    suspend fun setAutoReconnectStream(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.AUTO_RECONNECT_STREAM] = enabled }
+    }
+
+    suspend fun setPlaybackProfilesJson(json: String) {
+        editPreferences { it[PreferenceKeys.PLAYBACK_PROFILES_JSON] = json }
+    }
+
+    suspend fun setCompactTvGridStreams(enabled: Boolean) {
+        editPreferences { it[PreferenceKeys.COMPACT_TV_GRID_STREAMS] = enabled }
     }
 
     suspend fun resetNonSecuritySettings() {

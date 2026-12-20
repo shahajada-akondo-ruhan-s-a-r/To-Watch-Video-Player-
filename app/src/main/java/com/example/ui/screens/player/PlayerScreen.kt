@@ -562,9 +562,10 @@ fun PlayerScreen(
     var doubleTapAccumulatedSec by remember { mutableIntStateOf(10) }
     var centerDoubleTapPlaying by remember { mutableStateOf(true) }
 
-    LaunchedEffect(preferences.rememberBrightness, activity) {
+    LaunchedEffect(preferences.rememberBrightness, preferences.lastPlayerBrightness, activity) {
         if (preferences.rememberBrightness) {
-            playerManager.rememberedBrightnessLevel?.let { lvl ->
+            val saved = if (preferences.lastPlayerBrightness >= 0.01f) preferences.lastPlayerBrightness else playerManager.rememberedBrightnessLevel
+            saved?.let { lvl ->
                 val clamped = lvl.coerceIn(0.01f, 1.0f)
                 currentBrightnessLevel = clamped
                 resolveActivity()?.window?.let { win ->
@@ -576,9 +577,12 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide HUD timers
+    // Auto-hide HUD timers & debounced remembered brightness persistence
     LaunchedEffect(showBrightnessHud, dragGestureMode) {
         if (showBrightnessHud && dragGestureMode != DragGestureMode.BRIGHTNESS) {
+            if (preferences.rememberBrightness) {
+                viewModel.setLastPlayerBrightness(currentBrightnessLevel)
+            }
             delay(1200L)
             showBrightnessHud = false
         }
@@ -1238,6 +1242,7 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .pointerInput(
                     playerState.isLocked,
+                    playerState.gestureLockMode,
                     playerState.is360ModeEnabled,
                     playerState.isAudioOnly,
                     preferences.gesturesEnabled,
@@ -1271,6 +1276,9 @@ fun PlayerScreen(
                             }
                             if (!movedTooFar) {
                                 lockedRevealNonce++
+                                if (playerState.gestureLockMode == GestureLockMode.GESTURES_ONLY) {
+                                    areControlsVisible = !areControlsVisible
+                                }
                             }
                         }
                         return@pointerInput
@@ -1881,6 +1889,7 @@ fun PlayerScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                         shadowElevation = 6.dp,
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(CircleShape)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1896,7 +1905,40 @@ fun PlayerScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val nextMode = playerState.gestureLockMode.toggled()
+                                viewModel.setGestureLockMode(nextMode)
+                                lockedRevealNonce++
+                                if (nextMode == GestureLockMode.GESTURES_ONLY) {
+                                    areControlsVisible = true
+                                }
+                            }
+                            .testTag("player_lock_mode_toggle_btn")
+                    ) {
+                        Text(
+                            text = if (playerState.gestureLockMode == GestureLockMode.FULL) {
+                                stringResource(R.string.lock_mode_full)
+                            } else {
+                                stringResource(R.string.lock_mode_gestures_only)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                         )
                     }
                 }
@@ -2014,6 +2056,24 @@ fun PlayerScreen(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                playerManager.clearAbLoop()
+                                gestureHudText = "A-B Loop: Off"
+                                gestureHudIcon = Icons.Default.Repeat
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_ab_loop_clear_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.ab_loop_clear),
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2259,6 +2319,56 @@ fun PlayerScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = upNextBottomClearance)
         )
 
+        // 9c. Quick +85s Intro Skip Pill Button
+        AnimatedVisibility(
+            visible = !isInPipMode && areControlsVisible && !playerState.isLiveStream &&
+                !playerState.isAudioOnly && !playerState.isUpNextCountdownActive &&
+                (!playerState.isLocked || playerState.gestureLockMode == GestureLockMode.GESTURES_ONLY),
+            enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(160)) + scaleIn(initialScale = 0.9f),
+            exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(140)) + scaleOut(targetScale = 0.9f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(end = 16.dp, bottom = if (metrics.isShortHeight) 98.dp else 124.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xCC0B0D13),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(CircleShape)
+                    .tvFocusHighlight(shape = CircleShape)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        playerManager.skipIntroForward()
+                        gestureHudText = "+85s"
+                        gestureHudIcon = Icons.Default.FastForward
+                    }
+                    .testTag("player_intro_skip_btn")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.intro_skip_85s),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         // Interactive Switch-to-Video Pill above Gesture Layer when Audio-Only Mode is active (GPU translationY, zero relayout)
         val switchPillShiftPx by animateFloatAsState(
             targetValue = if (areControlsVisible) {
@@ -2315,8 +2425,10 @@ fun PlayerScreen(
         }
 
         // 5. Full Player Controls Overlay (Spacious, full-screen, zero overlapping)
+        val allowControlsOverlay = areControlsVisible &&
+            (!playerState.isLocked || playerState.gestureLockMode == GestureLockMode.GESTURES_ONLY)
         AnimatedVisibility(
-            visible = !isInPipMode && areControlsVisible && !playerState.isLocked,
+            visible = !isInPipMode && allowControlsOverlay,
             enter = if (reducedMotion) MotionSpecs.reducedEnter else fadeIn(tween(180)),
             exit = if (reducedMotion) MotionSpecs.reducedExit else fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize()
@@ -2622,7 +2734,7 @@ fun PlayerScreen(
                                     modifier = Modifier.testTag("player_menu_queue")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Capture Frame") },
+                                    text = { Text(stringResource(R.string.capture_frame)) },
                                     leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
                                     onClick = {
                                         showMoreMenu = false
@@ -2631,10 +2743,29 @@ fun PlayerScreen(
                                         viewModel.captureScreenshot(context) { uri ->
                                             showScreenshotFlash = false
                                             capturedScreenshotUri = uri
+                                            if (uri != null) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.screenshot_saved_toast),
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     },
                                     modifier = Modifier.testTag("player_menu_capture_frame")
                                 )
+                                if (!isPrivateVideo && !playerState.isAudioOnly) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.mini_popup_player)) },
+                                        leadingIcon = { Icon(Icons.Default.BrandingWatermark, contentDescription = null) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            playerManager.setMiniPopupActive(true)
+                                            onBack()
+                                        },
+                                        modifier = Modifier.testTag("player_menu_mini_popup")
+                                    )
+                                }
                                 HorizontalDivider()
                             }
                             // Auto-play Next Video
@@ -3254,6 +3385,30 @@ fun PlayerScreen(
                                         contentDescription = "Picture-in-Picture",
                                         tint = Color.White,
                                         modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            // 3b. In-App Floating Mini Popup Player Button (works without system PiP permission)
+                            if (!isPrivateVideo && !playerState.isAudioOnly) {
+                                val miniPopupInteraction = remember { MutableInteractionSource() }
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        playerManager.setMiniPopupActive(true)
+                                        onBack()
+                                    },
+                                    interactionSource = miniPopupInteraction,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .applePressScale(miniPopupInteraction, pressedScale = 0.88f)
+                                        .testTag("player_mini_popup_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Default.BrandingWatermark,
+                                        contentDescription = stringResource(R.string.mini_popup_player),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                             }
