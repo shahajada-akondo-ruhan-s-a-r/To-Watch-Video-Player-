@@ -79,7 +79,6 @@ import androidx.navigation.navArgument
 import com.example.player.PipParamsHelper
 import com.example.player.PlayerGestureMath
 import com.example.ui.components.MiniAudioPlayerBar
-import com.example.ui.components.MiniFloatingVideoPlayer
 import com.example.ui.navigation.Screen
 import com.example.ui.screens.folders.FolderDetailScreen
 import com.example.ui.screens.folders.FoldersScreen
@@ -628,8 +627,6 @@ fun MainAppContent(
         val isPrivateActive = playerState.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
         val showMiniAudioBar = isMiniBarAllowedRoute && !isPlayerScreen && !isInPipMode &&
             playerState.isAudioOnly && playerState.currentVideo != null && !isPrivateActive
-        val showMiniFloatingVideo = !isPlayerScreen && !isInPipMode &&
-            playerState.isMiniPopupActive && !playerState.isAudioOnly && playerState.currentVideo != null && !isPrivateActive
         val useRail = showChrome && metrics.useNavigationRail
         val reducedMotion = LocalReducedMotion.current
         val motionStyle = LocalMotionStyle.current
@@ -1284,26 +1281,6 @@ fun MainAppContent(
                                             }
                                         },
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                    )
-                                }
-                            }
-
-                            if (showMiniFloatingVideo) {
-                                playerState.currentVideo?.let { activeVideo ->
-                                    MiniFloatingVideoPlayer(
-                                        playerManager = viewModel.playerManager,
-                                        title = activeVideo.title,
-                                        isPlaying = playerState.isPlaying,
-                                        onExpand = {
-                                            viewModel.playerManager.setMiniPopupActive(false)
-                                            navController.navigate(Screen.playerRoute(activeVideo.id)) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onClose = {
-                                            viewModel.playerManager.setMiniPopupActive(false)
-                                            viewModel.playerManager.pausePlayback(resetAudioOnly = false, saveProgress = true)
-                                        }
                                     )
                                 }
                             }

@@ -33,10 +33,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.player.*
@@ -164,7 +166,7 @@ fun SubtitleBottomSheet(
                 .padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
         ) {
             Text(
-                text = "Subtitle Configuration",
+                text = stringResource(R.string.subtitles),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 10.dp)
@@ -211,7 +213,7 @@ fun SubtitleBottomSheet(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Show Subtitles",
+                                text = stringResource(R.string.show_subtitles),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -256,19 +258,22 @@ fun SubtitleBottomSheet(
             ) {
                 Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Import External Subtitle (SRT, VTT, ASS)")
+                Text(stringResource(R.string.import_external_subtitle))
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Subtitle Delay Synchronization controls (fine steppers + presets + reset)
+            // Subtitle Delay Synchronization controls (fine ±0.1s + coarse ±0.5s + reset)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Synchronization Delay: ${if (syncDelayMs >= 0) "+$syncDelayMs" else "$syncDelayMs"} ms",
+                    text = stringResource(
+                        R.string.subtitle_sync_delay,
+                        SubtitleSyncHelper.formatDelaySeconds(syncDelayMs)
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
@@ -280,7 +285,7 @@ fun SubtitleBottomSheet(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("subtitle_delay_reset_btn")
                     ) {
-                        Text("Reset", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.reset_action), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -292,10 +297,10 @@ fun SubtitleBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(-250L to "-250", -50L to "-50", 50L to "+50", 250L to "+250").forEach { (delta, label) ->
+                listOf(-500L to "-0.5s", -100L to "-0.1s", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, label) ->
                     FilledTonalButton(
-                        onClick = { onAdjustDelay((syncDelayMs + delta).coerceIn(-10_000L, 10_000L)) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        onClick = { onAdjustDelay(SubtitleSyncHelper.clampDelayMs(syncDelayMs + delta)) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)

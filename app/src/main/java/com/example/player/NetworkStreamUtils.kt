@@ -38,8 +38,7 @@ data class ParsedM3uEntry(
     val userAgent: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val protocol: StreamProtocol = NetworkStreamUtils.detectStreamProtocol(url),
-    val epgChannelId: String? = null,
-    val logoUrl: String? = null
+    val epgChannelId: String? = null
 )
 
 object NetworkStreamUtils {
@@ -256,7 +255,6 @@ object NetworkStreamUtils {
         var pendingIsLive = false
         var pendingUserAgent: String? = null
         var pendingEpgChannelId: String? = null
-        var pendingLogoUrl: String? = null
         val pendingHeaders = LinkedHashMap<String, String>()
 
         val lines = content.removePrefix("\uFEFF").lineSequence()
@@ -286,7 +284,6 @@ object NetworkStreamUtils {
                         ?: attrs["tvg-name"]?.takeIf { it.isNotBlank() }
                     pendingGroup = attrs["group-title"]?.takeIf { it.isNotBlank() } ?: pendingGroup
                     pendingEpgChannelId = attrs["tvg-id"]?.takeIf { it.isNotBlank() }
-                    pendingLogoUrl = attrs["tvg-logo"]?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
                     attrs["http-user-agent"]?.takeIf { it.isNotBlank() }?.let { pendingUserAgent = it }
                 }
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> {
@@ -327,8 +324,7 @@ object NetworkStreamUtils {
                                 userAgent = pendingUserAgent,
                                 headers = pendingHeaders.toMap(),
                                 protocol = validation.protocol,
-                                epgChannelId = pendingEpgChannelId,
-                                logoUrl = pendingLogoUrl
+                                epgChannelId = pendingEpgChannelId
                             )
                         )
                     }
@@ -337,7 +333,6 @@ object NetworkStreamUtils {
                     pendingIsLive = false
                     pendingUserAgent = null
                     pendingEpgChannelId = null
-                    pendingLogoUrl = null
                     pendingHeaders.clear()
                 }
             }

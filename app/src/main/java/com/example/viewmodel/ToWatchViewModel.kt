@@ -17,22 +17,9 @@ import com.example.data.datastore.PlayerPreferences
 import com.example.data.datastore.PreferencesManager
 import com.example.data.repository.*
 import com.example.player.EpgXmltvParser
-import com.example.player.GestureLockMode
 import com.example.player.NetworkStreamUtils
-import com.example.player.StreamHealthChecker
-import com.example.player.StreamHealthResult
-import com.example.player.StreamHealthStatus
 import com.example.player.StreamProtocol
 import com.example.player.ToWatchPlayerManager
-import com.example.player.VideoPlaybackProfile
-import com.example.player.VideoPlaybackProfileStore
-import android.content.Context
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import org.json.JSONObject
 import com.example.security.RestoreStatus
 import com.example.security.SecureVaultManager
 import com.example.share.*
@@ -68,39 +55,31 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
     private var globalClearSequence = -1L
     private val videoClearSequence = mutableMapOf<String, Long>()
     private val suppressedContinueWatchingIds = mutableSetOf<String>()
-
-    private val cachedPlaybackProfiles = java.util.concurrent.ConcurrentHashMap<String, VideoPlaybackProfile>()
-
-    private val _streamLogoUrls = MutableStateFlow<Map<String, String>>(emptyMap())
-    val streamLogoUrls: StateFlow<Map<String, String>> = _streamLogoUrls.asStateFlow()
-
-    private val _streamHealthMap = MutableStateFlow<Map<String, StreamHealthResult>>(emptyMap())
-    val streamHealthMap: StateFlow<Map<String, StreamHealthResult>> = _streamHealthMap.asStateFlow()
-
-    private val _isTestingStreamHealth = MutableStateFlow(false)
-    val isTestingStreamHealth: StateFlow<Boolean> = _isTestingStreamHealth.asStateFlow()
-
-    private var streamHealthJob: Job? = null
+    private val cachedPlaybackMemory = java.util.concurrent.ConcurrentHashMap<String, com.example.player.VideoMemoryEntry>()
 
     init {
         playerManager.onSavePositionRequest = { videoId, posMs, durMs, isEnded ->
             savePlaybackPosition(videoId, posMs, durMs, isEnded)
+        }
+        playerManager.playbackMemoryLookup = { videoId ->
+            cachedPlaybackMemory[videoId]
+        }
+        playerManager.onPlaybackMemoryChanged = { videoId, entry ->
+            if (entry.isDefault()) {
+                cachedPlaybackMemory.remove(videoId)
+            } else {
+                cachedPlaybackMemory[videoId] = entry
+            }
+            val updatedJson = com.example.player.VideoMemoryStore.serializeAll(cachedPlaybackMemory)
+            viewModelScope.launch {
+                preferencesManager.setPlaybackMemoryJson(updatedJson)
+            }
         }
         playerManager.onVideoPlaybackStarted = { videoId ->
             clearContinueWatchingSuppression(videoId)
         }
         playerManager.onPrepareVaultVideo = { video ->
             prepareVaultVideoForPlayback(video)
-        }
-        playerManager.playbackProfileLookup = { videoId ->
-            cachedPlaybackProfiles[videoId]
-        }
-        playerManager.onPlaybackProfileChanged = { videoId, profile ->
-            cachedPlaybackProfiles[videoId] = profile
-            val updatedJson = VideoPlaybackProfileStore.serializeAll(cachedPlaybackProfiles)
-            viewModelScope.launch {
-                preferencesManager.setPlaybackProfilesJson(updatedJson)
-            }
         }
         viewModelScope.launch {
             preferencesManager.preferencesFlow
@@ -136,22 +115,6 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             preferencesManager.preferencesFlow
-                .map { it.autoReconnectStream }
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    playerManager.setAutoReconnectStreamEnabled(enabled)
-                }
-        }
-        viewModelScope.launch {
-            preferencesManager.preferencesFlow
-                .map { it.gestureLockMode }
-                .distinctUntilChanged()
-                .collect { mode ->
-                    playerManager.setGestureLockMode(GestureLockMode.fromStored(mode))
-                }
-        }
-        viewModelScope.launch {
-            preferencesManager.preferencesFlow
                 .map { it.lastPlayerBrightness }
                 .distinctUntilChanged()
                 .collect { lvl ->
@@ -160,103 +123,21 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             preferencesManager.preferencesFlow
-                .map { it.playbackProfilesJson }
+                .map { it.playbackMemoryJson }
                 .distinctUntilChanged()
                 .collect { json ->
-                    cachedPlaybackProfiles.clear()
-                    cachedPlaybackProfiles.putAll(VideoPlaybackProfileStore.parseAll(json))
+                    cachedPlaybackMemory.clear()
+                    cachedPlaybackMemory.putAll(com.example.player.VideoMemoryStore.parseAll(json))
                 }
-        }
-        loadPersistedStreamLogos()
-    }
-
-    private fun streamMetaPrefs() =
-        getApplication<Application>().getSharedPreferences("to_watch_stream_meta", Context.MODE_PRIVATE)
-
-    private fun loadPersistedStreamLogos() {
-        val raw = streamMetaPrefs().getString("stream_logos_json", null) ?: return
-        runCatching {
-            val json = JSONObject(raw)
-            val map = LinkedHashMap<String, String>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = json.optString(k, "").trim()
-                if (k.isNotBlank() && v.isNotBlank()) map[k] = v
-            }
-            _streamLogoUrls.value = map
-        }
-    }
-
-    private fun persistStreamLogos(additions: Map<String, String>) {
-        if (additions.isEmpty()) return
-        val merged = LinkedHashMap<String, String>(_streamLogoUrls.value)
-        additions.forEach { (url, logo) ->
-            if (url.isNotBlank() && logo.isNotBlank()) merged[url] = logo
-        }
-        _streamLogoUrls.value = merged
-        viewModelScope.launch(Dispatchers.IO) {
-            val json = JSONObject()
-            merged.entries.toList().takeLast(1500).forEach { (k, v) -> json.put(k, v) }
-            streamMetaPrefs().edit().putString("stream_logos_json", json.toString()).apply()
         }
     }
 
     fun setLastPlayerBrightness(level: Float) {
         val clamped = level.coerceIn(0.01f, 1.0f)
         playerManager.rememberedBrightnessLevel = clamped
-        viewModelScope.launch { preferencesManager.setLastPlayerBrightness(clamped) }
-    }
-
-    fun setGestureLockMode(mode: GestureLockMode) {
-        playerManager.setGestureLockMode(mode)
-        viewModelScope.launch { preferencesManager.setGestureLockMode(mode.storedValue) }
-    }
-
-    fun setAutoReconnectStream(enabled: Boolean) {
-        playerManager.setAutoReconnectStreamEnabled(enabled)
-        viewModelScope.launch { preferencesManager.setAutoReconnectStream(enabled) }
-    }
-
-    fun setCompactTvGridStreams(enabled: Boolean) {
-        viewModelScope.launch { preferencesManager.setCompactTvGridStreams(enabled) }
-    }
-
-    fun testStreamsHealth(streams: List<NetworkStreamEntity>) {
-        streamHealthJob?.cancel()
-        if (streams.isEmpty()) return
-        _isTestingStreamHealth.value = true
-        val initial = _streamHealthMap.value.toMutableMap()
-        streams.forEach { s ->
-            initial[s.id] = StreamHealthResult(status = StreamHealthStatus.CHECKING)
+        viewModelScope.launch {
+            preferencesManager.setLastPlayerBrightness(clamped)
         }
-        _streamHealthMap.value = initial
-        streamHealthJob = viewModelScope.launch {
-            val semaphore = Semaphore(6)
-            coroutineScope {
-                streams.map { stream ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            val headers = NetworkStreamUtils.jsonToHeaders(stream.headersJson)
-                            val result = StreamHealthChecker.pingStream(stream.url, headers, stream.userAgent)
-                            _streamHealthMap.update { cur -> cur + (stream.id to result) }
-                        }
-                    }
-                }.awaitAll()
-            }
-            _isTestingStreamHealth.value = false
-        }
-    }
-
-    fun cancelStreamHealthCheck() {
-        streamHealthJob?.cancel()
-        streamHealthJob = null
-        _isTestingStreamHealth.value = false
-    }
-
-    fun clearStreamHealthResults() {
-        cancelStreamHealthCheck()
-        _streamHealthMap.value = emptyMap()
     }
 
     data class PendingMediaConsentRequest(
@@ -1872,9 +1753,6 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
             savePlaybackPosition(vid, pos, dur, ended)
         }
         val isPrivate = state.currentVideo?.let { it.isHidden || it.id.startsWith("vault_") } == true
-        if (!isPrivate && state.isMiniPopupActive) {
-            return
-        }
         if (ToWatchPlayerManager.shouldPausePlayback(
                 isAudioOnly = state.isAudioOnly,
                 isInPipMode = false,
@@ -2406,7 +2284,6 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val updatedTarget = target.copy(lastPlayedAt = System.currentTimeMillis())
             repository.upsertNetworkStream(updatedTarget)
-            preferencesManager.setLastStreamId(updatedTarget.id)
             val updatedList = streams.mapIndexed { idx, s -> if (idx == safeIdx) updatedTarget else s }
             val videoQueue = updatedList.map { MediaRepository.networkStreamToVideoEntity(it) }
             val videoEntity = videoQueue[safeIdx]
@@ -2525,14 +2402,6 @@ class ToWatchViewModel(application: Application) : AndroidViewModel(application)
                     playlistId = resolvedPlaylistId,
                     epgChannelId = entry.epgChannelId
                 )
-            }
-            val logoAdditions = LinkedHashMap<String, String>()
-            parsed.forEach { entry ->
-                val logo = entry.logoUrl?.trim()
-                if (!logo.isNullOrEmpty()) logoAdditions[entry.url] = logo
-            }
-            if (logoAdditions.isNotEmpty()) {
-                persistStreamLogos(logoAdditions)
             }
             if (resolvedPlaylistId != null && existingPlaylistId != null) {
                 repository.replaceStreamsForPlaylist(resolvedPlaylistId, entities)

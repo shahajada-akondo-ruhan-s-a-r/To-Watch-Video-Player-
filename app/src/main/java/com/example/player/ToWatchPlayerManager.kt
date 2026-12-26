@@ -2,14 +2,15 @@ package com.example.player
 
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
-import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.annotation.OptIn
@@ -220,10 +221,7 @@ data class PlayerUiState(
     val secondarySubtitleName: String? = null,
     val secondarySubtitleCues: List<SubtitleUtils.SubtitleCue> = emptyList(),
     val secondarySubtitleDelayMs: Long = 0L,
-    val decoderStatusMessage: String? = null,
-    val gestureLockMode: GestureLockMode = GestureLockMode.FULL,
-    val isMiniPopupActive: Boolean = false,
-    val autoReconnectStreamEnabled: Boolean = true
+    val decoderStatusMessage: String? = null
 )
 
 @Immutable
@@ -380,15 +378,6 @@ class ToWatchPlayerManager private constructor(context: Context) {
     var onSavePositionRequest: ((videoId: String, positionMs: Long, durationMs: Long, isEnded: Boolean) -> Unit)? = null
     var onVideoPlaybackStarted: ((videoId: String) -> Unit)? = null
     var onPrepareVaultVideo: (suspend (VideoEntity) -> VideoEntity?)? = null
-    var onPlaybackProfileChanged: ((videoId: String, profile: VideoPlaybackProfile) -> Unit)? = null
-    var playbackProfileLookup: ((videoId: String) -> VideoPlaybackProfile?)? = null
-
-    @Volatile
-    private var pendingProfileAudioTrackId: String? = null
-    @Volatile
-    private var pendingProfileAudioLanguage: String? = null
-    @Volatile
-    private var lastAppliedProfileVideoId: String? = null
 
     private var queueSwitchJob: Job? = null
     private var vaultPrepareToken = 0L
@@ -425,7 +414,14 @@ class ToWatchPlayerManager private constructor(context: Context) {
     @Volatile
     private var activeDecoderMode: String = "auto"
     @Volatile
+    private var decoderFallbackTriedForVideoId: String? = null
+    @Volatile
     private var activeVideoDecoderName: String = "—"
+
+    var playbackMemoryLookup: ((String) -> VideoMemoryEntry?)? = null
+    var onPlaybackMemoryChanged: ((String, VideoMemoryEntry) -> Unit)? = null
+    private var pendingAudioRestoreEntry: VideoMemoryEntry? = null
+    private var audioRestoreAppliedForVideoId: String? = null
     @Volatile
     private var droppedVideoFramesCount: Int = 0
     @Volatile
@@ -682,6 +678,38 @@ class ToWatchPlayerManager private constructor(context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val currentVideo = _uiState.value.currentVideo
+            if (currentVideo != null &&
+                activeDecoderMode != "auto" &&
+                decoderFallbackTriedForVideoId != currentVideo.id &&
+                SubtitleSyncHelper.isDecoderPlaybackError(error.errorCode)
+            ) {
+                decoderFallbackTriedForVideoId = currentVideo.id
+                activeDecoderMode = "auto"
+                val pos = if (_uiState.value.isLiveStream) C.TIME_UNSET else exoPlayer.currentPosition.coerceAtLeast(0L)
+                _uiState.value = _uiState.value.copy(
+                    decoderMode = "auto",
+                    decoderStatusMessage = "Switched to Auto decoder for compatibility"
+                )
+                runCatching {
+                    exoPlayer.stop()
+                    if (_uiState.value.isNetworkStream) {
+                        prepareAndPlayNetworkSource(
+                            video = currentVideo,
+                            startPositionMs = pos,
+                            userAgent = activeStreamUserAgent,
+                            headers = activeStreamHeaders
+                        )
+                    } else {
+                        exoPlayer.currentMediaItem?.let { item ->
+                            exoPlayer.setMediaItem(item, pos.coerceAtLeast(0L))
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        }
+                    }
+                }
+                return
+            }
             val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: error.localizedMessage
                 ?: error.errorCodeName
@@ -700,7 +728,6 @@ class ToWatchPlayerManager private constructor(context: Context) {
     private fun scheduleStreamRetryIfEligible(detail: String): Boolean {
         val state = _uiState.value
         val video = state.currentVideo ?: return false
-        if (!state.autoReconnectStreamEnabled) return false
         if (!NetworkStreamUtils.shouldAutoRetryStreamError(state.isNetworkStream, state.retryAttempt)) {
             return false
         }
@@ -1348,6 +1375,17 @@ class ToWatchPlayerManager private constructor(context: Context) {
         val detectedProto = if (isNetworkUrl) NetworkStreamUtils.detectStreamProtocol(video.uri) else StreamProtocol.UNKNOWN
 
         if (isDifferentVideo) {
+            decoderFallbackTriedForVideoId = null
+            audioRestoreAppliedForVideoId = null
+            val savedMemory = playbackMemoryLookup?.invoke(video.id)
+            pendingAudioRestoreEntry = savedMemory?.takeIf {
+                !it.audioTrackId.isNullOrBlank() || !it.audioLanguage.isNullOrBlank()
+            }
+            val restoredSpeed = savedMemory?.speed?.coerceIn(0.25f, 4.0f) ?: _uiState.value.playbackSpeed
+            exoPlayer.setPlaybackSpeed(restoredSpeed)
+            if (_uiState.value.playbackSpeed != restoredSpeed) {
+                _uiState.value = _uiState.value.copy(playbackSpeed = restoredSpeed)
+            }
             droppedVideoFramesCount = 0
             activeVideoDecoderName = "—"
             measuredVideoBitrateBps = 0
@@ -1405,29 +1443,8 @@ class ToWatchPlayerManager private constructor(context: Context) {
             secondarySubtitleCues = if (isDifferentVideo) emptyList() else _uiState.value.secondarySubtitleCues,
             isUpNextCountdownActive = false,
             upNextSecondsRemaining = 0,
-            upNextVideo = null,
-            isMiniPopupActive = false
+            upNextVideo = null
         )
-        if (isDifferentVideo) {
-            val savedProfile = playbackProfileLookup?.invoke(video.id)
-            lastAppliedProfileVideoId = video.id
-            if (savedProfile != null) {
-                val restoredSpeed = savedProfile.speed.coerceIn(0.25f, 4.0f)
-                val restoredResize = ResizeMode.entries.firstOrNull {
-                    it.name.equals(savedProfile.resizeModeName, ignoreCase = true)
-                } ?: ResizeMode.FIT
-                exoPlayer.setPlaybackSpeed(restoredSpeed)
-                _uiState.value = _uiState.value.copy(
-                    playbackSpeed = restoredSpeed,
-                    resizeMode = restoredResize
-                )
-                pendingProfileAudioTrackId = savedProfile.audioTrackId
-                pendingProfileAudioLanguage = savedProfile.audioLanguage
-            } else {
-                pendingProfileAudioTrackId = null
-                pendingProfileAudioLanguage = null
-            }
-        }
         _progressState.value = PlaybackProgressState(
             positionMs = safeStart,
             durationMs = video.duration.coerceAtLeast(0L),
@@ -1783,7 +1800,14 @@ class ToWatchPlayerManager private constructor(context: Context) {
         val safeSpeed = speed.coerceIn(0.25f, 4.0f)
         exoPlayer.setPlaybackSpeed(safeSpeed)
         _uiState.value = _uiState.value.copy(playbackSpeed = safeSpeed)
-        emitCurrentPlaybackProfile()
+        val vid = _uiState.value.currentVideo?.id
+        if (!vid.isNullOrBlank()) {
+            val current = playbackMemoryLookup?.invoke(vid) ?: VideoMemoryEntry()
+            onPlaybackMemoryChanged?.invoke(
+                vid,
+                current.copy(speed = safeSpeed, updatedAtMs = System.currentTimeMillis())
+            )
+        }
     }
 
     fun setVolume(volume: Float) {
@@ -1794,42 +1818,6 @@ class ToWatchPlayerManager private constructor(context: Context) {
 
     fun setResizeMode(mode: ResizeMode) {
         _uiState.value = _uiState.value.copy(resizeMode = mode)
-        emitCurrentPlaybackProfile()
-    }
-
-    fun skipIntroForward(deltaMs: Long = INTRO_SKIP_FORWARD_MS) {
-        seekDelta(deltaMs)
-    }
-
-    fun setGestureLockMode(mode: GestureLockMode) {
-        _uiState.value = _uiState.value.copy(gestureLockMode = mode)
-    }
-
-    fun setMiniPopupActive(active: Boolean) {
-        val current = _uiState.value.currentVideo
-        val isPrivateVideo = current != null && (current.isHidden || current.id.startsWith("vault_"))
-        if (active && isPrivateVideo) {
-            _uiState.value = _uiState.value.copy(isMiniPopupActive = false)
-            return
-        }
-        _uiState.value = _uiState.value.copy(isMiniPopupActive = active)
-    }
-
-    fun setAutoReconnectStreamEnabled(enabled: Boolean) {
-        _uiState.value = _uiState.value.copy(autoReconnectStreamEnabled = enabled)
-    }
-
-    private fun emitCurrentPlaybackProfile() {
-        val vid = _uiState.value.currentVideo?.id ?: return
-        val selectedAudio = _uiState.value.availableAudioTracks.firstOrNull { it.isSelected }
-        val profile = VideoPlaybackProfile(
-            speed = _uiState.value.playbackSpeed,
-            audioTrackId = selectedAudio?.id,
-            audioLanguage = selectedAudio?.language?.takeIf { it != "Undetermined" },
-            resizeModeName = _uiState.value.resizeMode.name,
-            updatedAtMs = System.currentTimeMillis()
-        )
-        onPlaybackProfileChanged?.invoke(vid, profile)
     }
 
     fun toggleRepeatMode() {
@@ -1881,7 +1869,8 @@ class ToWatchPlayerManager private constructor(context: Context) {
     }
 
     fun setSubtitleDelay(delayMs: Long) {
-        _uiState.value = _uiState.value.copy(subtitleDelayMs = delayMs)
+        val clamped = SubtitleSyncHelper.clampDelayMs(delayMs)
+        _uiState.value = _uiState.value.copy(subtitleDelayMs = clamped)
         val video = _uiState.value.currentVideo
         val extUri = externalSubtitleSourceUri
         val extName = externalSubtitleDisplayName
@@ -1979,8 +1968,14 @@ class ToWatchPlayerManager private constructor(context: Context) {
      */
     suspend fun captureCurrentFrame(context: Context): Uri? {
         val video = _uiState.value.currentVideo ?: return null
+        val isNetwork = _uiState.value.isNetworkStream
+        val headersSnapshot = if (isNetwork) {
+            NetworkStreamUtils.mergeUserAgentAndHeaders(activeStreamUserAgent, activeStreamHeaders)
+        } else {
+            emptyMap()
+        }
         val currentPositionMs = withContext(Dispatchers.Main.immediate) {
-            exoPlayer.currentPosition
+            exoPlayer.currentPosition.coerceAtLeast(0L)
         }
         val currentPositionUs = currentPositionMs * 1000L
 
@@ -1991,54 +1986,57 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 if (video.uri.startsWith("content://") || video.uri.startsWith("file://")) {
                     retriever.setDataSource(context, Uri.parse(video.uri))
                 } else {
-                    retriever.setDataSource(video.uri, HashMap<String, String>())
+                    retriever.setDataSource(video.uri, HashMap(headersSnapshot))
                 }
                 bitmap = retriever.getFrameAtTime(currentPositionUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(currentPositionUs, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC)
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
-                try {
-                    retriever.release()
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+                runCatching { retriever.release() }
             }
 
-            if (bitmap == null) return@withContext null
-
+            val frame = bitmap ?: return@withContext null
             val fileName = "ToWatch_${System.currentTimeMillis()}.jpg"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val galleryUri = runCatching {
+            try {
+                // Save to Pictures/ToWatch via MediaStore (zero broad storage permissions on Android 10+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ToWatch")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ToWatch")
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
                     val resolver = context.contentResolver
-                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                        ?: return@runCatching null
-                    resolver.openOutputStream(uri)?.use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    val mediaUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    if (mediaUri != null) {
+                        val saved = runCatching {
+                            resolver.openOutputStream(mediaUri)?.use { out ->
+                                frame.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            } ?: false
+                        }.getOrDefault(false)
+                        if (saved) {
+                            values.clear()
+                            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                            runCatching { resolver.update(mediaUri, values, null, null) }
+                            return@withContext mediaUri
+                        } else {
+                            runCatching { resolver.delete(mediaUri, null, null) }
+                        }
                     }
-                    values.clear()
-                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    uri
-                }.getOrNull()
-                if (galleryUri != null) return@withContext galleryUri
-            }
-
-            try {
+                }
+                // Fallback to app cache + FileProvider for pre-Android 10 or rejected MediaStore write
                 val dir = File(context.cacheDir, "screenshots").apply { mkdirs() }
                 val file = File(dir, fileName)
                 FileOutputStream(file).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    frame.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 }
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             } catch (e: Exception) {
                 e.printStackTrace()
                 null
+            } finally {
+                runCatching { if (!frame.isRecycled) frame.recycle() }
             }
         }
     }
@@ -2119,17 +2117,19 @@ class ToWatchPlayerManager private constructor(context: Context) {
             videoQualityOptions = sortedQualities
         )
 
-        val targetAudioId = pendingProfileAudioTrackId
-        val targetAudioLang = pendingProfileAudioLanguage
-        if ((targetAudioId != null || targetAudioLang != null) && audioList.isNotEmpty()) {
-            val match = audioList.firstOrNull { it.id == targetAudioId }
-                ?: audioList.firstOrNull {
-                    targetAudioLang != null && it.language.equals(targetAudioLang, ignoreCase = true)
-                }
-            pendingProfileAudioTrackId = null
-            pendingProfileAudioLanguage = null
+        val currentVidId = _uiState.value.currentVideo?.id
+        val pendingAudio = pendingAudioRestoreEntry
+        if (currentVidId != null &&
+            pendingAudio != null &&
+            audioRestoreAppliedForVideoId != currentVidId &&
+            audioList.isNotEmpty()
+        ) {
+            val match = audioList.firstOrNull { !pendingAudio.audioTrackId.isNullOrBlank() && it.id == pendingAudio.audioTrackId }
+                ?: audioList.firstOrNull { !pendingAudio.audioLanguage.isNullOrBlank() && it.language.equals(pendingAudio.audioLanguage, ignoreCase = true) }
+            audioRestoreAppliedForVideoId = currentVidId
+            pendingAudioRestoreEntry = null
             if (match != null && !match.isSelected) {
-                selectAudioTrackInternal(match, persist = false)
+                applyAudioTrackSelection(match)
             }
         }
     }
@@ -2184,8 +2184,11 @@ class ToWatchPlayerManager private constructor(context: Context) {
         )
         val current = _uiState.value.currentVideo
         if (changed && current != null) {
+            decoderFallbackTriedForVideoId = null
             val wasPlaying = exoPlayer.playWhenReady
             val pos = if (_uiState.value.isLiveStream) C.TIME_UNSET else exoPlayer.currentPosition.coerceAtLeast(0L)
+            // Stop first so ExoPlayer tears down cached MediaCodec renderers and re-queries dynamicDecoderSelector
+            runCatching { exoPlayer.stop() }
             if (_uiState.value.isNetworkStream) {
                 prepareAndPlayNetworkSource(
                     video = current,
@@ -2278,7 +2281,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
     }
 
     fun setSecondarySubtitleDelay(delayMs: Long) {
-        _uiState.value = _uiState.value.copy(secondarySubtitleDelayMs = delayMs)
+        _uiState.value = _uiState.value.copy(secondarySubtitleDelayMs = SubtitleSyncHelper.clampDelayMs(delayMs))
     }
 
     private fun updateStatsAndHealthSnapshot() {
@@ -2424,11 +2427,7 @@ class ToWatchPlayerManager private constructor(context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun selectAudioTrack(audioTrack: AudioTrackInfo) {
-        selectAudioTrackInternal(audioTrack, persist = true)
-    }
-
-    private fun selectAudioTrackInternal(audioTrack: AudioTrackInfo, persist: Boolean) {
+    private fun applyAudioTrackSelection(audioTrack: AudioTrackInfo) {
         val tracks = exoPlayer.currentTracks
         if (audioTrack.groupIndex < tracks.groups.size) {
             val group = tracks.groups[audioTrack.groupIndex]
@@ -2438,17 +2437,22 @@ class ToWatchPlayerManager private constructor(context: Context) {
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                 .setOverrideForType(override)
                 .build()
-            if (persist) {
-                val vid = _uiState.value.currentVideo?.id ?: return
-                val profile = VideoPlaybackProfile(
-                    speed = _uiState.value.playbackSpeed,
+        }
+    }
+
+    fun selectAudioTrack(audioTrack: AudioTrackInfo) {
+        applyAudioTrackSelection(audioTrack)
+        val vid = _uiState.value.currentVideo?.id
+        if (!vid.isNullOrBlank()) {
+            val current = playbackMemoryLookup?.invoke(vid) ?: VideoMemoryEntry()
+            onPlaybackMemoryChanged?.invoke(
+                vid,
+                current.copy(
                     audioTrackId = audioTrack.id,
                     audioLanguage = audioTrack.language.takeIf { it != "Undetermined" },
-                    resizeModeName = _uiState.value.resizeMode.name,
                     updatedAtMs = System.currentTimeMillis()
                 )
-                onPlaybackProfileChanged?.invoke(vid, profile)
-            }
+            )
         }
     }
 

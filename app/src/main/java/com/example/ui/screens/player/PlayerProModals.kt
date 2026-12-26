@@ -691,7 +691,7 @@ fun SecondarySubtitleControlsSection(
                         .tvFocusHighlight(shape = CircleShape)
                         .testTag("subtitle_clear_secondary_btn")
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear secondary subtitle")
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.clear_secondary_subtitle))
                 }
             }
         }
@@ -704,22 +704,47 @@ fun SecondarySubtitleControlsSection(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = String.format(Locale.US, "Secondary Delay: %+.1fs", secondarySubtitleDelayMs / 1000f),
-                    style = MaterialTheme.typography.bodySmall
+                    text = stringResource(
+                        R.string.secondary_subtitle_delay,
+                        com.example.player.SubtitleSyncHelper.formatDelaySeconds(secondarySubtitleDelayMs)
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = { onSecondaryDelayChanged(secondarySubtitleDelayMs - 500L) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("subtitle_secondary_delay_minus")
-                    ) { Text("-0.5s") }
+                if (secondarySubtitleDelayMs != 0L) {
                     TextButton(
                         onClick = { onSecondaryDelayChanged(0L) },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("subtitle_secondary_delay_reset")
-                    ) { Text("0s") }
-                    TextButton(
-                        onClick = { onSecondaryDelayChanged(secondarySubtitleDelayMs + 500L) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("subtitle_secondary_delay_plus")
-                    ) { Text("+0.5s") }
+                    ) { Text(stringResource(R.string.reset_action)) }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(-500L to "-0.5s", -100L to "-0.1s", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, label) ->
+                    FilledTonalButton(
+                        onClick = {
+                            onSecondaryDelayChanged(com.example.player.SubtitleSyncHelper.clampDelayMs(secondarySubtitleDelayMs + delta))
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag(
+                                when (delta) {
+                                    -500L -> "subtitle_secondary_delay_minus"
+                                    500L -> "subtitle_secondary_delay_plus"
+                                    -100L -> "subtitle_secondary_delay_minus_100"
+                                    else -> "subtitle_secondary_delay_plus_100"
+                                }
+                            )
+                    ) {
+                        Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
@@ -744,7 +769,11 @@ fun SecondarySubtitleControlsSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("none" to "None", "shadow" to "Shadow", "outline" to "Outline").forEach { (key, label) ->
+            listOf(
+                "none" to stringResource(R.string.subtitle_edge_none),
+                "shadow" to stringResource(R.string.subtitle_edge_shadow),
+                "outline" to stringResource(R.string.subtitle_edge_outline)
+            ).forEach { (key, label) ->
                 FilterChip(
                     selected = subtitleEdgeStyle.equals(key, ignoreCase = true),
                     onClick = { onEdgeStyleChanged(key) },
