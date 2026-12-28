@@ -116,6 +116,7 @@ import com.example.data.database.entities.VideoChapterEntity
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
 import com.example.player.*
+import com.example.share.ShareNetworkHelper
 import com.example.ui.components.VideoDetailsDialog
 import com.example.ui.components.VideoThumbnail
 import com.example.ui.components.formatCompactResolutionTag
@@ -186,7 +187,22 @@ fun PlayerScreen(
     LaunchedEffect(Unit) {
         runCatching { playerFocusRequester.requestFocus() }
     }
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var isLandscape by remember {
+        mutableStateOf(
+            ShareNetworkHelper.resolveIsLandscape(
+                widthDp = configuration.screenWidthDp.toFloat(),
+                heightDp = configuration.screenHeightDp.toFloat(),
+                fallbackOrientationLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            )
+        )
+    }
+    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp, configuration.orientation) {
+        isLandscape = ShareNetworkHelper.resolveIsLandscape(
+            widthDp = configuration.screenWidthDp.toFloat(),
+            heightDp = configuration.screenHeightDp.toFloat(),
+            fallbackOrientationLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        )
+    }
 
     // Pinch-to-zoom & pan transformations (Animatable for spring snap-back)
     val zoomScale = remember { Animatable(1f) }
@@ -498,10 +514,11 @@ fun PlayerScreen(
 
     // Controls visibility timeout & Screen Lock auto-hide + tap-to-reveal timer
     var areControlsVisible by remember { mutableStateOf(true) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var isLockedOverlayVisible by remember { mutableStateOf(false) }
     var lockedRevealNonce by remember { mutableIntStateOf(0) }
-    LaunchedEffect(areControlsVisible, playerState.isPlaying) {
-        if (areControlsVisible && playerState.isPlaying && !playerState.isLocked) {
+    LaunchedEffect(areControlsVisible, playerState.isPlaying, showMoreMenu) {
+        if (areControlsVisible && playerState.isPlaying && !playerState.isLocked && !showMoreMenu) {
             delay(4500L)
             areControlsVisible = false
         }
@@ -529,14 +546,18 @@ fun PlayerScreen(
     }
 
     BackHandler {
-        if (playerState.isLocked) {
-            lockedRevealNonce++
-            gestureHudText = "Screen Locked • Tap to unlock"
-            gestureHudIcon = Icons.Default.Lock
-        } else {
-            playerManager.set360ModeEnabled(false)
-            viewModel.handlePlayerScreenExited()
-            onBack()
+        when {
+            showMoreMenu -> showMoreMenu = false
+            playerState.isLocked -> {
+                lockedRevealNonce++
+                gestureHudText = "Screen Locked • Tap to unlock"
+                gestureHudIcon = Icons.Default.Lock
+            }
+            else -> {
+                playerManager.set360ModeEnabled(false)
+                viewModel.handlePlayerScreenExited()
+                onBack()
+            }
         }
     }
 
@@ -692,7 +713,6 @@ fun PlayerScreen(
     var showDetailsDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
     var showQualityDecoderSheet by remember { mutableStateOf(false) }
     var showVideoFiltersSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
@@ -732,6 +752,116 @@ fun PlayerScreen(
     val hasOpenPlayerModal = showAudioSheet || showSubtitleSheet || showEqualizerSheet ||
         showSleepTimerDialog || showDetailsDialog || showSpeedDialog || showQueueSheet || showMoreMenu ||
         showQualityDecoderSheet || showVideoFiltersSheet || showChaptersSheet
+
+    val overflowMenuState = remember(
+        isLandscape,
+        isPrivateVideo,
+        playerState.isAudioOnly,
+        playerState.isLiveStream,
+        preferences.autoPlayNextEnabled,
+        playerState.is360ModeEnabled,
+        preferences.ambientModeEnabled,
+        isAutoRotateMode,
+        playerState.repeatMode,
+        playerState.abLoopStartMs,
+        playerState.abLoopEndMs,
+        playerState.decoderMode,
+        playerState.videoFilter,
+        videoChapters.size,
+        playerState.showStatsOverlay
+    ) {
+        PlayerOverflowMenuState(
+            isLandscape = isLandscape,
+            isPrivateVideo = isPrivateVideo,
+            isAudioOnly = playerState.isAudioOnly,
+            isLiveStream = playerState.isLiveStream,
+            autoPlayNextEnabled = preferences.autoPlayNextEnabled,
+            is360ModeEnabled = playerState.is360ModeEnabled,
+            ambientModeEnabled = preferences.ambientModeEnabled,
+            isAutoRotateMode = isAutoRotateMode,
+            repeatMode = playerState.repeatMode,
+            abLoopStartMs = playerState.abLoopStartMs,
+            abLoopEndMs = playerState.abLoopEndMs,
+            decoderMode = playerState.decoderMode,
+            isVideoFilterActive = !playerState.videoFilter.isNeutral,
+            chapterCount = videoChapters.size,
+            showStatsOverlay = playerState.showStatsOverlay
+        )
+    }
+    val overflowMenuActions = PlayerOverflowMenuActions(
+        onDismiss = { showMoreMenu = false },
+        onOpenQueue = { showQueueSheet = true },
+        onCaptureFrame = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            showScreenshotFlash = true
+            viewModel.captureScreenshot(context) { uri ->
+                showScreenshotFlash = false
+                if (uri != null) {
+                    capturedScreenshotUri = uri
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.screenshot_saved_toast),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.screenshot_failed_toast),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        },
+        onToggleAutoPlayNext = {
+            val next = !preferences.autoPlayNextEnabled
+            viewModel.setAutoPlayNextEnabled(next)
+            gestureHudText = if (next) "Auto-play Next: On" else "Auto-play Next: Off"
+            gestureHudIcon = Icons.AutoMirrored.Filled.PlaylistPlay
+        },
+        onToggle360 = {
+            val next360 = !playerState.is360ModeEnabled
+            playerManager.set360ModeEnabled(next360)
+            gestureHudText = if (next360) "360° View Active" else "360° View Off"
+            gestureHudIcon = Icons.Default.Explore
+        },
+        onToggleAmbientMode = {
+            val nextAmbient = !preferences.ambientModeEnabled
+            viewModel.setAmbientModeEnabled(nextAmbient)
+            gestureHudText = if (nextAmbient) "Ambient Glow: On" else "Ambient Glow: Off"
+            gestureHudIcon = Icons.Default.AutoAwesome
+        },
+        onToggleAutoRotate = {
+            val targetAct = resolveActivity()
+            if (targetAct != null) {
+                if (isAutoRotateMode) {
+                    val currentOrient = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    targetAct.requestedOrientation = currentOrient
+                    isAutoRotateMode = false
+                    gestureHudText = context.getString(R.string.auto_rotate_locked)
+                } else {
+                    targetAct.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                    isAutoRotateMode = true
+                    gestureHudText = context.getString(R.string.auto_rotate_sensor_on)
+                }
+                gestureHudIcon = Icons.Default.ScreenRotation
+            }
+        },
+        onToggleRepeat = { playerManager.toggleRepeatMode() },
+        onStepAbLoop = {
+            val msg = playerManager.stepAbLoop()
+            gestureHudText = msg
+            gestureHudIcon = Icons.Default.Loop
+        },
+        onOpenAudioTracks = { showAudioSheet = true },
+        onOpenEqualizer = { showEqualizerSheet = true },
+        onToggleAudioOnly = { playerManager.toggleAudioOnly() },
+        onOpenSleepTimer = { showSleepTimerDialog = true },
+        onOpenQualityDecoder = { showQualityDecoderSheet = true },
+        onOpenVideoFilters = { showVideoFiltersSheet = true },
+        onOpenChapters = { showChaptersSheet = true },
+        onToggleStats = { playerManager.toggleStatsOverlay() },
+        onOpenDetails = { showDetailsDialog = true }
+    )
 
     // Root Full-Screen Canvas with Responsive Container Metrics & TV Remote / Keyboard Support
     BoxWithConstraints(
@@ -866,6 +996,16 @@ fun PlayerScreen(
     ) {
         val metrics = remember(maxWidth, maxHeight, deviceProfile.isTvDevice) {
             computeAdaptiveMetrics(maxWidth, maxHeight, isTvDevice = deviceProfile.isTvDevice)
+        }
+        val measuredIsLandscape = ShareNetworkHelper.resolveIsLandscape(
+            widthDp = maxWidth.value,
+            heightDp = maxHeight.value,
+            fallbackOrientationLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        )
+        LaunchedEffect(measuredIsLandscape) {
+            if (isLandscape != measuredIsLandscape) {
+                isLandscape = measuredIsLandscape
+            }
         }
 
         // 1. ExoPlayer Full-Screen Video Surface (+ optional Ambient Glow & 360 Spherical Surface)
@@ -2346,7 +2486,7 @@ fun PlayerScreen(
                             )
                         )
                         .padding(
-                            horizontal = if (metrics.isNarrowPhone) 6.dp else 12.dp,
+                            horizontal = if (isLandscape) 16.dp else if (metrics.isNarrowPhone) 6.dp else 12.dp,
                             vertical = if (metrics.isShortHeight || isLandscape) 4.dp else 8.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
@@ -2624,323 +2764,12 @@ fun PlayerScreen(
                             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options), tint = Color.White, modifier = Modifier.size(22.dp))
                         }
 
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false }
-                        ) {
-                            if (!isLandscape) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.playback_queue)) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showQueueSheet = true
-                                    },
-                                    modifier = Modifier.testTag("player_menu_queue")
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.capture_frame)) },
-                                    leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        showScreenshotFlash = true
-                                        viewModel.captureScreenshot(context) { uri ->
-                                            showScreenshotFlash = false
-                                            if (uri != null) {
-                                                capturedScreenshotUri = uri
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    context.getString(R.string.screenshot_saved_toast),
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            } else {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    context.getString(R.string.screenshot_failed_toast),
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("player_menu_capture_frame")
-                                )
-                                HorizontalDivider()
-                            }
-                            // Auto-play Next Video
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.auto_play_next)) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.PlaylistPlay,
-                                        contentDescription = null,
-                                        tint = if (preferences.autoPlayNextEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                trailingIcon = {
-                                    Text(
-                                        text = if (preferences.autoPlayNextEnabled) "ON" else "OFF",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (preferences.autoPlayNextEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                onClick = {
-                                    val next = !preferences.autoPlayNextEnabled
-                                    viewModel.setAutoPlayNextEnabled(next)
-                                    showMoreMenu = false
-                                    gestureHudText = if (next) "Auto-play Next: On" else "Auto-play Next: Off"
-                                    gestureHudIcon = Icons.AutoMirrored.Filled.PlaylistPlay
-                                },
-                                modifier = Modifier.testTag("player_menu_autoplay_next")
-                            )
-
-                            // 360° View + Ambient Glow (when video surface is active)
-                            if (!playerState.isAudioOnly) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.view_360)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Default.Explore,
-                                            contentDescription = null,
-                                            tint = if (playerState.is360ModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Text(
-                                            text = if (playerState.is360ModeEnabled) "ON" else "OFF",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (playerState.is360ModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    onClick = {
-                                        val next360 = !playerState.is360ModeEnabled
-                                        playerManager.set360ModeEnabled(next360)
-                                        showMoreMenu = false
-                                        gestureHudText = if (next360) "360° View Active" else "360° View Off"
-                                        gestureHudIcon = Icons.Default.Explore
-                                    },
-                                    modifier = Modifier.testTag("player_menu_360_view")
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.ambient_mode)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = if (preferences.ambientModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Text(
-                                            text = if (preferences.ambientModeEnabled) "ON" else "OFF",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (preferences.ambientModeEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    onClick = {
-                                        val nextAmbient = !preferences.ambientModeEnabled
-                                        viewModel.setAmbientModeEnabled(nextAmbient)
-                                        showMoreMenu = false
-                                        gestureHudText = if (nextAmbient) "Ambient Glow: On" else "Ambient Glow: Off"
-                                        gestureHudIcon = Icons.Default.AutoAwesome
-                                    },
-                                    modifier = Modifier.testTag("player_menu_ambient_mode")
-                                )
-                            }
-
-                            HorizontalDivider()
-
-                            // Auto-Rotate Sensor Toggle
-                            DropdownMenuItem(
-                                text = { Text(if (isAutoRotateMode) "Auto-Rotate: Active (Sensor)" else "Enable Auto-Rotate (Sensor)") },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.ScreenRotation,
-                                        contentDescription = null,
-                                        tint = if (isAutoRotateMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val targetAct = resolveActivity()
-                                    if (targetAct != null) {
-                                        if (isAutoRotateMode) {
-                                            val currentOrient = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                            targetAct.requestedOrientation = currentOrient
-                                            isAutoRotateMode = false
-                                            gestureHudText = "Auto-Rotate: Locked"
-                                        } else {
-                                            targetAct.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
-                                            isAutoRotateMode = true
-                                            gestureHudText = "Auto-Rotate: Sensor Active"
-                                        }
-                                        gestureHudIcon = Icons.Default.ScreenRotation
-                                    }
-                                }
-                            )
-
-                            // Repeat Mode
-                            DropdownMenuItem(
-                                text = {
-                                    val label = when (playerState.repeatMode) {
-                                        Player.REPEAT_MODE_ONE -> "Repeat: One"
-                                        Player.REPEAT_MODE_ALL -> "Repeat: All"
-                                        else -> "Repeat: Off"
-                                    }
-                                    Text(label)
-                                },
-                                leadingIcon = { Icon(Icons.Default.Repeat, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    playerManager.toggleRepeatMode()
-                                }
-                            )
-
-                            // A-B Loop
-                            DropdownMenuItem(
-                                text = {
-                                    val label = when {
-                                        playerState.abLoopStartMs != null && playerState.abLoopEndMs != null ->
-                                            "Clear A–B Loop"
-                                        playerState.abLoopStartMs != null ->
-                                            "A–B Loop: Set B Point"
-                                        else -> "A–B Loop: Set A Point"
-                                    }
-                                    Text(label)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Loop,
-                                        contentDescription = null,
-                                        tint = if (playerState.abLoopStartMs != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val msg = playerManager.stepAbLoop()
-                                    gestureHudText = msg
-                                    gestureHudIcon = Icons.Default.Loop
-                                },
-                                modifier = Modifier.testTag("player_menu_ab_loop")
-                            )
-
-                            // Audio Tracks
-                            DropdownMenuItem(
-                                text = { Text("Audio Tracks") },
-                                leadingIcon = { Icon(Icons.Default.Audiotrack, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showAudioSheet = true
-                                }
-                            )
-
-                            // Equalizer & Sound
-                            DropdownMenuItem(
-                                text = { Text("Equalizer & Sound") },
-                                leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showEqualizerSheet = true
-                                }
-                            )
-
-                            // Audio-Only / Video Mode (disabled for Private Vault)
-                            if (!isPrivateVideo) {
-                                DropdownMenuItem(
-                                    text = { Text(if (playerState.isAudioOnly) "Video Mode" else "Audio-Only Mode") },
-                                    leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        playerManager.toggleAudioOnly()
-                                    }
-                                )
-                            }
-
-                            // Sleep Timer
-                            DropdownMenuItem(
-                                text = { Text("Sleep Timer") },
-                                leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showSleepTimerDialog = true
-                                }
-                            )
-
-                            // Pro Tools: Quality/Decoder, Video Filters, Chapters, Stats for Nerds
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.quality_and_decoder)) },
-                                leadingIcon = { Icon(Icons.Default.HighQuality, contentDescription = null) },
-                                trailingIcon = {
-                                    Text(
-                                        text = playerState.decoderMode.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showQualityDecoderSheet = true
-                                },
-                                modifier = Modifier.testTag("player_menu_quality_decoder")
-                            )
-                            if (!playerState.isAudioOnly) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.video_filters_color)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Default.Tune,
-                                            contentDescription = null,
-                                            tint = if (!playerState.videoFilter.isNeutral) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showVideoFiltersSheet = true
-                                    },
-                                    modifier = Modifier.testTag("player_menu_video_filters")
-                                )
-                            }
-                            if (!playerState.isLiveStream) {
-                                DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.chapters_bookmarks)} (${videoChapters.size})") },
-                                    leadingIcon = { Icon(Icons.Default.Bookmarks, contentDescription = null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showChaptersSheet = true
-                                    },
-                                    modifier = Modifier.testTag("player_menu_chapters")
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(if (playerState.showStatsOverlay) stringResource(R.string.hide_stats_for_nerds) else stringResource(R.string.stats_for_nerds)) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Assessment,
-                                        contentDescription = null,
-                                        tint = if (playerState.showStatsOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    playerManager.toggleStatsOverlay()
-                                },
-                                modifier = Modifier.testTag("player_menu_stats")
-                            )
-
-                            HorizontalDivider()
-
-                            // Video Details
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.video_details)) },
-                                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showDetailsDialog = true
-                                }
+                        if (!isLandscape) {
+                            PlayerPortraitOverflowDropdown(
+                                expanded = showMoreMenu,
+                                maxHeightDp = (this@BoxWithConstraints.maxHeight.value * 0.68f).toInt(),
+                                state = overflowMenuState,
+                                actions = overflowMenuActions
                             )
                         }
                     }
@@ -3129,7 +2958,7 @@ fun PlayerScreen(
                             )
                         )
                         .padding(
-                            horizontal = if (metrics.isNarrowPhone) 10.dp else 16.dp,
+                            horizontal = if (isLandscape) 20.dp else if (metrics.isNarrowPhone) 10.dp else 16.dp,
                             vertical = if (metrics.isShortHeight || isLandscape) 4.dp else 8.dp
                         )
                 ) {
@@ -3345,10 +3174,10 @@ fun PlayerScreen(
                                         isAutoRotateMode = false
                                         if (isLandscape) {
                                             targetAct.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                            gestureHudText = "Portrait Mode"
+                                            gestureHudText = context.getString(R.string.portrait_mode_hud)
                                         } else {
                                             targetAct.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                            gestureHudText = "Landscape Fullscreen"
+                                            gestureHudText = context.getString(R.string.landscape_fullscreen_hud)
                                         }
                                         gestureHudIcon = Icons.Default.ScreenRotation
                                     }
@@ -3373,7 +3202,7 @@ fun PlayerScreen(
                                 ) { landscape ->
                                     Icon(
                                         imageVector = if (landscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                        contentDescription = if (landscape) "Exit Fullscreen" else "Fullscreen",
+                                        contentDescription = stringResource(if (landscape) R.string.exit_fullscreen else R.string.fullscreen),
                                         tint = Color.White,
                                         modifier = Modifier.size(24.dp)
                                     )
@@ -3798,6 +3627,16 @@ fun PlayerScreen(
         }
     }
 
+    // Landscape scrollable right-side controls drawer
+    if (!isInPipMode) {
+        PlayerLandscapeSideDrawer(
+            visible = showMoreMenu && isLandscape,
+            reducedMotion = reducedMotion,
+            state = overflowMenuState,
+            actions = overflowMenuActions
+        )
+    }
+
     // Equalizer Bottom Sheet
     if (showEqualizerSheet) {
         EqualizerBottomSheet(
@@ -3925,7 +3764,7 @@ private fun PlayerSeekBarWithPreview(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

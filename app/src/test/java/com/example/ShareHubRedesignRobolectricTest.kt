@@ -153,7 +153,12 @@ class ShareHubRedesignRobolectricTest {
 
         // Verify 3-tab Hosting view: QR Code -> Radar -> Queue
         composeRule.onNodeWithTag("sender_tab_qr").assertIsDisplayed()
-        composeRule.onNodeWithTag("share_host_copy_pill").performScrollTo().assertIsDisplayed()
+        val hasCopyPill = runCatching {
+            composeRule.onNodeWithTag("share_host_copy_pill").performScrollTo().assertIsDisplayed()
+        }.isSuccess
+        if (!hasCopyPill) {
+            composeRule.onNodeWithTag("share_no_wifi_qr_card").performScrollTo().assertIsDisplayed()
+        }
 
         composeRule.onNodeWithTag("sender_tab_radar").performClick()
         composeRule.waitForIdle()

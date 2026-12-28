@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -491,7 +493,7 @@ fun HostingSenderView(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val qrBitmap = remember(state.qrPayload) {
-        QrCodeUtils.generateQrBitmap(state.qrPayload, 480)
+        if (state.qrPayload.isNotBlank()) QrCodeUtils.generateQrBitmap(state.qrPayload, 480) else null
     }
     val totalQueuedBytes = remember(state.files) {
         state.files.sumOf { it.fileSize }
@@ -520,8 +522,12 @@ fun HostingSenderView(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                QrBroadcastCard(qrBitmap = qrBitmap, qrSize = qrSize)
-                HostConnectionPill(ip = state.ip, port = state.port)
+                if (state.qrPayload.isNotBlank()) {
+                    QrBroadcastCard(qrBitmap = qrBitmap, qrSize = qrSize)
+                    HostConnectionPill(ip = state.ip, port = state.port)
+                } else {
+                    NoLocalNetworkQrCard()
+                }
                 QueuedFilesListCard(files = state.files, previewLimit = 4)
             }
 
@@ -605,8 +611,12 @@ fun HostingSenderView(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                QrBroadcastCard(qrBitmap = qrBitmap, qrSize = qrSize)
-                                HostConnectionPill(ip = state.ip, port = state.port)
+                                if (state.qrPayload.isNotBlank()) {
+                                    QrBroadcastCard(qrBitmap = qrBitmap, qrSize = qrSize)
+                                    HostConnectionPill(ip = state.ip, port = state.port)
+                                } else {
+                                    NoLocalNetworkQrCard()
+                                }
                             }
                         }
 
@@ -669,6 +679,45 @@ fun HostingSenderView(
                     StopHostingButton(onCancel = onCancel)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NoLocalNetworkQrCard() {
+    OutlinedCard(
+        shape = ToWatchGlass.CardShape,
+        colors = ToWatchGlass.outlinedCardColors(emphasized = true),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 420.dp)
+            .testTag("share_no_wifi_qr_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.WifiOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp)
+            )
+            Text(
+                text = androidx.compose.ui.res.stringResource(com.example.R.string.share_qr_waiting_network_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = androidx.compose.ui.res.stringResource(com.example.R.string.share_qr_waiting_network_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

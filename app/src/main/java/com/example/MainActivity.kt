@@ -127,6 +127,7 @@ class MainActivity : FragmentActivity() {
 
     private val _isInPipMode = mutableStateOf(false)
     private val _pendingShortcutIntent = mutableStateOf<Intent?>(null)
+    private val _liveConfig = mutableStateOf<Configuration?>(null)
     private var isPlayerDestinationActive: Boolean = false
     private var pipReceiverRegistered: Boolean = false
 
@@ -186,11 +187,22 @@ class MainActivity : FragmentActivity() {
         }
 
         handleIncomingIntent(intent)
+        _liveConfig.value = Configuration(resources.configuration)
 
         setContent {
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-            val currentConfig = LocalConfiguration.current
-            val localizedConfig = remember(preferences.appLanguage, currentConfig) {
+            val ambientConfig = LocalConfiguration.current
+            val currentConfig = _liveConfig.value ?: ambientConfig
+            val localizedConfig = remember(
+                preferences.appLanguage,
+                currentConfig.orientation,
+                currentConfig.screenWidthDp,
+                currentConfig.screenHeightDp,
+                currentConfig.smallestScreenWidthDp,
+                currentConfig.densityDpi,
+                currentConfig.fontScale,
+                currentConfig.uiMode
+            ) {
                 LocaleHelper.buildLocalizedConfiguration(currentConfig, preferences.appLanguage)
             }
             val localizedContext = remember(preferences.appLanguage, localizedConfig) {
@@ -201,7 +213,12 @@ class MainActivity : FragmentActivity() {
             val layoutDirection = if (isRtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
             val isInPipMode by _isInPipMode
             val pendingShortcutIntent by _pendingShortcutIntent
-            val deviceProfile = remember(currentConfig) { detectDeviceFormFactorProfile(this@MainActivity) }
+            val deviceProfile = remember(
+                currentConfig.orientation,
+                currentConfig.screenWidthDp,
+                currentConfig.screenHeightDp,
+                currentConfig.uiMode
+            ) { detectDeviceFormFactorProfile(this@MainActivity) }
 
             CompositionLocalProvider(
                 LocalConfiguration provides localizedConfig,
@@ -297,12 +314,18 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        _liveConfig.value = Configuration(newConfig)
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         _isInPipMode.value = isInPictureInPictureMode
+        _liveConfig.value = Configuration(newConfig)
         // If PiP closed directly (user tapped X or swiped away) instead of expanding back into the foreground Activity
         if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
             viewModel.handlePipDismissed()

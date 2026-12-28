@@ -65,13 +65,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.database.entities.VideoEntity
 import com.example.data.repository.MediaRepository
+import com.example.share.ShareErrorKind
+import com.example.share.ShareNetworkHelper
 import com.example.share.ShareQueueFileStatus
 import com.example.share.ShareQueueItem
 import com.example.share.ShareTransferProgress
@@ -968,18 +972,79 @@ fun TransferErrorView(
                     )
                 }
 
-                Text(
-                    text = "Transfer Interrupted",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                val errorKind = remember(errorMessage) {
+                    ShareNetworkHelper.classifyShareError(errorMessage)
+                }
+                val friendlyTitle = when (errorKind) {
+                    ShareErrorKind.NETWORK_UNREACHABLE -> stringResource(R.string.share_err_unreachable_title)
+                    ShareErrorKind.TIMEOUT -> stringResource(R.string.share_err_timeout_title)
+                    ShareErrorKind.CONNECTION_REFUSED -> stringResource(R.string.share_err_refused_title)
+                    ShareErrorKind.NO_LOCAL_NETWORK -> stringResource(R.string.share_err_no_wifi_title)
+                    ShareErrorKind.P2P_FAILED -> stringResource(R.string.share_err_p2p_title)
+                    ShareErrorKind.SESSION_EXPIRED -> stringResource(R.string.share_err_expired_title)
+                    ShareErrorKind.PORT_BUSY -> stringResource(R.string.share_err_port_busy_title)
+                    ShareErrorKind.GENERIC -> "Transfer Interrupted"
+                }
+                val friendlyDesc = when (errorKind) {
+                    ShareErrorKind.NETWORK_UNREACHABLE -> stringResource(R.string.share_err_unreachable_desc)
+                    ShareErrorKind.TIMEOUT -> stringResource(R.string.share_err_timeout_desc)
+                    ShareErrorKind.CONNECTION_REFUSED -> stringResource(R.string.share_err_refused_desc)
+                    ShareErrorKind.NO_LOCAL_NETWORK -> stringResource(R.string.share_err_no_wifi_desc)
+                    ShareErrorKind.P2P_FAILED -> stringResource(R.string.share_err_p2p_desc)
+                    ShareErrorKind.SESSION_EXPIRED -> stringResource(R.string.share_err_expired_desc)
+                    ShareErrorKind.PORT_BUSY -> stringResource(R.string.share_err_port_busy_desc)
+                    ShareErrorKind.GENERIC -> errorMessage
+                }
+                val showTips = errorKind in setOf(
+                    ShareErrorKind.NETWORK_UNREACHABLE,
+                    ShareErrorKind.TIMEOUT,
+                    ShareErrorKind.CONNECTION_REFUSED,
+                    ShareErrorKind.NO_LOCAL_NETWORK,
+                    ShareErrorKind.P2P_FAILED
                 )
 
                 Text(
-                    text = errorMessage,
+                    text = friendlyTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = friendlyDesc,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+
+                if (showTips) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "• ${stringResource(R.string.share_err_tip_same_wifi)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "• ${stringResource(R.string.share_err_tip_disable_data_vpn)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "• ${stringResource(R.string.share_err_tip_fresh_qr)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -222,9 +222,9 @@ class ToWatchShareManager(
         } catch (_: Exception) {
         }
         return ShareNetworkStatus(
-            ipAddress = "192.168.43.1",
-            interfaceLabel = "Wi-Fi Direct / Hotspot Ready",
-            isReady = discoveryEngine.hasNearbyWifiPermission()
+            ipAddress = "",
+            interfaceLabel = "Connect Wi-Fi or Hotspot",
+            isReady = false
         )
     }
 
@@ -240,11 +240,16 @@ class ToWatchShareManager(
         lastRetryAction = ShareRetryAction.Send(selectedVideos)
         _shareNotice.value = null
 
-        val localIp = getLocalIpAddress()
+        val networkStatus = getNetworkStatus()
+        val localIp = networkStatus.ipAddress.takeIf { ShareNetworkHelper.isValidLocalShareIp(it) }.orEmpty()
         val port = DEFAULT_TRANSFER_PORT
         val encodedName = URLEncoder.encode(deviceName, "UTF-8")
         val totalBytes = selectedVideos.sumOf { it.fileSize }
-        val qrPayload = "towatch://share?ip=$localIp&port=$port&name=$encodedName&count=${selectedVideos.size}&size=$totalBytes"
+        val qrPayload = if (localIp.isNotEmpty()) {
+            "towatch://share?ip=$localIp&port=$port&name=$encodedName&count=${selectedVideos.size}&size=$totalBytes"
+        } else {
+            ""
+        }
 
         _sessionState.value = TransferSessionState.Hosting(
             qrPayload = qrPayload,
@@ -748,23 +753,55 @@ class ToWatchShareManager(
             var shouldDeleteActivePart = false
 
             try {
-                val resolvedIp = if (peer.ipAddress.isNotBlank()) {
-                    peer.ipAddress
+                val hasValidDirectIp = ShareNetworkHelper.isValidLocalShareIp(peer.ipAddress)
+                val resolvedIp = if (hasValidDirectIp) {
+                    peer.ipAddress.trim()
                 } else {
                     discoveryEngine.connectWifiDirectAndResolveHostIp(peer)
-                        ?: throw IOException("Could not establish Wi-Fi Direct link with ${peer.deviceName}")
+                        ?: throw IOException(
+                            if (peer.p2pDeviceAddress.isNullOrBlank()) {
+                                "No local Wi-Fi or hotspot route available for ${peer.deviceName}."
+                            } else {
+                                "Could not establish Wi-Fi Direct link with ${peer.deviceName}"
+                            }
+                        )
                 }
 
                 discoveryEngine.stopDiscovery(keepP2pGroup = true)
                 acquireWifiLock()
 
-                socket = Socket().apply {
-                    soTimeout = 50_000
-                    tcpNoDelay = true
-                    keepAlive = true
-                    receiveBufferSize = BUFFER_SIZE * 2
+                var activeIp = resolvedIp
+                suspend fun openBoundSocket(targetIp: String, timeoutMs: Int): Socket {
+                    val s = Socket().apply {
+                        soTimeout = 50_000
+                        tcpNoDelay = true
+                        keepAlive = true
+                        receiveBufferSize = BUFFER_SIZE * 2
+                    }
+                    ShareNetworkHelper.bindSocketToLocalNetwork(context, s, targetIp)
+                    try {
+                        s.connect(InetSocketAddress(targetIp, peer.port), timeoutMs)
+                        return s
+                    } catch (err: IOException) {
+                        runCatching { s.close() }
+                        throw err
+                    }
                 }
-                socket.connect(InetSocketAddress(resolvedIp, peer.port), 12_000)
+
+                socket = try {
+                    openBoundSocket(activeIp, 12_000)
+                } catch (firstErr: IOException) {
+                    // If the advertised direct IP was stale or unreachable, negotiate Wi-Fi Direct if available
+                    if (hasValidDirectIp && !peer.p2pDeviceAddress.isNullOrBlank()) {
+                        val p2pIp = discoveryEngine.connectWifiDirectAndResolveHostIp(
+                            peer.copy(ipAddress = "")
+                        ) ?: throw firstErr
+                        activeIp = p2pIp
+                        openBoundSocket(activeIp, 12_000)
+                    } else {
+                        throw firstErr
+                    }
+                }
                 clientSocket = socket
                 activeTransferSocket = socket
 
@@ -782,7 +819,7 @@ class ToWatchShareManager(
                 out.flush()
 
                 if (requireApproval) {
-                    _sessionState.value = TransferSessionState.AwaitingApproval(peer.deviceName, resolvedIp)
+                    _sessionState.value = TransferSessionState.AwaitingApproval(peer.deviceName, activeIp)
                 }
 
                 val decision = input.readUTF()
@@ -1047,7 +1084,7 @@ class ToWatchShareManager(
                                 reconnectAttemptsUsed++
                                 _sessionState.value = TransferSessionState.Reconnecting(
                                     peerName = peer.deviceName,
-                                    ip = resolvedIp,
+                                    ip = activeIp,
                                     attempt = reconnectAttemptsUsed,
                                     maxAttempts = MAX_RECONNECT_ATTEMPTS,
                                     bytesPreserved = grandTotalReceived,
@@ -1065,8 +1102,9 @@ class ToWatchShareManager(
                                     keepAlive = true
                                     receiveBufferSize = BUFFER_SIZE * 2
                                 }
+                                ShareNetworkHelper.bindSocketToLocalNetwork(context, retrySocket, activeIp)
                                 try {
-                                    retrySocket.connect(InetSocketAddress(resolvedIp, peer.port), 8_000)
+                                    retrySocket.connect(InetSocketAddress(activeIp, peer.port), 8_000)
                                     val retryIn = DataInputStream(BufferedInputStream(retrySocket.getInputStream(), BUFFER_SIZE))
                                     val retryOut = DataOutputStream(BufferedOutputStream(retrySocket.getOutputStream()))
 
